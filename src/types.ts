@@ -60,6 +60,7 @@ export interface OpenTab {
   updatedAt: string;
   items: TabItem[];
   draftItems?: TabItem[];
+  lastRoundItems?: TabItem[];
 }
 
 export interface ClosedTabItem {

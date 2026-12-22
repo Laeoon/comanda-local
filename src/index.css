@@ -607,6 +607,12 @@ button:focus-visible {
   outline: none;
 }
 
+.search-field-input::-webkit-search-cancel-button,
+.search-field-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .search-clear-btn {
   position: absolute;
   right: 3px;
@@ -2043,7 +2049,7 @@ button:focus-visible {
   color: var(--lagoon-strong);
 }
 
-/* Toast Notification — bottom floating pill, never blocks top tabs or search */
+/* Toast Notification — bottom floating pill with optional Undo button */
 @keyframes toastSlideIn {
   from {
     opacity: 0;
@@ -2061,9 +2067,9 @@ button:focus-visible {
   left: 50%;
   transform: translateX(-50%);
   width: auto;
-  max-width: calc(min(100vw, var(--app-max-w)) - 28px);
-  z-index: 75;
-  padding: 9px 15px;
+  max-width: calc(min(100vw, var(--app-max-w)) - 24px);
+  z-index: 78;
+  padding: 8px 14px;
   border-radius: var(--radius-full);
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -2071,7 +2077,7 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 0.84rem;
   font-weight: 700;
   color: var(--text-primary);
@@ -2080,8 +2086,32 @@ button:focus-visible {
   animation: toastSlideIn 0.16s ease-out;
 }
 
+.toast.has-undo {
+  pointer-events: auto;
+  padding: 6px 8px 6px 14px;
+}
+
 .toast.with-checkout {
   bottom: calc(var(--nav-h) + var(--safe-bottom) + 84px);
+}
+
+.toast.with-draft-tray {
+  bottom: calc(var(--nav-h) + var(--safe-bottom) + 132px);
+}
+
+.toast-undo-btn {
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.78rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.toast-undo-btn:hover {
+  background: var(--accent-strong);
 }
 
 .toast.success {
@@ -2097,6 +2127,81 @@ button:focus-visible {
 .toast.danger {
   border-color: var(--danger);
   color: var(--danger-text);
+}
+
+/* Sticky Mobile Draft Tray (zero layout shift & always reachable under thumb) */
+.draft-tray {
+  position: fixed;
+  bottom: calc(var(--nav-h) + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: var(--app-max-w);
+  z-index: 43;
+  background: var(--bg-elevated);
+  border-top: 2px solid var(--accent);
+  box-shadow: var(--shadow-sheet);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.draft-tray-items {
+  max-height: 34dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.draft-tray-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-main.has-draft-tray {
+  padding-bottom: calc(var(--nav-h) + var(--safe-bottom) + 150px);
+}
+
+/* Sticky footer inside PaymentCollector so Confirmar cobro is never clipped */
+.collector-sticky-cta {
+  position: sticky;
+  bottom: -1px;
+  background: var(--bg-surface);
+  padding-top: 10px;
+  padding-bottom: 4px;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 4px;
+}
+
+.payment-wrap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.repeat-round-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--lagoon-soft);
+  border: 1px solid var(--lagoon-border);
+  color: var(--lagoon-strong);
+  font-size: 0.85rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.repeat-round-btn:hover {
+  background: var(--bg-interactive);
 }
 
 /* Mesas Overview View */
@@ -2167,6 +2272,12 @@ button:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.mesas-cards-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
 .mesa-card {
   width: 100%;
   background: var(--bg-surface);
@@ -2195,7 +2306,7 @@ button:focus-visible {
 
 .mesa-card.is-paid {
   border-left: 4px solid var(--border-strong);
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .mesa-card-top {
@@ -2254,4 +2365,316 @@ button:focus-visible {
   font-weight: 700;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+}
+
+/* Structural wrappers (single column on mobile, multi-column on desktop) */
+.comanda-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.comanda-ticket-col,
+.comanda-catalog-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.caja-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.caja-left-col,
+.caja-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.ajustes-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.ajustes-col {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.desktop-only {
+  display: none;
+}
+
+.mobile-only {
+  display: flex;
+}
+
+/* ==========================================================================
+   DESKTOP POS ADAPTIVE LAYOUT (>= 960px)
+   Mobile (< 960px) remains untouched one-handed thumb layout
+   ========================================================================== */
+@media (min-width: 960px) {
+  :root {
+    --sidebar-w: 216px;
+    --app-max-w: 1440px;
+    --header-h: 62px;
+  }
+
+  .desktop-only {
+    display: flex;
+  }
+
+  .mobile-only {
+    display: none !important;
+  }
+
+  body {
+    background: var(--bg-app);
+  }
+
+  .app-shell {
+    max-width: 1480px;
+    padding-left: var(--sidebar-w);
+    box-shadow: none;
+  }
+
+  .app-header {
+    padding: 0 24px;
+  }
+
+  /* Transform bottom nav into crisp left POS sidebar */
+  .bottom-nav {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    transform: none;
+    width: var(--sidebar-w);
+    max-width: var(--sidebar-w);
+    border-top: none;
+    border-right: 1px solid var(--border-default);
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 6px;
+    background: var(--bg-surface);
+  }
+
+  .bottom-nav::before {
+    content: 'COMANDA LOCAL';
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: var(--lagoon-strong);
+    padding: 8px 12px 14px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .nav-item {
+    min-height: 48px;
+    padding: 0 14px;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 11px;
+    font-size: 0.9rem;
+  }
+
+  .nav-badge {
+    position: static;
+    margin-left: auto;
+    border: none;
+  }
+
+  .app-main,
+  .app-main.has-checkout-bar,
+  .app-main.has-draft-tray {
+    padding-bottom: 32px;
+  }
+
+  .view-section {
+    padding: 20px 24px 28px;
+    gap: 18px;
+  }
+
+  .comanda-sticky {
+    padding: 12px 24px;
+  }
+
+  /* Centered Desktop Modals instead of Mobile Bottom Sheets */
+  .sheet-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .sheet-panel {
+    max-width: 560px;
+    max-height: 88dvh;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-float);
+  }
+
+  .sheet-handle {
+    display: none;
+  }
+
+  .sheet-header {
+    padding: 16px 20px 14px;
+  }
+
+  .sheet-body {
+    padding: 18px 20px 20px;
+  }
+
+  .payment-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* Bottom-right desktop toast */
+  .toast,
+  .toast.with-checkout,
+  .toast.with-draft-tray {
+    left: auto;
+    right: 24px;
+    bottom: 24px;
+    transform: none;
+    max-width: 420px;
+  }
+
+  @keyframes toastSlideIn {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Desktop Mesas Overview: horizontal KPI strip + multi-column cards */
+  .overview-summary-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 20px;
+    gap: 24px;
+  }
+
+  .overview-hero-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 210px;
+  }
+
+  .overview-kpi-grid {
+    flex: 1;
+    max-width: 580px;
+    gap: 12px;
+  }
+
+  .mesas-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 12px;
+  }
+
+  /* Desktop Comanda: 2-Column POS (Catalog Left | Active Ticket Right) */
+  .comanda-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 410px;
+    gap: 20px;
+    align-items: start;
+  }
+
+  .comanda-catalog-col {
+    order: 1;
+  }
+
+  .comanda-ticket-col {
+    order: 2;
+    position: sticky;
+    top: calc(var(--header-h) + 124px);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    box-shadow: var(--shadow-card);
+  }
+
+  .quick-products-grid {
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 10px;
+  }
+
+  .chips-scroll-wrap::after,
+  .chips-scroll-hint {
+    display: none;
+  }
+
+  .chips-scroll {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-right: 0;
+  }
+
+  /* Desktop docked checkout & draft inside right ticket column */
+  .checkout-bar {
+    position: static;
+    transform: none;
+    max-width: none;
+    border-top: 1px solid var(--border-default);
+    background: transparent;
+    backdrop-filter: none;
+    padding: 12px 0 0;
+    margin-top: 4px;
+  }
+
+  .draft-tray {
+    position: static;
+    transform: none;
+    max-width: none;
+    border: 1px solid var(--accent-border);
+    border-left: 4px solid var(--accent);
+    border-radius: var(--radius-md);
+    box-shadow: none;
+    padding: 12px;
+  }
+
+  /* Desktop Inventario: multi-column grid */
+  .inventory-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 12px;
+  }
+
+  /* Desktop Caja: 2-column closure table left | history & debts right */
+  .caja-workspace {
+    display: grid;
+    grid-template-columns: minmax(390px, 470px) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  /* Desktop Ajustes: 2-column layout */
+  .ajustes-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+}
+
+@media (min-width: 1280px) {
+  .comanda-workspace {
+    grid-template-columns: minmax(0, 1fr) 440px;
+  }
 }

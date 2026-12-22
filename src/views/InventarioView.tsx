@@ -195,32 +195,37 @@ export function InventarioView({
       />
 
       {/* Category & Stock Status Filter Chips */}
-      <div className="chips-scroll" role="group" aria-label="Filtrar inventario">
-        <button
-          type="button"
-          className={`filter-chip ${filterKey === '__all__' ? 'active' : ''}`}
-          onClick={() => setFilterKey('__all__')}
-        >
-          Todos ({stats.total})
-        </button>
-        <button
-          type="button"
-          id="filter-low-stock"
-          className={`filter-chip ${filterKey === '__alerts__' ? 'active' : ''}`}
-          onClick={() => setFilterKey('__alerts__')}
-        >
-          Bajo / Agotado ({stats.alertCount})
-        </button>
-        {productCategories.map((cat) => (
+      <div className="chips-scroll-wrap">
+        <div className="chips-scroll" role="group" aria-label="Filtrar inventario">
           <button
-            key={cat}
             type="button"
-            className={`filter-chip ${filterKey === cat ? 'active' : ''}`}
-            onClick={() => setFilterKey(cat)}
+            className={`filter-chip ${filterKey === '__all__' ? 'active' : ''}`}
+            onClick={() => setFilterKey('__all__')}
           >
-            {cat}
+            Todos ({stats.total})
           </button>
-        ))}
+          <button
+            type="button"
+            id="filter-low-stock"
+            className={`filter-chip ${filterKey === '__alerts__' ? 'active' : ''}`}
+            onClick={() => setFilterKey('__alerts__')}
+          >
+            Bajo / Agotado ({stats.alertCount})
+          </button>
+          {productCategories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              className={`filter-chip ${filterKey === cat ? 'active' : ''}`}
+              onClick={() => setFilterKey(cat)}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+        <span className="chips-scroll-hint" aria-hidden="true">
+          ›
+        </span>
       </div>
 
       {/* Product Cards */}
@@ -278,12 +283,17 @@ export function InventarioView({
 
                 <div className="stock-controls-row">
                   <div className="stock-quick-group">
-                    <label
-                      htmlFor={`stock-input-${product.id}`}
-                      style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 700 }}
+                    <button
+                      type="button"
+                      id={`stock-minus1-${product.id}`}
+                      className="stock-quick-btn tabular"
+                      style={{ minWidth: 38 }}
+                      disabled={product.stock === 0}
+                      onClick={() => onAdjustStock(product.id, -1)}
+                      aria-label={`Restar 1 al stock de ${product.nombre}`}
                     >
-                      Stock:
-                    </label>
+                      −1
+                    </button>
                     <input
                       id={`stock-input-${product.id}`}
                       type="number"

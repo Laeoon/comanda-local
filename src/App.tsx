@@ -47,6 +47,7 @@ interface BeforeInstallPromptEvent extends Event {
 interface ToastState {
   message: string;
   tone: 'success' | 'warn' | 'danger' | 'neutral';
+  undoAction?: () => void;
 }
 
 export default function App() {
@@ -58,14 +59,17 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback(
-    (message: string, tone: ToastState['tone'] = 'neutral') => {
-      setToast({ message, tone });
+    (message: string, tone: ToastState['tone'] = 'neutral', undoAction?: () => void) => {
+      setToast({ message, tone, undoAction });
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current);
       }
-      toastTimerRef.current = window.setTimeout(() => {
-        setToast(null);
-      }, 2500);
+      toastTimerRef.current = window.setTimeout(
+        () => {
+          setToast(null);
+        },
+        undoAction ? 4800 : 2400,
+      );
     },
     [],
   );
@@ -132,8 +136,12 @@ export default function App() {
     () => state.openTabs.find((t) => t.id === state.activeTabId) ?? state.openTabs[0] ?? null,
     [state.openTabs, state.activeTabId],
   );
+  const hasDraftTray =
+    activeNav === 'comanda' && Boolean(activeTab?.draftItems && activeTab.draftItems.length > 0);
   const hasStickyCheckoutBar =
-    activeNav === 'comanda' && Boolean(activeTab && activeTab.items.length > 0);
+    activeNav === 'comanda' &&
+    !hasDraftTray &&
+    Boolean(activeTab && activeTab.items.length > 0);
 
   const todayKey = getLocalDayKey();
   const todayCashFund = state.cashFundsByDay[todayKey] ?? state.settings.defaultCashFund;
@@ -219,6 +227,8 @@ export default function App() {
   };
 
   const handleDeleteTab = (tabId: string) => {
+    const prevOpenTabs = state.openTabs;
+    const prevActiveId = state.activeTabId;
     const now = new Date().toISOString();
     setState((prev) => {
       const remaining = prev.openTabs.filter((t) => t.id !== tabId);
@@ -231,7 +241,15 @@ export default function App() {
         activeTabId: nextActive,
       };
     });
-    showToast('Cuenta cancelada.', 'neutral');
+    showToast('Cuenta cancelada.', 'neutral', () => {
+      setState((prev) => ({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        openTabs: prevOpenTabs,
+        activeTabId: prevActiveId,
+      }));
+      showToast('Cuenta restaurada.', 'success');
+    });
   };
 
   const handleAddProductToDraft = (product: Product) => {
@@ -338,6 +356,7 @@ export default function App() {
   };
 
   const handleDiscardDraft = (tabId: string) => {
+    const prevOpenTabs = state.openTabs;
     const now = new Date().toISOString();
     setState((prev) => ({
       ...prev,
@@ -346,24 +365,69 @@ export default function App() {
         tab.id === tabId ? { ...tab, updatedAt: now, draftItems: undefined } : tab,
       ),
     }));
-    showToast('Ronda descartada.', 'neutral');
+    showToast('Ronda descartada.', 'neutral', () => {
+      setState((prev) => ({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        openTabs: prevOpenTabs,
+      }));
+      showToast('Ronda restaurada.', 'success');
+    });
+  };
+
+  const handleRepeatLastRound = (tabId: string) => {
+    const now = new Date().toISOString();
+    const target = state.openTabs.find((t) => t.id === tabId);
+    const lastRound = target?.lastRoundItems ?? [];
+    if (!target || lastRound.length === 0) return;
+
+    const productMap = new Map(state.products.map((p) => [p.id, p]));
+    setState((prev) => ({
+      ...prev,
+      updatedAt: now,
+      openTabs: prev.openTabs.map((tab) => {
+        if (tab.id !== tabId) return tab;
+        const mergedDraft = [...(tab.draftItems ?? [])];
+        for (const rItem of lastRound) {
+          const live = productMap.get(rItem.productId);
+          const freshName = live ? live.nombre : rItem.nombre;
+          const freshPrice = live ? live.precioUsd : rItem.precioUsd;
+          const idx = mergedDraft.findIndex((i) => i.productId === rItem.productId);
+          if (idx >= 0) {
+            mergedDraft[idx] = {
+              ...mergedDraft[idx],
+              nombre: freshName,
+              precioUsd: freshPrice,
+              cantidad: mergedDraft[idx].cantidad + rItem.cantidad,
+            };
+          } else {
+            mergedDraft.push({
+              ...rItem,
+              nombre: freshName,
+              precioUsd: freshPrice,
+            });
+          }
+        }
+        return { ...tab, updatedAt: now, draftItems: mergedDraft };
+      }),
+    }));
   };
 
   const handleCommitDraftRound = (tabId: string) => {
+    const prevOpenTabs = state.openTabs;
+    const prevProducts = state.products;
+    const target = state.openTabs.find((t) => t.id === tabId);
+    const draft = target?.draftItems ?? [];
+    if (!target || draft.length === 0) return;
+
     const now = new Date().toISOString();
-    let addedUnits = 0;
+    const addedUnits = draft.reduce((sum, item) => sum + item.cantidad, 0);
+    const usageBump = new Map<string, number>();
+    for (const item of draft) {
+      usageBump.set(item.productId, (usageBump.get(item.productId) ?? 0) + item.cantidad);
+    }
 
     setState((prev) => {
-      const target = prev.openTabs.find((t) => t.id === tabId);
-      const draft = target?.draftItems ?? [];
-      if (!target || draft.length === 0) return prev;
-
-      const usageBump = new Map<string, number>();
-      for (const item of draft) {
-        addedUnits += item.cantidad;
-        usageBump.set(item.productId, (usageBump.get(item.productId) ?? 0) + item.cantidad);
-      }
-
       const nextTabs = prev.openTabs.map((tab) => {
         if (tab.id !== tabId) return tab;
         const merged = [...tab.items];
@@ -385,6 +449,7 @@ export default function App() {
           updatedAt: now,
           items: merged,
           draftItems: undefined,
+          lastRoundItems: draft.map((d) => ({ ...d })),
         };
       });
 
@@ -402,11 +467,20 @@ export default function App() {
     });
 
     if (addedUnits > 0) {
-      showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success');
+      showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success', () => {
+        setState((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          openTabs: prevOpenTabs,
+          products: prevProducts,
+        }));
+        showToast('Ronda deshecha.', 'neutral');
+      });
     }
   };
 
   const handleSetConfirmedItemQty = (tabId: string, productId: string, nextQty: number) => {
+    const prevOpenTabs = state.openTabs;
     const now = new Date().toISOString();
     const safeQty = Math.max(0, Math.floor(nextQty));
     setState((prev) => ({
@@ -423,7 +497,18 @@ export default function App() {
         return { ...tab, updatedAt: now, items: nextItems };
       }),
     }));
-    showToast(safeQty === 0 ? 'Producto quitado de la cuenta.' : 'Cantidad actualizada.', 'success');
+    showToast(
+      safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.',
+      'success',
+      () => {
+        setState((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          openTabs: prevOpenTabs,
+        }));
+        showToast('Cambio deshecho.', 'neutral');
+      },
+    );
   };
 
   const handleSplitTabItems = (
@@ -431,6 +516,7 @@ export default function App() {
     moves: ReadonlyArray<{ productId: string; quantity: number }>,
     target: { kind: 'existing'; tabId: string } | { kind: 'new'; name: string },
   ) => {
+    const prevOpenTabs = state.openTabs;
     const now = new Date().toISOString();
     const moveMap = new Map<string, number>();
     for (const m of moves) {
@@ -441,39 +527,39 @@ export default function App() {
     }
     if (moveMap.size === 0) return;
 
+    const sourceTab = state.openTabs.find((t) => t.id === fromTabId);
+    if (!sourceTab) return;
+
     let totalMoved = 0;
-    let destinationLabel = '';
+    const movedItems: OpenTab['items'] = [];
+    const nextSourceItems: OpenTab['items'] = [];
+
+    for (const item of sourceTab.items) {
+      const req = moveMap.get(item.productId) ?? 0;
+      const actual = Math.min(req, item.cantidad);
+      if (actual > 0) {
+        movedItems.push({ ...item, cantidad: actual });
+        totalMoved += actual;
+      }
+      const remaining = item.cantidad - actual;
+      if (remaining > 0) {
+        nextSourceItems.push({ ...item, cantidad: remaining });
+      }
+    }
+
+    if (movedItems.length === 0) return;
+
+    const destinationLabel =
+      target.kind === 'existing'
+        ? (state.openTabs.find((t) => t.id === target.tabId)?.nombre ?? '')
+        : target.name.trim() || 'Cuenta separada';
 
     setState((prev) => {
-      const sourceTab = prev.openTabs.find((t) => t.id === fromTabId);
-      if (!sourceTab) return prev;
-
-      const movedItems: OpenTab['items'] = [];
-      const nextSourceItems: OpenTab['items'] = [];
-
-      for (const item of sourceTab.items) {
-        const req = moveMap.get(item.productId) ?? 0;
-        const actual = Math.min(req, item.cantidad);
-        if (actual > 0) {
-          movedItems.push({ ...item, cantidad: actual });
-          totalMoved += actual;
-        }
-        const remaining = item.cantidad - actual;
-        if (remaining > 0) {
-          nextSourceItems.push({ ...item, cantidad: remaining });
-        }
-      }
-
-      if (movedItems.length === 0) return prev;
-
       let nextTabs = prev.openTabs.map((tab) =>
         tab.id === fromTabId ? { ...tab, updatedAt: now, items: nextSourceItems } : tab,
       );
 
       if (target.kind === 'existing') {
-        const destTab = nextTabs.find((t) => t.id === target.tabId);
-        if (!destTab) return prev;
-        destinationLabel = destTab.nombre;
         nextTabs = nextTabs.map((tab) => {
           if (tab.id !== target.tabId) return tab;
           const merged = [...tab.items];
@@ -491,11 +577,9 @@ export default function App() {
           return { ...tab, updatedAt: now, items: merged };
         });
       } else {
-        const cleanName = target.name.trim() || 'Cuenta separada';
-        destinationLabel = cleanName;
         const createdTab: OpenTab = {
           id: generateId('tab'),
-          nombre: cleanName,
+          nombre: destinationLabel,
           createdAt: now,
           updatedAt: now,
           items: movedItems,
@@ -511,7 +595,14 @@ export default function App() {
     });
 
     if (destinationLabel && totalMoved > 0) {
-      showToast(`Movidas ${totalMoved} uds a ${destinationLabel}.`, 'success');
+      showToast(`Movidas ${totalMoved} uds a ${destinationLabel}.`, 'success', () => {
+        setState((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          openTabs: prevOpenTabs,
+        }));
+        showToast('Separación deshecha.', 'neutral');
+      });
     }
   };
 
@@ -856,7 +947,9 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className={`app-main ${hasStickyCheckoutBar ? 'has-checkout-bar' : ''}`}>
+      <main
+        className={`app-main ${hasDraftTray ? 'has-draft-tray' : hasStickyCheckoutBar ? 'has-checkout-bar' : ''}`}
+      >
         {activeNav === 'mesas' && (
           <MesasView
             products={state.products}
@@ -885,6 +978,7 @@ export default function App() {
             onAddProductToDraft={handleAddProductToDraft}
             onUpdateDraftQty={handleUpdateDraftQty}
             onDiscardDraft={handleDiscardDraft}
+            onRepeatLastRound={handleRepeatLastRound}
             onCommitDraftRound={handleCommitDraftRound}
             onSetConfirmedItemQty={handleSetConfirmedItemQty}
             onSplitTabItems={handleSplitTabItems}
@@ -935,7 +1029,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Thumb Navigation */}
+      {/* Bottom Thumb Navigation (becomes Left Sidebar on Desktop >= 960px) */}
       <nav className="bottom-nav" aria-label="Navegación principal">
         <button
           type="button"
@@ -1026,15 +1120,31 @@ export default function App() {
         onSaveRate={handleSaveBcvRate}
       />
 
-      {/* Live Feedback Toast (bottom floating pill — never blocks top tabs) */}
+      {/* Live Feedback Toast (bottom floating pill with optional Undo — never blocks top tabs) */}
       {toast && (
         <div
-          className={`toast ${toast.tone} ${hasStickyCheckoutBar ? 'with-checkout' : ''}`}
+          className={`toast ${toast.tone} ${toast.undoAction ? 'has-undo' : ''} ${
+            hasDraftTray ? 'with-draft-tray' : hasStickyCheckoutBar ? 'with-checkout' : ''
+          }`}
           role="status"
           aria-live="polite"
           id="app-toast"
         >
           <span>{toast.message}</span>
+          {toast.undoAction && (
+            <button
+              type="button"
+              id="btn-toast-undo"
+              className="toast-undo-btn"
+              onClick={() => {
+                const fn = toast.undoAction;
+                setToast(null);
+                fn?.();
+              }}
+            >
+              Deshacer
+            </button>
+          )}
         </div>
       )}
     </div>

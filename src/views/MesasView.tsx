@@ -279,7 +279,7 @@ export function MesasView({
           ) : null}
         </div>
       ) : (
-        <div className="order-lines" id="mesas-overview-list">
+        <div className="mesas-cards-grid" id="mesas-overview-list">
           {/* Open Accounts */}
           {showOpen &&
             openCards.map(({ tab, units, draftUnits, totalUsd, totalBs }) => (
@@ -461,11 +461,10 @@ export function MesasView({
               onChange={(e) => setNewTabName(e.target.value)}
               placeholder="Ej. Mesa 3, Barra..."
               maxLength={32}
-              autoFocus
             />
           </div>
 
-          <div className="chips-scroll" style={{ paddingRight: 4 }}>
+          <div className="payment-wrap-chips">
             {QUICK_TAB_PRESETS.map((preset) => (
               <button
                 key={preset}

@@ -204,36 +204,10 @@ export function CajaView({
         </button>
       </div>
 
-      {/* Collapsible accounting guide for managers */}
-      <details className="guide-details" id="caja-accounting-guide">
-        <summary className="guide-summary">
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <IconInfo size={16} />
-            <span>¿Cómo se calcula este cuadro?</span>
-          </span>
-          <IconChevronDown size={16} />
-        </summary>
-        <div className="guide-content">
-          <span>
-            • <strong>Fondo Caja:</strong> efectivo inicial en gaveta ($ y Bs). No suma a ventas.
-          </span>
-          <span>
-            • <strong>Total Cobrado:</strong> suma de los 9 canales de pago.
-          </span>
-          <span>
-            • <strong>Total Ventas:</strong> Total Cobrado + Deuda.
-          </span>
-          <span>
-            • <strong>Propinas:</strong> se llevan aparte y no suman a ventas.
-          </span>
-          <span>
-            • <strong>Tasa BCV:</strong> cada cuenta conserva la tasa del momento en que cerró.
-          </span>
-        </div>
-      </details>
-
-      {/* EXACT BUSINESS CLOSURE CARD */}
-      <section className="closure-card" id="caja-closure-card" aria-label="Cuadro de cierre de caja">
+      <div className="caja-workspace">
+        <div className="caja-left-col">
+          {/* EXACT BUSINESS CLOSURE CARD */}
+          <section className="closure-card" id="caja-closure-card" aria-label="Cuadro de cierre de caja">
         {/* 1. Fondo Caja Editable Header (Independent $ and Bs fields) */}
         <div className="fondo-caja-bar">
           <div className="fondo-caja-head">
@@ -366,18 +340,48 @@ export function CajaView({
         </div>
       </section>
 
-      {/* Copy for WhatsApp Button */}
-      <button
-        type="button"
-        id="btn-copy-whatsapp"
-        className="btn btn-lagoon btn-block"
-        onClick={handleCopyWhatsApp}
-      >
-        <IconCopy size={18} />
-        <span>Copiar cierre para WhatsApp</span>
-      </button>
+          {/* Copy for WhatsApp Button */}
+          <button
+            type="button"
+            id="btn-copy-whatsapp"
+            className="btn btn-lagoon btn-block"
+            onClick={handleCopyWhatsApp}
+          >
+            <IconCopy size={18} />
+            <span>Copiar cierre para WhatsApp</span>
+          </button>
+        </div>
 
-      {/* Pending Debts Section (with Cobrar / Liquidar deuda button) */}
+        <div className="caja-right-col">
+          {/* Collapsible accounting guide for managers */}
+          <details className="guide-details" id="caja-accounting-guide">
+            <summary className="guide-summary">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <IconInfo size={16} />
+                <span>¿Cómo se calcula este cuadro?</span>
+              </span>
+              <IconChevronDown size={16} />
+            </summary>
+            <div className="guide-content">
+              <span>
+                • <strong>Fondo Caja:</strong> efectivo inicial en gaveta ($ y Bs). No suma a ventas.
+              </span>
+              <span>
+                • <strong>Total Cobrado:</strong> suma de los 9 canales de pago.
+              </span>
+              <span>
+                • <strong>Total Ventas:</strong> Total Cobrado + Deuda.
+              </span>
+              <span>
+                • <strong>Propinas:</strong> se llevan aparte y no suman a ventas.
+              </span>
+              <span>
+                • <strong>Tasa BCV:</strong> cada cuenta conserva la tasa del momento en que cerró.
+              </span>
+            </div>
+          </details>
+
+          {/* Pending Debts Section (with Cobrar / Liquidar deuda button) */}
       {summary.deuda.tabs.length > 0 && (
         <section aria-label="Deudas pendientes">
           <div className="section-header" style={{ marginBottom: 8 }}>
@@ -595,6 +599,8 @@ export function CajaView({
           </div>
         )}
       </section>
+        </div>
+      </div>
 
       {/* Settle Debt Bottom Sheet */}
       <BottomSheet

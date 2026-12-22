@@ -143,100 +143,104 @@ export function AjustesView({
         <h2 className="section-title">Ajustes</h2>
       </div>
 
-      {/* Tasa BCV & Negocio */}
-      <form className="card form-stack" onSubmit={handleSaveSettings}>
-        <div className="field-group">
-          <label className="field-label" htmlFor="settings-bcv-rate">
-            Tasa BCV
-          </label>
-          <input
-            id="settings-bcv-rate"
-            type="text"
-            inputMode="decimal"
-            className="field-input tabular"
-            value={rateRaw}
-            onChange={(e) => {
-              setDraftRate(e.target.value);
-              setRateError('');
-            }}
-            placeholder="52.40"
-          />
-          <span className="field-hint">
-            Actualizada: {formatShortDate(state.settings.bcvUpdatedAt)}
-          </span>
-          {rateError && <span className="field-error">{rateError}</span>}
+      <div className="ajustes-workspace">
+        <div className="ajustes-col">
+          {/* Tasa BCV & Negocio */}
+          <form className="card form-stack" onSubmit={handleSaveSettings}>
+            <div className="field-group">
+              <label className="field-label" htmlFor="settings-bcv-rate">
+                Tasa BCV
+              </label>
+              <input
+                id="settings-bcv-rate"
+                type="text"
+                inputMode="decimal"
+                className="field-input tabular"
+                value={rateRaw}
+                onChange={(e) => {
+                  setDraftRate(e.target.value);
+                  setRateError('');
+                }}
+                placeholder="52.40"
+              />
+              <span className="field-hint">
+                Actualizada: {formatShortDate(state.settings.bcvUpdatedAt)}
+              </span>
+              {rateError && <span className="field-error">{rateError}</span>}
+            </div>
+
+            {isRateValid && (
+              <div className="card-elevated tabular" style={{ padding: '10px 12px' }}>
+                <div className="kv-row" style={{ paddingTop: 0 }}>
+                  <span className="kv-label">$1.00</span>
+                  <span className="kv-value">{formatBs(parsedRate)}</span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-label">$5.00</span>
+                  <span className="kv-value">{formatBs(parsedRate * 5)}</span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-label">$20.00</span>
+                  <span className="kv-value">{formatBs(parsedRate * 20)}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="settings-business-name">
+                Negocio
+              </label>
+              <input
+                id="settings-business-name"
+                type="text"
+                className="field-input"
+                value={businessName}
+                onChange={(e) => setDraftBusinessName(e.target.value)}
+                maxLength={36}
+                placeholder="Comanda Local"
+              />
+            </div>
+
+            <button type="submit" id="btn-save-settings" className="btn btn-primary btn-block">
+              <IconCheck size={18} />
+              <span>Guardar</span>
+            </button>
+          </form>
+
+          {/* Tema */}
+          <section className="card form-stack" aria-label="Tema">
+            <h3 className="section-title" style={{ fontSize: '0.96rem' }}>
+              Tema
+            </h3>
+
+            <div className="segmented" role="radiogroup" aria-label="Tema">
+              <button
+                type="button"
+                role="radio"
+                id="theme-caribe-dark"
+                aria-checked={state.settings.theme === 'caribe_dark'}
+                className={`segmented-btn ${state.settings.theme === 'caribe_dark' ? 'active' : ''}`}
+                onClick={() => handleThemeChange('caribe_dark')}
+              >
+                Oscuro
+              </button>
+              <button
+                type="button"
+                role="radio"
+                id="theme-caribe-light"
+                aria-checked={state.settings.theme === 'caribe_light'}
+                className={`segmented-btn ${state.settings.theme === 'caribe_light' ? 'active' : ''}`}
+                onClick={() => handleThemeChange('caribe_light')}
+              >
+                Claro
+              </button>
+            </div>
+          </section>
         </div>
 
-        {isRateValid && (
-          <div className="card-elevated tabular" style={{ padding: '10px 12px' }}>
-            <div className="kv-row" style={{ paddingTop: 0 }}>
-              <span className="kv-label">$1.00</span>
-              <span className="kv-value">{formatBs(parsedRate)}</span>
-            </div>
-            <div className="kv-row">
-              <span className="kv-label">$5.00</span>
-              <span className="kv-value">{formatBs(parsedRate * 5)}</span>
-            </div>
-            <div className="kv-row">
-              <span className="kv-label">$20.00</span>
-              <span className="kv-value">{formatBs(parsedRate * 20)}</span>
-            </div>
-          </div>
-        )}
-
-        <div className="field-group">
-          <label className="field-label" htmlFor="settings-business-name">
-            Negocio
-          </label>
-          <input
-            id="settings-business-name"
-            type="text"
-            className="field-input"
-            value={businessName}
-            onChange={(e) => setDraftBusinessName(e.target.value)}
-            maxLength={36}
-            placeholder="Comanda Local"
-          />
-        </div>
-
-        <button type="submit" id="btn-save-settings" className="btn btn-primary btn-block">
-          <IconCheck size={18} />
-          <span>Guardar</span>
-        </button>
-      </form>
-
-      {/* Tema */}
-      <section className="card form-stack" aria-label="Tema">
-        <h3 className="section-title" style={{ fontSize: '0.96rem' }}>
-          Tema
-        </h3>
-
-        <div className="segmented" role="radiogroup" aria-label="Tema">
-          <button
-            type="button"
-            role="radio"
-            id="theme-caribe-dark"
-            aria-checked={state.settings.theme === 'caribe_dark'}
-            className={`segmented-btn ${state.settings.theme === 'caribe_dark' ? 'active' : ''}`}
-            onClick={() => handleThemeChange('caribe_dark')}
-          >
-            Oscuro
-          </button>
-          <button
-            type="button"
-            role="radio"
-            id="theme-caribe-light"
-            aria-checked={state.settings.theme === 'caribe_light'}
-            className={`segmented-btn ${state.settings.theme === 'caribe_light' ? 'active' : ''}`}
-            onClick={() => handleThemeChange('caribe_light')}
-          >
-            Claro
-          </button>
-        </div>
-      </section>
-
-      {/* Canales de pago */}
-      <section className="card form-stack" aria-label="Canales de pago">
+        <div className="ajustes-col">
+          {/* Canales de pago */}
+          <section className="card form-stack" aria-label="Canales de pago">
         <div className="section-header">
           <h3 className="section-title" style={{ fontSize: '0.96rem' }}>
             Canales de pago
@@ -369,6 +373,8 @@ export function AjustesView({
           </button>
         </div>
       </section>
+        </div>
+      </div>
 
       {/* Import Confirmation Sheet */}
       <BottomSheet

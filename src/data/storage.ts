@@ -301,6 +301,9 @@ function sanitizeOpenTab(raw: unknown, index: number): OpenTab | null {
   const draftItems = Array.isArray(raw.draftItems)
     ? raw.draftItems.map(sanitizeTabItem).filter((item): item is TabItem => item !== null)
     : [];
+  const lastRoundItems = Array.isArray(raw.lastRoundItems)
+    ? raw.lastRoundItems.map(sanitizeTabItem).filter((item): item is TabItem => item !== null)
+    : [];
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `tab_imp_${index}`,
@@ -309,6 +312,7 @@ function sanitizeOpenTab(raw: unknown, index: number): OpenTab | null {
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
     items,
     ...(draftItems.length > 0 ? { draftItems } : {}),
+    ...(lastRoundItems.length > 0 ? { lastRoundItems } : {}),
   };
 }
 

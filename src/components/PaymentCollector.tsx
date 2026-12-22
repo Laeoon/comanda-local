@@ -240,7 +240,7 @@ export function PaymentCollector({
         <div className="form-stack" style={{ gap: 10 }}>
           <div className="field-group">
             <span className="field-label">Canales</span>
-            <div className="chips-scroll" style={{ paddingRight: 4 }}>
+            <div className="payment-wrap-chips">
               {activeChannels.map((ch) => {
                 const active = mixedIds.includes(ch.id);
                 return (
@@ -399,29 +399,31 @@ export function PaymentCollector({
         </div>
       )}
 
-      {/* Confirm CTA */}
-      {mode === 'debt' && allowDebt ? (
-        <button
-          type="button"
-          id="btn-confirm-debt"
-          className="btn btn-lg btn-primary btn-block"
-          onClick={() => onConfirmDebt?.(debtNote.trim())}
-        >
-          <IconCheck size={20} />
-          <span>Registrar deuda</span>
-        </button>
-      ) : (
-        <button
-          type="button"
-          id="btn-confirm-checkout"
-          className="btn btn-lg btn-primary btn-block"
-          disabled={mode === 'mixed' && !mixedBalance.isBalanced}
-          onClick={handleSubmitPaid}
-        >
-          <IconCheck size={20} />
-          <span>{confirmPaidLabel}</span>
-        </button>
-      )}
+      {/* Sticky Confirm CTA — always reachable without clipping */}
+      <div className="collector-sticky-cta">
+        {mode === 'debt' && allowDebt ? (
+          <button
+            type="button"
+            id="btn-confirm-debt"
+            className="btn btn-lg btn-primary btn-block"
+            onClick={() => onConfirmDebt?.(debtNote.trim())}
+          >
+            <IconCheck size={20} />
+            <span>Registrar deuda</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            id="btn-confirm-checkout"
+            className="btn btn-lg btn-primary btn-block"
+            disabled={mode === 'mixed' && !mixedBalance.isBalanced}
+            onClick={handleSubmitPaid}
+          >
+            <IconCheck size={20} />
+            <span>{confirmPaidLabel}</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }
