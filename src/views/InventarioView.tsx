@@ -22,6 +22,9 @@ interface InventarioViewProps {
   onDeleteProduct: (id: string) => void;
   onAdjustStock: (id: string, delta: number) => void;
   onSetStock: (id: string, stock: number) => void;
+  onToggleAvailable?: (id: string) => void;
+  onReportWaste?: (product: Product) => void;
+  onReportInternal?: (product: Product) => void;
 }
 
 export function InventarioView({
@@ -32,6 +35,9 @@ export function InventarioView({
   onDeleteProduct,
   onAdjustStock,
   onSetStock,
+  onToggleAvailable,
+  onReportWaste,
+  onReportInternal,
 }: InventarioViewProps) {
   const [query, setQuery] = useState('');
   const [filterKey, setFilterKey] = useState<string>('__all__');
@@ -266,19 +272,37 @@ export function InventarioView({
                     <h3 className="product-card-title">{product.nombre}</h3>
                     <div className="product-card-cat" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', marginTop: 4 }}>
                       <span>{product.categoria}</span>
-                      <span className={`status-pill ${isOut ? 'out' : isLow ? 'low' : 'ok'}`}>
-                        {isOut
-                          ? 'Agotado'
-                          : isLow
-                            ? `Bajo (mín. ${product.stockMinimo})`
-                            : `OK (mín. ${product.stockMinimo})`}
-                      </span>
+                      {product.available === false ? (
+                        <span className="status-pill out">No disponible</span>
+                      ) : (
+                        <span className={`status-pill ${isOut ? 'out' : isLow ? 'low' : 'ok'}`}>
+                          {isOut
+                            ? 'Agotado'
+                            : isLow
+                              ? `Bajo (mín. ${product.stockMinimo})`
+                              : `OK (mín. ${product.stockMinimo})`}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  <div className="product-card-price tabular">
-                    <div className="product-card-usd">{formatUsd(product.precioUsd)}</div>
-                    <div className="product-card-bs">{formatBs(priceBs)}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    {onToggleAvailable && (
+                      <button
+                        type="button"
+                        id={`toggle-avail-${product.id}`}
+                        className={`toggle-pill ${product.available !== false ? 'on' : ''}`}
+                        onClick={() => onToggleAvailable(product.id)}
+                        aria-pressed={product.available !== false}
+                        title="Activar o desactivar disponibilidad"
+                      >
+                        {product.available !== false ? 'ON' : 'OFF'}
+                      </button>
+                    )}
+                    <div className="product-card-price tabular">
+                      <div className="product-card-usd">{formatUsd(product.precioUsd)}</div>
+                      <div className="product-card-bs">{formatBs(priceBs)}</div>
+                    </div>
                   </div>
                 </div>
 
@@ -334,15 +358,37 @@ export function InventarioView({
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    id={`edit-prod-${product.id}`}
-                    className="icon-btn"
-                    onClick={() => openEditForm(product)}
-                    aria-label={`Editar ${product.nombre}`}
-                  >
-                    <IconEdit size={17} />
-                  </button>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    {onReportWaste && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        style={{ color: 'var(--danger-text)', padding: '0 6px' }}
+                        onClick={() => onReportWaste(product)}
+                      >
+                        Merma
+                      </button>
+                    )}
+                    {onReportInternal && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        style={{ padding: '0 6px' }}
+                        onClick={() => onReportInternal(product)}
+                      >
+                        Interno
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      id={`edit-prod-${product.id}`}
+                      className="icon-btn"
+                      onClick={() => openEditForm(product)}
+                      aria-label={`Editar ${product.nombre}`}
+                    >
+                      <IconEdit size={17} />
+                    </button>
+                  </div>
                 </div>
               </article>
             );

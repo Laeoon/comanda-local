@@ -18,7 +18,7 @@ import {
 } from '../utils/format.ts';
 import { BottomSheet } from './BottomSheet';
 import { IconAlert, IconCheck } from './Icons';
-import { PaymentCollector } from './PaymentCollector';
+import { PaymentCollector, type PendingReceiptUpload } from './PaymentCollector';
 import { SearchInput } from './SearchInput';
 
 interface DetailedSaleSheetProps {
@@ -34,6 +34,7 @@ interface DetailedSaleSheetProps {
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => void;
 }
 
@@ -224,8 +225,16 @@ function DetailedSaleFlow({
           bcvRate={bcvRate}
           allowDebt={false}
           confirmPaidLabel="Confirmar cobro"
-          onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId) => {
-            onConfirmDetailedSale(cart, note.trim(), payments, tipUsd, tipBs, tipChannelId);
+          onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+            onConfirmDetailedSale(
+              cart,
+              note.trim(),
+              payments,
+              tipUsd,
+              tipBs,
+              tipChannelId,
+              receiptUploads,
+            );
             onClose();
           }}
         />

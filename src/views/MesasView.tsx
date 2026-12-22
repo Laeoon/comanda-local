@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { IconCheck, IconCopy, IconPlus } from '../components/Icons';
-import { PaymentCollector } from '../components/PaymentCollector';
+import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import { formatWhatsAppTabText } from '../data/accounting.ts';
 import type {
   ClosedTab,
@@ -32,6 +32,7 @@ interface MesasViewProps {
   closedTabs: ClosedTab[];
   bcvRate: number;
   paymentChannels: PaymentChannelConfig[];
+  canCharge?: boolean;
   onOpenTabInComanda: (tabId: string) => void;
   onCreateTabAndOpen: (name: string) => void;
   onOpenDetailedSale: () => void;
@@ -42,6 +43,7 @@ interface MesasViewProps {
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => void;
 }
 
@@ -69,6 +71,7 @@ export function MesasView({
   closedTabs,
   bcvRate,
   paymentChannels,
+  canCharge = true,
   onOpenTabInComanda,
   onCreateTabAndOpen,
   onOpenDetailedSale,
@@ -95,9 +98,13 @@ export function MesasView({
       let units = 0;
       for (const item of tab.items) {
         const live = productMap.get(item.productId);
-        const unitUsd = live ? live.precioUsd : item.precioUsd;
+        const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
+        const unitUsd = live ? round2(live.precioUsd + extrasSum) : item.precioUsd;
         totalUsd = round2(totalUsd + round2(unitUsd * item.cantidad));
         units += item.cantidad;
+      }
+      if (tab.serviceType === 'delivery' && tab.deliveryFeeUsd) {
+        totalUsd = round2(totalUsd + tab.deliveryFeeUsd);
       }
       const draftUnits = (tab.draftItems ?? []).reduce((sum, i) => sum + i.cantidad, 0);
       return {
@@ -217,14 +224,16 @@ export function MesasView({
       <div className="section-header">
         <h2 className="section-title">Mesas</h2>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <button
-            type="button"
-            id="btn-mesas-detallado"
-            className="btn btn-lagoon btn-sm"
-            onClick={onOpenDetailedSale}
-          >
-            <span>Detallado</span>
-          </button>
+          {canCharge && (
+            <button
+              type="button"
+              id="btn-mesas-detallado"
+              className="btn btn-lagoon btn-sm"
+              onClick={onOpenDetailedSale}
+            >
+              <span>Detallado</span>
+            </button>
+          )}
           <button
             type="button"
             id="btn-mesas-new"
@@ -446,16 +455,18 @@ export function MesasView({
                 {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  id={`mesa-settle-debt-${debt.id}`}
-                  className="btn btn-sm btn-primary"
-                  style={{ flex: 1 }}
-                  onClick={() => setSettlingDebtTab(debt)}
-                >
-                  <IconCheck size={16} />
-                  <span>Cobrar deuda</span>
-                </button>
+                {canCharge && (
+                  <button
+                    type="button"
+                    id={`mesa-settle-debt-${debt.id}`}
+                    className="btn btn-sm btn-primary"
+                    style={{ flex: 1 }}
+                    onClick={() => setSettlingDebtTab(debt)}
+                  >
+                    <IconCheck size={16} />
+                    <span>Cobrar deuda</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   id={`mesa-copy-debt-${debt.id}`}
@@ -652,8 +663,15 @@ export function MesasView({
               bcvRate={settlingDebtTab.bcvRateSnapshot}
               allowDebt={false}
               confirmPaidLabel="Liquidar deuda"
-              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId) => {
-                onSettleDebt(settlingDebtTab.id, payments, tipUsd, tipBs, tipChannelId);
+              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+                onSettleDebt(
+                  settlingDebtTab.id,
+                  payments,
+                  tipUsd,
+                  tipBs,
+                  tipChannelId,
+                  receiptUploads,
+                );
                 setSettlingDebtTab(null);
               }}
             />

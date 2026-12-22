@@ -11,7 +11,11 @@ import {
   IconSplit,
   IconTrash,
 } from '../components/Icons';
-import { PaymentCollector } from '../components/PaymentCollector';
+import {
+  ItemModifierSheet,
+  type ModifiedOrderSelection,
+} from '../components/ItemModifierSheet';
+import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import { SearchInput } from '../components/SearchInput';
 import { formatWhatsAppTabText } from '../data/accounting.ts';
 import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
@@ -21,6 +25,7 @@ import type {
   PaymentChannelConfig,
   PaymentChannelId,
   Product,
+  TabServiceType,
 } from '../types.ts';
 import { copyPlainText } from '../utils/clipboard.ts';
 import {
@@ -28,6 +33,7 @@ import {
   formatRate,
   formatUsd,
   normalizeText,
+  parseDecimalInput,
   round2,
   usdToBs,
 } from '../utils/format.ts';
@@ -39,6 +45,8 @@ interface ComandaViewProps {
   activeTabId: string | null;
   bcvRate: number;
   paymentChannels: PaymentChannelConfig[];
+  canCharge?: boolean;
+  defaultDeliveryFeeUsd?: number;
   onGoToMesas: () => void;
   onOpenDetailedSale: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
@@ -47,6 +55,8 @@ interface ComandaViewProps {
   onRenameTab: (tabId: string, newName: string) => void;
   onDeleteTab: (tabId: string) => void;
   onAddProductToDraft: (product: Product) => void;
+  onAddModifiedProductToDraft?: (product: Product, selection: ModifiedOrderSelection) => void;
+  onUpdateTabService?: (tabId: string, serviceType: TabServiceType, deliveryFeeUsd?: number) => void;
   onUpdateDraftQty: (tabId: string, productId: string, delta: number) => void;
   onDiscardDraft: (tabId: string) => void;
   onRepeatLastRound: (tabId: string) => void;
@@ -63,6 +73,7 @@ interface ComandaViewProps {
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => void;
   onCloseTabAsDebt: (tabId: string, debtNote: string) => void;
 }
@@ -91,6 +102,8 @@ export function ComandaView({
   activeTabId,
   bcvRate,
   paymentChannels,
+  canCharge = true,
+  defaultDeliveryFeeUsd = 2,
   onGoToMesas,
   onOpenDetailedSale,
   onNotify,
@@ -99,6 +112,8 @@ export function ComandaView({
   onRenameTab,
   onDeleteTab,
   onAddProductToDraft,
+  onAddModifiedProductToDraft,
+  onUpdateTabService,
   onUpdateDraftQty,
   onDiscardDraft,
   onRepeatLastRound,
@@ -114,6 +129,7 @@ export function ComandaView({
   const [searchFocused, setSearchFocused] = useState(false);
   const [quickCategory, setQuickCategory] = useState<string>('__top__');
   const [draftTrayExpanded, setDraftTrayExpanded] = useState(true);
+  const [modifyingProduct, setModifyingProduct] = useState<Product | null>(null);
 
   // Modals / Bottom sheets
   const [newTabOpen, setNewTabOpen] = useState(false);
@@ -212,10 +228,14 @@ export function ComandaView({
   // Draft round lines (staged before adding to confirmed account)
   const draftLines = useMemo(() => {
     if (!activeTab) return [];
-    const confirmedMap = new Map(activeTab.items.map((i) => [i.productId, i.cantidad]));
-    return (activeTab.draftItems ?? []).map((item) => {
+    const confirmedMap = new Map<string, number>();
+    for (const i of activeTab.items) {
+      confirmedMap.set(i.productId, (confirmedMap.get(i.productId) ?? 0) + i.cantidad);
+    }
+    return (activeTab.draftItems ?? []).map((item, idx) => {
       const product = productMap.get(item.productId);
-      const unitUsd = product ? product.precioUsd : item.precioUsd;
+      const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
+      const unitUsd = product ? round2(product.precioUsd + extrasSum) : item.precioUsd;
       const nombre = product ? product.nombre : item.nombre;
       const subtotalUsd = round2(unitUsd * item.cantidad);
       const subtotalBs = usdToBs(subtotalUsd, bcvRate);
@@ -223,8 +243,10 @@ export function ComandaView({
       const alreadyConfirmed = confirmedMap.get(item.productId) ?? 0;
       const totalReserved = reservedAcrossTabs.get(item.productId) ?? item.cantidad;
       const exceedsStock = product ? totalReserved > product.stock : false;
+      const lineKey = item.lineId ?? `${item.productId}_${idx}`;
       return {
         ...item,
+        lineKey,
         nombre,
         unitUsd,
         subtotalUsd,
@@ -249,9 +271,10 @@ export function ComandaView({
   // Confirmed lines already in account
   const confirmedLines = useMemo(() => {
     if (!activeTab) return [];
-    return activeTab.items.map((item) => {
+    return activeTab.items.map((item, idx) => {
       const product = productMap.get(item.productId);
-      const unitUsd = product ? product.precioUsd : item.precioUsd;
+      const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
+      const unitUsd = product ? round2(product.precioUsd + extrasSum) : item.precioUsd;
       const nombre = product ? product.nombre : item.nombre;
       const subtotalUsd = round2(unitUsd * item.cantidad);
       const subtotalBs = usdToBs(subtotalUsd, bcvRate);
@@ -259,8 +282,10 @@ export function ComandaView({
       const totalReserved = reservedAcrossTabs.get(item.productId) ?? item.cantidad;
       const exceedsOwnStock = product ? item.cantidad > product.stock : false;
       const exceedsCombinedStock = product ? totalReserved > product.stock : false;
+      const lineKey = item.lineId ?? `${item.productId}_${idx}`;
       return {
         ...item,
+        lineKey,
         nombre,
         unitUsd,
         subtotalUsd,
@@ -273,11 +298,35 @@ export function ComandaView({
     });
   }, [activeTab, productMap, bcvRate, reservedAcrossTabs]);
 
+  const deliveryFeeUsd =
+    activeTab?.serviceType === 'delivery' ? round2(activeTab.deliveryFeeUsd ?? 0) : 0;
+
   const tabTotalUsd = useMemo(
-    () => round2(confirmedLines.reduce((sum, line) => sum + line.subtotalUsd, 0)),
-    [confirmedLines],
+    () =>
+      round2(
+        confirmedLines.reduce((sum, line) => sum + line.subtotalUsd, 0) + deliveryFeeUsd,
+      ),
+    [confirmedLines, deliveryFeeUsd],
   );
   const tabTotalBs = useMemo(() => usdToBs(tabTotalUsd, bcvRate), [tabTotalUsd, bcvRate]);
+
+  const handlePickProduct = (product: Product) => {
+    if (product.available === false) {
+      onNotify(`${product.nombre} no está disponible.`, 'warn');
+      return;
+    }
+    const needsModifiers = Boolean(
+      onAddModifiedProductToDraft &&
+        ((product.removableIngredients && product.removableIngredients.length > 0) ||
+          (product.mixerChoices && product.mixerChoices.length > 0) ||
+          (product.extras && product.extras.length > 0)),
+    );
+    if (needsModifiers) {
+      setModifyingProduct(product);
+      return;
+    }
+    onAddProductToDraft(product);
+  };
 
   const lastRoundSummary = useMemo(() => {
     const items = activeTab?.lastRoundItems ?? [];
@@ -306,7 +355,7 @@ export function ComandaView({
   const showDropdown = debouncedQuery.length > 0 && searchFocused;
 
   const handleSelectSuggestion = (product: Product) => {
-    onAddProductToDraft(product);
+    handlePickProduct(product);
     setRawQuery('');
     setDebouncedQuery('');
     requestAnimationFrame(() => {
@@ -603,6 +652,76 @@ export function ComandaView({
                   </div>
                 </div>
 
+                {onUpdateTabService && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      flexWrap: 'wrap',
+                      marginBottom: 8,
+                    }}
+                  >
+                    {(
+                      [
+                        ['local', 'En local'],
+                        ['llevar', 'Para llevar'],
+                        ['delivery', 'Delivery'],
+                      ] as const
+                    ).map(([svc, label]) => {
+                      const active = (activeTab.serviceType ?? 'local') === svc;
+                      return (
+                        <button
+                          key={svc}
+                          type="button"
+                          className={`filter-chip ${active ? 'active' : ''}`}
+                          onClick={() =>
+                            onUpdateTabService(
+                              activeTab.id,
+                              svc,
+                              svc === 'delivery'
+                                ? (activeTab.deliveryFeeUsd ?? defaultDeliveryFeeUsd)
+                                : 0,
+                            )
+                          }
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                    {activeTab.serviceType === 'delivery' && (
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <span>Envío $:</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          className="field-input tabular"
+                          style={{ width: 68, minHeight: 32, padding: '0 8px', fontSize: '0.82rem' }}
+                          value={String(activeTab.deliveryFeeUsd ?? defaultDeliveryFeeUsd)}
+                          onChange={(e) => {
+                            const val = parseDecimalInput(e.target.value);
+                            onUpdateTabService(
+                              activeTab.id,
+                              'delivery',
+                              Number.isFinite(val) && val >= 0 ? round2(val) : 0,
+                            );
+                          }}
+                          aria-label="Costo de delivery en dólares"
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+
                 {stockWarningsCount > 0 && (
                   <div className="banner danger">
                     <IconAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
@@ -686,51 +805,76 @@ export function ComandaView({
 
                     {draftTrayExpanded && (
                       <div className="draft-tray-items">
-                        {draftLines.map((line) => (
-                          <div
-                            key={line.productId}
-                            id={`draft-line-${line.productId}`}
-                            className={`draft-line-row ${line.exceedsStock ? 'stock-warn' : ''}`}
-                          >
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div style={{ fontSize: '0.88rem', fontWeight: 700 }}>
-                                {line.nombre}
+                        {draftLines.map((line) => {
+                          const modParts = [
+                            line.mixerLabel ? `Con ${line.mixerLabel}` : '',
+                            line.removed?.length ? `Sin ${line.removed.join(', ')}` : '',
+                            line.extras?.length
+                              ? `+ ${line.extras.map((e) => e.label).join(', ')}`
+                              : '',
+                            line.note ? line.note : '',
+                          ].filter(Boolean);
+                          return (
+                            <div
+                              key={line.lineKey}
+                              id={`draft-line-${line.lineKey}`}
+                              className={`draft-line-row ${line.exceedsStock ? 'stock-warn' : ''}`}
+                            >
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontSize: '0.88rem', fontWeight: 700 }}>
+                                  {line.nombre}
+                                </div>
+                                {modParts.length > 0 && (
+                                  <div
+                                    style={{
+                                      fontSize: '0.72rem',
+                                      color: 'var(--teal-accent)',
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    {modParts.join(' · ')}
+                                  </div>
+                                )}
+                                <div
+                                  className="tabular"
+                                  style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}
+                                >
+                                  {formatUsd(line.subtotalUsd)} · {formatBs(line.subtotalBs)}
+                                  {line.alreadyConfirmed > 0
+                                    ? ` · ya tiene ${line.alreadyConfirmed}`
+                                    : ''}
+                                </div>
                               </div>
-                              <div
-                                className="tabular"
-                                style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}
-                              >
-                                {formatUsd(line.subtotalUsd)} · {formatBs(line.subtotalBs)}
-                                {line.alreadyConfirmed > 0
-                                  ? ` · ya tiene ${line.alreadyConfirmed}`
-                                  : ''}
+                              <div className="qty-stepper">
+                                <button
+                                  type="button"
+                                  id={`draft-minus-${line.lineKey}`}
+                                  className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
+                                  style={{ width: 36, height: 34 }}
+                                  onClick={() =>
+                                    onUpdateDraftQty(activeTab.id, line.lineId ?? line.productId, -1)
+                                  }
+                                  aria-label={`Restar 1 ${line.nombre} de la ronda`}
+                                >
+                                  −
+                                </button>
+                                <span className="qty-value tabular">{line.cantidad}</span>
+                                <button
+                                  type="button"
+                                  id={`draft-plus-${line.lineKey}`}
+                                  className="qty-btn plus"
+                                  style={{ width: 36, height: 34 }}
+                                  onClick={() =>
+                                    onUpdateDraftQty(activeTab.id, line.lineId ?? line.productId, 1)
+                                  }
+                                  aria-label={`Sumar 1 ${line.nombre} a la ronda`}
+                                >
+                                  +
+                                </button>
                               </div>
                             </div>
-                            <div className="qty-stepper">
-                              <button
-                                type="button"
-                                id={`draft-minus-${line.productId}`}
-                                className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
-                                style={{ width: 36, height: 34 }}
-                                onClick={() => onUpdateDraftQty(activeTab.id, line.productId, -1)}
-                                aria-label={`Restar 1 ${line.nombre} de la ronda`}
-                              >
-                                −
-                              </button>
-                              <span className="qty-value tabular">{line.cantidad}</span>
-                              <button
-                                type="button"
-                                id={`draft-plus-${line.productId}`}
-                                className="qty-btn plus"
-                                style={{ width: 36, height: 34 }}
-                                onClick={() => onUpdateDraftQty(activeTab.id, line.productId, 1)}
-                                aria-label={`Sumar 1 ${line.nombre} a la ronda`}
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
@@ -768,11 +912,20 @@ export function ComandaView({
                       {confirmedLines.map((line) => {
                         const hasStockIssue = line.exceedsOwnStock || line.exceedsCombinedStock;
                         const unitBs = usdToBs(line.unitUsd, bcvRate);
+                        const modParts = [
+                          line.mixerLabel ? `Con ${line.mixerLabel}` : '',
+                          line.removed?.length ? `Sin ${line.removed.join(', ')}` : '',
+                          line.extras?.length
+                            ? `+ ${line.extras.map((e) => e.label).join(', ')}`
+                            : '',
+                          line.note ? line.note : '',
+                        ].filter(Boolean);
+                        const targetKey = line.lineId ?? line.productId;
                         return (
                           <div
-                            key={line.productId}
+                            key={line.lineKey}
                             className={`order-line ${hasStockIssue ? 'stock-warn' : ''}`}
-                            id={`order-line-${line.productId}`}
+                            id={`order-line-${line.lineKey}`}
                           >
                             <div className="order-line-top">
                               <div
@@ -786,7 +939,29 @@ export function ComandaView({
                               >
                                 <span className="confirmed-qty-chip">{line.cantidad}×</span>
                                 <div className="order-line-info">
-                                  <div className="order-line-name">{line.nombre}</div>
+                                  <div className="order-line-name">
+                                    {line.nombre}
+                                    {line.prepStatus === 'ready' && (
+                                      <span
+                                        className="status-pill ok"
+                                        style={{ marginLeft: 6, fontSize: '0.68rem' }}
+                                      >
+                                        Listo
+                                      </span>
+                                    )}
+                                  </div>
+                                  {modParts.length > 0 && (
+                                    <div
+                                      style={{
+                                        fontSize: '0.74rem',
+                                        color: 'var(--teal-accent)',
+                                        fontWeight: 600,
+                                        marginTop: 2,
+                                      }}
+                                    >
+                                      {modParts.join(' · ')}
+                                    </div>
+                                  )}
                                   <div className="order-line-unit tabular">
                                     {formatUsd(line.unitUsd)} · {formatBs(unitBs)} c/u
                                   </div>
@@ -803,11 +978,11 @@ export function ComandaView({
                                 <div className="qty-stepper">
                                   <button
                                     type="button"
-                                    id={`qty-minus-${line.productId}`}
+                                    id={`qty-minus-${line.lineKey}`}
                                     className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
                                     onClick={() =>
                                       setEditingConfirmed({
-                                        productId: line.productId,
+                                        productId: targetKey,
                                         nombre: line.nombre,
                                         currentQty: line.cantidad,
                                         initialNextQty: Math.max(0, line.cantidad - 1),
@@ -820,11 +995,11 @@ export function ComandaView({
                                   <span className="qty-value tabular">{line.cantidad}</span>
                                   <button
                                     type="button"
-                                    id={`qty-plus-${line.productId}`}
+                                    id={`qty-plus-${line.lineKey}`}
                                     className="qty-btn plus"
                                     onClick={() =>
                                       setEditingConfirmed({
-                                        productId: line.productId,
+                                        productId: targetKey,
                                         nombre: line.nombre,
                                         currentQty: line.cantidad,
                                         initialNextQty: line.cantidad + 1,
@@ -883,15 +1058,17 @@ export function ComandaView({
                       <div className="checkout-usd">{formatUsd(tabTotalUsd)}</div>
                       <div className="checkout-bs">{formatBs(tabTotalBs)}</div>
                     </div>
-                    <button
-                      type="button"
-                      id="btn-open-checkout"
-                      className="checkout-cta"
-                      onClick={() => setCheckoutOpen(true)}
-                    >
-                      <IconCheck size={20} />
-                      <span>Cobrar</span>
-                    </button>
+                    {canCharge && (
+                      <button
+                        type="button"
+                        id="btn-open-checkout"
+                        className="checkout-cta"
+                        onClick={() => setCheckoutOpen(true)}
+                      >
+                        <IconCheck size={20} />
+                        <span>Cobrar</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </>
@@ -933,8 +1110,9 @@ export function ComandaView({
 
                 <div className="quick-products-grid">
                   {quickProducts.map((product) => {
-                    const isOut = product.stock === 0;
-                    const isLow = product.stock > 0 && product.stock <= product.stockMinimo;
+                    const isUnavailable = product.available === false;
+                    const isOut = product.stock === 0 || isUnavailable;
+                    const isLow = !isUnavailable && product.stock > 0 && product.stock <= product.stockMinimo;
                     const priceBs = usdToBs(product.precioUsd, bcvRate);
                     return (
                       <button
@@ -942,7 +1120,7 @@ export function ComandaView({
                         type="button"
                         id={`quick-add-${product.id}`}
                         className={`quick-product-btn ${isOut ? 'out-of-stock' : ''}`}
-                        onClick={() => onAddProductToDraft(product)}
+                        onClick={() => handlePickProduct(product)}
                       >
                         <div className="quick-product-name">{product.nombre}</div>
                         <div className="quick-product-foot tabular">
@@ -950,11 +1128,13 @@ export function ComandaView({
                             <div className="quick-product-usd">{formatUsd(product.precioUsd)}</div>
                             <div className="quick-product-bs">{formatBs(priceBs)}</div>
                           </div>
-                          {(isOut || isLow) && (
+                          {isUnavailable ? (
+                            <span className="status-pill out">OFF</span>
+                          ) : (isOut || isLow) ? (
                             <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
                               {isOut ? '0' : `${product.stock}`}
                             </span>
-                          )}
+                          ) : null}
                         </div>
                       </button>
                     );
@@ -1208,8 +1388,15 @@ export function ComandaView({
               bcvRate={bcvRate}
               allowDebt
               confirmPaidLabel="Confirmar cobro"
-              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId) => {
-                onCloseTabPaid(activeTab.id, payments, tipUsd, tipBs, tipChannelId);
+              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+                onCloseTabPaid(
+                  activeTab.id,
+                  payments,
+                  tipUsd,
+                  tipBs,
+                  tipChannelId,
+                  receiptUploads,
+                );
                 setCheckoutOpen(false);
               }}
               onConfirmDebt={(debtNote) => {
@@ -1220,6 +1407,15 @@ export function ComandaView({
           </div>
         )}
       </BottomSheet>
+
+      <ItemModifierSheet
+        product={modifyingProduct}
+        bcvRate={bcvRate}
+        onClose={() => setModifyingProduct(null)}
+        onConfirm={(prod, selection) => {
+          onAddModifiedProductToDraft?.(prod, selection);
+        }}
+      />
     </>
   );
 }

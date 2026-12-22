@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   buildAllocationFromNativeAmount,
   computeCashChange,
@@ -10,6 +10,7 @@ import type {
   PaymentChannelConfig,
   PaymentChannelId,
 } from '../types.ts';
+import { PAGO_MOVIL_CHANNEL_IDS } from '../types.ts';
 import {
   bsToUsd,
   formatBs,
@@ -18,9 +19,16 @@ import {
   round2,
   usdToBs,
 } from '../utils/format.ts';
+import { compressReceiptImage } from '../utils/imageCompress.ts';
 import { IconCheck } from './Icons';
 
 export type CollectorMode = 'single' | 'mixed' | 'debt';
+
+export interface PendingReceiptUpload {
+  channelId: PaymentChannelId;
+  dataUrl: string;
+  reference?: string;
+}
 
 interface PaymentCollectorProps {
   channels: PaymentChannelConfig[];
@@ -34,6 +42,7 @@ interface PaymentCollectorProps {
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => void;
   onConfirmDebt?: (debtNote: string) => void;
 }
@@ -66,6 +75,13 @@ export function PaymentCollector({
   );
   const [mixedInputs, setMixedInputs] = useState<Record<string, string>>({});
 
+  // Optional Pago Móvil receipt photo & short reference (shown ONLY for Pago Móvil channels)
+  const receiptFileRef = useRef<HTMLInputElement | null>(null);
+  const [receiptTargetChannel, setReceiptTargetChannel] = useState<PaymentChannelId | null>(null);
+  const [pmReferences, setPmReferences] = useState<Record<string, string>>({});
+  const [pmCaptures, setPmCaptures] = useState<Record<string, string>>({});
+  const [compressingReceipt, setCompressingReceipt] = useState(false);
+
   // Optional cash change helper (Efectivo $ / Efectivo Bs only)
   const [cashReceivedRaw, setCashReceivedRaw] = useState('');
 
@@ -83,6 +99,28 @@ export function PaymentCollector({
 
   const resolvedSingleChannel =
     channelMap.get(singleChannelId) ?? activeChannels[0];
+
+  const isSinglePagoMovil = Boolean(
+    mode === 'single' &&
+      resolvedSingleChannel &&
+      PAGO_MOVIL_CHANNEL_IDS.has(resolvedSingleChannel.id),
+  );
+
+  const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const targetId = receiptTargetChannel ?? resolvedSingleChannel?.id;
+    if (!file || !targetId) return;
+    setCompressingReceipt(true);
+    try {
+      const dataUrl = await compressReceiptImage(file);
+      setPmCaptures((prev) => ({ ...prev, [targetId]: dataUrl }));
+    } catch {
+      // Ignore unreadable image gracefully
+    } finally {
+      setCompressingReceipt(false);
+    }
+  };
 
   const isCashSingle =
     mode === 'single' &&
@@ -181,30 +219,56 @@ export function PaymentCollector({
   const handleSubmitPaid = () => {
     if (mode === 'single') {
       if (!resolvedSingleChannel) return;
+      const chId = resolvedSingleChannel.id;
+      const refClean = PAGO_MOVIL_CHANNEL_IDS.has(chId) ? pmReferences[chId]?.trim() : undefined;
+      const captureUrl = PAGO_MOVIL_CHANNEL_IDS.has(chId) ? pmCaptures[chId] : undefined;
+      const receiptUploads: PendingReceiptUpload[] = captureUrl
+        ? [{ channelId: chId, dataUrl: captureUrl, reference: refClean }]
+        : [];
       const singlePayment: PaymentAllocation[] = [
         {
-          channelId: resolvedSingleChannel.id,
+          channelId: chId,
           amountUsd: round2(totalUsd),
           amountBs: round2(totalBs),
           labelSnapshot: resolvedSingleChannel.label,
+          ...(refClean ? { reference: refClean } : {}),
         },
       ];
       onConfirmPaid(
         singlePayment,
         tipComputed.tipUsd,
         tipComputed.tipBs,
-        tipComputed.tipUsd > 0 ? resolvedSingleChannel.id : undefined,
+        tipComputed.tipUsd > 0 ? chId : undefined,
+        receiptUploads.length > 0 ? receiptUploads : undefined,
       );
       return;
     }
 
     if (mode === 'mixed' && mixedBalance.isBalanced) {
-      const normalized = normalizeBalancedAllocations(mixedAllocations, totalUsd, totalBs);
+      const normalized = normalizeBalancedAllocations(mixedAllocations, totalUsd, totalBs).map(
+        (alloc) => {
+          const refClean = PAGO_MOVIL_CHANNEL_IDS.has(alloc.channelId)
+            ? pmReferences[alloc.channelId]?.trim()
+            : undefined;
+          return refClean ? { ...alloc, reference: refClean } : alloc;
+        },
+      );
+      const receiptUploads: PendingReceiptUpload[] = [];
+      for (const alloc of normalized) {
+        if (PAGO_MOVIL_CHANNEL_IDS.has(alloc.channelId) && pmCaptures[alloc.channelId]) {
+          receiptUploads.push({
+            channelId: alloc.channelId,
+            dataUrl: pmCaptures[alloc.channelId],
+            reference: alloc.reference,
+          });
+        }
+      }
       onConfirmPaid(
         normalized,
         tipComputed.tipUsd,
         tipComputed.tipBs,
         tipComputed.tipUsd > 0 ? normalized[0]?.channelId : undefined,
+        receiptUploads.length > 0 ? receiptUploads : undefined,
       );
     }
   };
@@ -357,6 +421,91 @@ export function PaymentCollector({
               )}
             </div>
           )}
+
+          {/* Optional Pago Móvil Capture & Reference (only on Pago Móvil channels) */}
+          {isSinglePagoMovil && resolvedSingleChannel && (
+            <div className="card-elevated form-stack" id="pago-movil-receipt-box" style={{ gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <label className="field-label" htmlFor="pm-reference-input">
+                  Comprobante Pago Móvil (opcional)
+                </label>
+                {pmCaptures[resolvedSingleChannel.id] && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    style={{ color: 'var(--danger-text)' }}
+                    onClick={() =>
+                      setPmCaptures((prev) => {
+                        const next = { ...prev };
+                        delete next[resolvedSingleChannel.id];
+                        return next;
+                      })
+                    }
+                  >
+                    Quitar foto
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  id="pm-reference-input"
+                  type="text"
+                  inputMode="numeric"
+                  className="field-input tabular"
+                  style={{ flex: 1 }}
+                  maxLength={16}
+                  value={pmReferences[resolvedSingleChannel.id] ?? ''}
+                  onChange={(e) =>
+                    setPmReferences((prev) => ({
+                      ...prev,
+                      [resolvedSingleChannel.id]: e.target.value,
+                    }))
+                  }
+                  placeholder="Ref. (últimos 4–6 dígitos)"
+                />
+                <button
+                  type="button"
+                  id="btn-attach-pm-photo"
+                  className={`btn btn-sm ${pmCaptures[resolvedSingleChannel.id] ? 'btn-lagoon' : 'btn-secondary'}`}
+                  disabled={compressingReceipt}
+                  onClick={() => {
+                    setReceiptTargetChannel(resolvedSingleChannel.id);
+                    receiptFileRef.current?.click();
+                  }}
+                >
+                  {compressingReceipt
+                    ? 'Procesando…'
+                    : pmCaptures[resolvedSingleChannel.id]
+                      ? 'Foto lista ✓'
+                      : 'Foto / Capture'}
+                </button>
+              </div>
+
+              {pmCaptures[resolvedSingleChannel.id] && (
+                <img
+                  src={pmCaptures[resolvedSingleChannel.id]}
+                  alt="Vista previa comprobante Pago Móvil"
+                  style={{
+                    width: '100%',
+                    maxHeight: 150,
+                    objectFit: 'contain',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-input)',
+                  }}
+                />
+              )}
+            </div>
+          )}
+
+          <input
+            ref={receiptFileRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={handleReceiptFileChange}
+          />
         </div>
       )}
 

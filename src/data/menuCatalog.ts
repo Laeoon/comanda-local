@@ -1,4 +1,4 @@
-import type { Product } from '../types.ts';
+import type { MixerChoice, Product, ProductExtra } from '../types.ts';
 import { DEFAULT_CATEGORIES } from '../types.ts';
 
 const CATEGORY_ORDER = new Map<string, number>(
@@ -16,6 +16,84 @@ export function sortCategoriesByMenuOrder(categories: Iterable<string>): string[
   });
 }
 
+const BURGER_REMOVABLES = [
+  'Cebolla',
+  'Pepinillo',
+  'Lechuga',
+  'Queso cheddar',
+  'Tocineta',
+  'Salsas',
+  'Jalapeño',
+];
+
+const BURGER_EXTRAS: ProductExtra[] = [
+  { id: 'ext_papas', label: 'Agrega Papas Fritas', priceUsd: 1.5 },
+  { id: 'ext_vaso_refresco', label: 'Agrega Vaso Refresco', priceUsd: 0.5 },
+  { id: 'ext_carne', label: 'Carne extra', priceUsd: 2.5 },
+  { id: 'ext_queso', label: 'Queso extra', priceUsd: 1.0 },
+  { id: 'ext_tocineta', label: 'Tocineta extra', priceUsd: 1.5 },
+];
+
+const RUM_SERVICE_MIXERS: MixerChoice[] = [
+  {
+    id: 'mix_coca_1l',
+    label: 'Coca-Cola 1L',
+    deductions: [{ productId: 'prod_refresco_1l', qty: 1 }],
+  },
+  {
+    id: 'mix_soda',
+    label: 'Soda',
+    deductions: [{ productId: 'prod_soda_bombita', qty: 1 }],
+  },
+  {
+    id: 'mix_agua',
+    label: 'Agua Mineral',
+    deductions: [{ productId: 'prod_agua_mineral', qty: 1 }],
+  },
+  {
+    id: 'mix_sin',
+    label: 'Sin mezclador',
+    deductions: [],
+  },
+];
+
+const WHISKY_SERVICE_MIXERS: MixerChoice[] = [
+  {
+    id: 'mix_agua_soda',
+    label: 'Agua + Soda',
+    deductions: [
+      { productId: 'prod_agua_mineral', qty: 1 },
+      { productId: 'prod_soda_bombita', qty: 1 },
+    ],
+  },
+  {
+    id: 'mix_agua',
+    label: 'Agua Mineral',
+    deductions: [{ productId: 'prod_agua_mineral', qty: 1 }],
+  },
+  {
+    id: 'mix_soda',
+    label: 'Soda',
+    deductions: [{ productId: 'prod_soda_bombita', qty: 1 }],
+  },
+  {
+    id: 'mix_coca_1l',
+    label: 'Coca-Cola 1L',
+    deductions: [{ productId: 'prod_refresco_1l', qty: 1 }],
+  },
+  {
+    id: 'mix_sin',
+    label: 'Sin mezclador',
+    deductions: [],
+  },
+];
+
+const SERVICE_EXTRAS: ProductExtra[] = [
+  { id: 'ext_ref_1l', label: 'Refresco 1L extra', priceUsd: 2.8, stockId: 'prod_refresco_1l', area: 'barra', qty: 1 },
+  { id: 'ext_soda', label: 'Soda extra', priceUsd: 2.5, stockId: 'prod_soda_bombita', area: 'barra', qty: 1 },
+  { id: 'ext_agua', label: 'Agua Mineral extra', priceUsd: 1.5, stockId: 'prod_agua_mineral', area: 'barra', qty: 1 },
+];
+
 /**
  * Full operational menu catalog (56 items across 10 categories).
  * Prices anchored in USD; BCV manual rate converts to Bs automatically.
@@ -31,6 +109,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 48,
       stockMinimo: 12,
       usageCount: 25,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_polar_light',
@@ -40,6 +121,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 48,
       stockMinimo: 12,
       usageCount: 24,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_zulia',
@@ -49,6 +133,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 36,
       stockMinimo: 12,
       usageCount: 22,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_solera_azul',
@@ -58,6 +145,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 36,
       stockMinimo: 12,
       usageCount: 20,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_solera_verde',
@@ -67,6 +157,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 24,
       stockMinimo: 8,
       usageCount: 12,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_zulia_lata',
@@ -76,6 +169,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 24,
       stockMinimo: 6,
       usageCount: 8,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_cardenal_lata',
@@ -85,6 +181,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 24,
       stockMinimo: 6,
       usageCount: 7,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_carorena',
@@ -94,6 +193,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 18,
       stockMinimo: 6,
       usageCount: 9,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
 
     // --- TOBO DE CERVEZA (x10) ---
@@ -105,6 +207,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 15,
       stockMinimo: 3,
       usageCount: 19,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_tobo_polar_light',
@@ -114,6 +219,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 15,
       stockMinimo: 3,
       usageCount: 18,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_tobo_zulia',
@@ -123,6 +231,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 15,
       stockMinimo: 3,
       usageCount: 16,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_tobo_solera_azul',
@@ -132,6 +243,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 12,
       stockMinimo: 3,
       usageCount: 14,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_tobo_solera_verde',
@@ -141,6 +255,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 10,
       stockMinimo: 2,
       usageCount: 10,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
 
     // --- TRAGOS ---
@@ -152,6 +269,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 15,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_trago_ron_linaje',
@@ -161,6 +280,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 11,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_trago_whisky_8',
@@ -170,6 +291,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 11,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_trago_vodka',
@@ -179,6 +302,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 9,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_trago_anis',
@@ -188,6 +313,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 9,
+      available: true,
+      station: 'barra',
     },
 
     // --- CÓCTELES ---
@@ -199,6 +326,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 17,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_daikiri',
@@ -208,6 +337,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 13,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_tinto_verano',
@@ -217,6 +348,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 10,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_oasis_cremoso',
@@ -226,6 +359,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 25,
       stockMinimo: 5,
       usageCount: 9,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_chokoplay',
@@ -235,6 +370,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 25,
       stockMinimo: 5,
       usageCount: 8,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_shot_tequila',
@@ -244,6 +381,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 6,
       usageCount: 12,
+      available: true,
+      station: 'barra',
     },
 
     // --- SERVICIOS ---
@@ -255,6 +394,11 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 8,
       stockMinimo: 2,
       usageCount: 14,
+      available: true,
+      station: 'barra',
+      isService: true,
+      mixerChoices: RUM_SERVICE_MIXERS,
+      extras: SERVICE_EXTRAS,
     },
     {
       id: 'prod_serv_ron_linaje',
@@ -264,6 +408,11 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 6,
       stockMinimo: 2,
       usageCount: 10,
+      available: true,
+      station: 'barra',
+      isService: true,
+      mixerChoices: RUM_SERVICE_MIXERS,
+      extras: SERVICE_EXTRAS,
     },
     {
       id: 'prod_serv_whisky_8',
@@ -273,6 +422,11 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 6,
       stockMinimo: 2,
       usageCount: 10,
+      available: true,
+      station: 'barra',
+      isService: true,
+      mixerChoices: WHISKY_SERVICE_MIXERS,
+      extras: SERVICE_EXTRAS,
     },
     {
       id: 'prod_serv_whisky_12',
@@ -282,6 +436,11 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 4,
       stockMinimo: 1,
       usageCount: 8,
+      available: true,
+      station: 'barra',
+      isService: true,
+      mixerChoices: WHISKY_SERVICE_MIXERS,
+      extras: SERVICE_EXTRAS,
     },
 
     // --- HAMBURGUESAS AMERICANAS ---
@@ -293,6 +452,10 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 20,
       stockMinimo: 5,
       usageCount: 19,
+      available: true,
+      station: 'cocina',
+      removableIngredients: BURGER_REMOVABLES,
+      extras: BURGER_EXTRAS,
     },
     {
       id: 'prod_burger_hot_candy',
@@ -302,6 +465,10 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 20,
       stockMinimo: 5,
       usageCount: 15,
+      available: true,
+      station: 'cocina',
+      removableIngredients: BURGER_REMOVABLES,
+      extras: BURGER_EXTRAS,
     },
     {
       id: 'prod_burger_doble_play',
@@ -311,6 +478,10 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 15,
       stockMinimo: 4,
       usageCount: 14,
+      available: true,
+      station: 'cocina',
+      removableIngredients: BURGER_REMOVABLES,
+      extras: BURGER_EXTRAS,
     },
     {
       id: 'prod_burger_sweet_temptations',
@@ -320,6 +491,10 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 15,
       stockMinimo: 4,
       usageCount: 11,
+      available: true,
+      station: 'cocina',
+      removableIngredients: BURGER_REMOVABLES,
+      extras: BURGER_EXTRAS,
     },
     {
       id: 'prod_burger_triple_play',
@@ -329,6 +504,10 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 12,
       stockMinimo: 3,
       usageCount: 10,
+      available: true,
+      station: 'cocina',
+      removableIngredients: BURGER_REMOVABLES,
+      extras: BURGER_EXTRAS,
     },
     {
       id: 'prod_combo_papas',
@@ -338,6 +517,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 40,
       stockMinimo: 8,
       usageCount: 16,
+      available: true,
+      station: 'cocina',
     },
     {
       id: 'prod_combo_refresco',
@@ -347,6 +528,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 40,
       stockMinimo: 8,
       usageCount: 15,
+      available: true,
+      station: 'barra',
     },
 
     // --- SNACKS ---
@@ -358,6 +541,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 20,
       stockMinimo: 5,
       usageCount: 21,
+      available: true,
+      station: 'cocina',
     },
     {
       id: 'prod_tender_pollo',
@@ -367,6 +552,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 16,
       stockMinimo: 4,
       usageCount: 14,
+      available: true,
+      station: 'cocina',
     },
     {
       id: 'prod_papas_fritas',
@@ -376,6 +563,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 25,
       stockMinimo: 6,
       usageCount: 13,
+      available: true,
+      station: 'cocina',
     },
 
     // --- BEBIDAS NO ALCOHÓLICAS ---
@@ -387,6 +576,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 40,
       stockMinimo: 10,
       usageCount: 12,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_refresco_bombita',
@@ -396,6 +588,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 24,
       stockMinimo: 8,
       usageCount: 11,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_refresco_1l',
@@ -405,6 +600,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 18,
       stockMinimo: 6,
       usageCount: 10,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_soda_bombita',
@@ -414,6 +612,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 24,
       stockMinimo: 6,
       usageCount: 9,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_agua_mineral',
@@ -423,6 +624,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 8,
       usageCount: 13,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_agua_gasificada',
@@ -432,6 +636,9 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 20,
       stockMinimo: 6,
       usageCount: 7,
+      available: true,
+      station: 'barra',
+      isQuickBeer: true,
     },
     {
       id: 'prod_limonada_yerbabuena',
@@ -441,6 +648,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 20,
       stockMinimo: 5,
       usageCount: 11,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_jugo',
@@ -450,6 +659,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 16,
       stockMinimo: 4,
       usageCount: 9,
+      available: true,
+      station: 'barra',
     },
 
     // --- CAFÉ ---
@@ -461,6 +672,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 8,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_cafe_negro',
@@ -470,6 +683,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 30,
       stockMinimo: 5,
       usageCount: 8,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_cafe_latte',
@@ -479,6 +694,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 25,
       stockMinimo: 5,
       usageCount: 7,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_cafe_mocca',
@@ -488,6 +705,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 25,
       stockMinimo: 5,
       usageCount: 6,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_iced_coffee',
@@ -497,6 +716,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 20,
       stockMinimo: 5,
       usageCount: 7,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_chocolate_caliente',
@@ -506,6 +727,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 20,
       stockMinimo: 5,
       usageCount: 5,
+      available: true,
+      station: 'barra',
     },
     {
       id: 'prod_te_sabores',
@@ -515,6 +738,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 25,
       stockMinimo: 5,
       usageCount: 6,
+      available: true,
+      station: 'barra',
     },
 
     // --- POSTRES ---
@@ -526,6 +751,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 12,
       stockMinimo: 3,
       usageCount: 6,
+      available: true,
+      station: 'cocina',
     },
     {
       id: 'prod_galleta_ny',
@@ -535,6 +762,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 12,
       stockMinimo: 3,
       usageCount: 7,
+      available: true,
+      station: 'cocina',
     },
     {
       id: 'prod_brookie',
@@ -544,6 +773,8 @@ export function createDefaultMenuProducts(): Product[] {
       stock: 12,
       stockMinimo: 3,
       usageCount: 7,
+      available: true,
+      station: 'cocina',
     },
   ];
 }

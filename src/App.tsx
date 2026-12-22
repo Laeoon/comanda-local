@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BcvRateSheet } from './components/BcvRateSheet';
+import { BottomSheet } from './components/BottomSheet';
 import { DetailedSaleSheet } from './components/DetailedSaleSheet';
 import {
+  IconBell,
   IconBox,
   IconCash,
   IconClipboard,
   IconGrid,
+  IconQueue,
   IconSettings,
 } from './components/Icons';
+import type { ModifiedOrderSelection } from './components/ItemModifierSheet';
+import type { PendingReceiptUpload } from './components/PaymentCollector';
 import { createDefaultMenuProducts } from './data/menuCatalog.ts';
 import {
   createEmptyState,
@@ -16,34 +21,76 @@ import {
   saveState,
   serializeBackup,
 } from './data/storage.ts';
+import {
+  clearClosedTabsByDay,
+  deleteOpenTabDoc,
+  deleteProductDoc,
+  deleteStockItemDoc,
+  fetchPaymentReceiptDoc,
+  replaceAllMenuProducts,
+  saveAdminSecurityDoc,
+  saveBossInboxItemDoc,
+  saveCashFundDoc,
+  saveClosedTabDoc,
+  saveInternalConsumptionDoc,
+  savePaymentReceiptDoc,
+  saveSettingsDoc,
+  saveWasteLogDoc,
+  setOperationalStaffOffShift,
+  updateBossInboxStatusDoc,
+  updateUserProfileDoc,
+  upsertOpenTabDoc,
+  upsertProductDoc,
+  upsertStockItemDoc,
+} from './firebase/db.ts';
+import { useCloudSync } from './firebase/useCloudSync.ts';
 import type {
   AppSettings,
   AppState,
+  BossInboxItem,
   ClosedTab,
+  InboxArea,
+  InboxStatus,
+  InternalConsumption,
+  InternalConsumptionCategory,
   NavTab,
   OpenTab,
   PaymentAllocation,
   PaymentChannelId,
+  PaymentReceipt,
+  PrepStatus,
   Product,
+  RolePreviewMode,
   ShiftCashFund,
+  StockItem,
   TabItem,
+  TabServiceType,
+  UserProfile,
+  WasteLog,
 } from './types.ts';
+import { getEffectivePermissions } from './types.ts';
 import { getBackNavigationController } from './utils/backNavigation.ts';
 import {
   formatRate,
   formatUsd,
   generateId,
   getBusinessDayKey,
+  getChannelLabel,
   getLocalDayKey,
   normalizeText,
   round2,
   usdToBs,
 } from './utils/format.ts';
+import { isAlertsMuted, setAlertsMuted } from './utils/sound.ts';
 import { AjustesView } from './views/AjustesView';
+import { AuthGateView } from './views/AuthGateView';
+import { BossInboxSheet } from './views/BossInboxSheet';
 import { CajaView } from './views/CajaView';
 import { ComandaView } from './views/ComandaView';
-import { InventarioView } from './views/InventarioView';
 import { MesasView } from './views/MesasView';
+import { StationQueueView } from './views/StationQueueView';
+import { StockHubView } from './views/StockHubView';
+import { TeamManageSection } from './views/TeamManageSection';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -56,17 +103,195 @@ interface ToastState {
   undoAction?: () => void;
 }
 
+const ROLE_PREVIEW_OPTIONS: Array<{ id: RolePreviewMode; label: string; desc: string }> = [
+  { id: 'actual', label: 'Todos mis permisos', desc: 'Vista completa según tu cuenta' },
+  { id: 'mesero', label: 'Mesero', desc: 'Toma rondas, separa cuentas, sin cobrar' },
+  { id: 'mesero_soft', label: 'Mesero + Cobro', desc: 'Toma rondas, cobra y Detallado (sin Caja)' },
+  { id: 'bartender', label: 'Bartender', desc: 'Cola de barra, botellas y empaques' },
+  { id: 'cocinero', label: 'Cocinero', desc: 'Cola de cocina, stock cocina y empaques' },
+  { id: 'cajero', label: 'Cajero', desc: 'Mesas, cobros, Detallado y cierre de Caja' },
+];
+
+const LOCAL_OWNER_PROFILE: UserProfile = {
+  uid: 'local',
+  displayName: 'Local',
+  status: 'approved',
+  onShift: true,
+  isOwner: true,
+  isAdmin: true,
+  stations: {
+    mesero: true,
+    bartender: true,
+    cocinero: true,
+    cajeroSoft: true,
+    cajeroFull: true,
+  },
+  createdAt: '',
+  updatedAt: '',
+};
+
+function hasItemModifiers(item: TabItem): boolean {
+  return Boolean(
+    item.mixerLabel ||
+      (item.removed && item.removed.length > 0) ||
+      (item.extras && item.extras.length > 0) ||
+      item.note,
+  );
+}
+
+function buildItemNoteSummary(item: TabItem): string | undefined {
+  const parts = [
+    item.mixerLabel ? `Con ${item.mixerLabel}` : '',
+    item.removed && item.removed.length > 0 ? `Sin ${item.removed.join(', ')}` : '',
+    item.extras && item.extras.length > 0
+      ? `+ ${item.extras.map((e) => e.label).join(', ')}`
+      : '',
+    item.note ? item.note : '',
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
+
+function matchesItemKey(item: TabItem, idx: number, key: string): boolean {
+  if (item.lineId && item.lineId === key) return true;
+  if (`${item.productId}_${idx}` === key) return true;
+  return !item.lineId && item.productId === key;
+}
+
 export default function App() {
-  const [state, setState] = useState<AppState>(() => loadState());
+  const {
+    firebaseUser,
+    authLoading,
+    authBusy,
+    authError,
+    userProfile,
+    profileLoading,
+    isAuthorizedInCloud,
+    cloud,
+    handleSignInGoogle,
+    handleSignOut,
+  } = useCloudSync();
+
+  const [localFallbackMode, setLocalFallbackMode] = useState(false);
+  const [localState, setLocalState] = useState<AppState>(() => loadState());
+  const [localStockItems, setLocalStockItems] = useState<StockItem[]>([]);
+  const [localWasteLogs, setLocalWasteLogs] = useState<WasteLog[]>([]);
+  const [localInternalConsumption, setLocalInternalConsumption] = useState<InternalConsumption[]>(
+    [],
+  );
+  const [localBossInbox, setLocalBossInbox] = useState<BossInboxItem[]>([]);
+  const [localReceipts, setLocalReceipts] = useState<Record<string, PaymentReceipt>>({});
+
+  const [selectedTabId, setSelectedTabId] = useState<string | null>(() => loadState().activeTabId);
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
+  const [rolePreview, setRolePreview] = useState<RolePreviewMode>('actual');
+  const [rolePreviewOpen, setRolePreviewOpen] = useState(false);
+  const [adminPinUnlockedSession, setAdminPinUnlockedSession] = useState(false);
+  const [adminPinSheetOpen, setAdminPinSheetOpen] = useState(false);
+  const [adminPinInput, setAdminPinInput] = useState('');
+  const [adminPinError, setAdminPinError] = useState('');
+
   const [bcvSheetOpen, setBcvSheetOpen] = useState(false);
   const [detailedSheetOpen, setDetailedSheetOpen] = useState(false);
+  const [inboxSheetOpen, setInboxSheetOpen] = useState(false);
+  const [alertsMutedState, setAlertsMutedState] = useState<boolean>(() => isAlertsMuted());
   const [toast, setToast] = useState<ToastState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [applyUpdateFn, setApplyUpdateFn] = useState<(() => void) | null>(null);
+
   const toastTimerRef = useRef<number | null>(null);
   const activeNavRef = useRef<NavTab>('mesas');
   const navFromPopRef = useRef(false);
+
+  const useCloud = isAuthorizedInCloud && !localFallbackMode;
+
+  const settings = useMemo(
+    () => (useCloud && cloud.settings ? cloud.settings : localState.settings),
+    [useCloud, cloud.settings, localState.settings],
+  );
+  const products = useCloud ? cloud.products : localState.products;
+  const openTabs = useCloud ? cloud.openTabs : localState.openTabs;
+  const closedTabs = useCloud ? cloud.closedTabs : localState.closedTabs;
+  const cashFundsByDay = useCloud ? cloud.cashFundsByDay : localState.cashFundsByDay;
+  const stockItems = useCloud ? cloud.stockItems : localStockItems;
+  const wasteLogs = useCloud ? cloud.wasteLogs : localWasteLogs;
+  const internalConsumption = useCloud ? cloud.internalConsumption : localInternalConsumption;
+  const bossInbox = useCloud ? cloud.bossInbox : localBossInbox;
+
+  const effectiveStateForAjustes: AppState = useMemo(
+    () => ({
+      schemaVersion: localState.schemaVersion,
+      updatedAt: localState.updatedAt,
+      settings,
+      products,
+      openTabs,
+      closedTabs,
+      cashFundsByDay,
+      activeTabId: selectedTabId,
+    }),
+    [
+      localState.schemaVersion,
+      localState.updatedAt,
+      settings,
+      products,
+      openTabs,
+      closedTabs,
+      cashFundsByDay,
+      selectedTabId,
+    ],
+  );
+
+  const actorUid = useCloud && userProfile ? userProfile.uid : 'local';
+  const actorName = useCloud && userProfile ? userProfile.displayName : 'Local';
+
+  const activeAdminPin = useCloud ? cloud.adminPin : (localState.settings.adminPin ?? '');
+
+  const requiresAdminPin = Boolean(
+    useCloud &&
+      userProfile &&
+      !userProfile.isOwner &&
+      userProfile.isAdmin &&
+      activeAdminPin.trim().length > 0,
+  );
+  const adminUnlocked = !requiresAdminPin || adminPinUnlockedSession;
+
+  const canUseRolePreview = Boolean(
+    !useCloud || (userProfile && (userProfile.isOwner || (userProfile.isAdmin && adminUnlocked))),
+  );
+
+  const permissions = useMemo(() => {
+    if (!useCloud) {
+      if (rolePreview === 'actual') return getEffectivePermissions(null);
+      return getEffectivePermissions(LOCAL_OWNER_PROFILE, rolePreview, true);
+    }
+    return getEffectivePermissions(userProfile, rolePreview, adminUnlocked);
+  }, [useCloud, userProfile, rolePreview, adminUnlocked]);
+
+  const allowedNavs = useMemo<NavTab[]>(() => {
+    const list: NavTab[] = [];
+    if (permissions.canMesero || permissions.canCharge || permissions.canCajaFull) {
+      list.push('mesas', 'comanda');
+    }
+    if (permissions.canCocinero || permissions.canBartender) {
+      list.push('colas');
+    }
+    if (
+      permissions.isAdmin ||
+      permissions.canManageKitchenStock ||
+      permissions.canManageBarStock ||
+      permissions.canManageEmpaques
+    ) {
+      list.push('inventario');
+    }
+    if (permissions.canCajaFull) {
+      list.push('caja');
+    }
+    list.push('ajustes');
+    return list;
+  }, [permissions]);
+
+  const resolvedNav: NavTab = allowedNavs.includes(activeNav)
+    ? activeNav
+    : (allowedNavs[0] ?? 'mesas');
 
   const showToast = useCallback(
     (message: string, tone: ToastState['tone'] = 'neutral', undoAction?: () => void) => {
@@ -84,9 +309,16 @@ export default function App() {
     [],
   );
 
+  const handleToggleAlertsMute = () => {
+    const next = !alertsMutedState;
+    setAlertsMuted(next);
+    setAlertsMutedState(next);
+    showToast(next ? 'Avisos silenciados en este dispositivo.' : 'Sonido y avisos activados.', 'neutral');
+  };
+
   useEffect(() => {
-    activeNavRef.current = activeNav;
-  }, [activeNav]);
+    activeNavRef.current = resolvedNav;
+  }, [resolvedNav]);
 
   // Synchronize hardware/gesture Back button on mobile & installed PWAs
   useEffect(() => {
@@ -110,8 +342,8 @@ export default function App() {
       navFromPopRef.current = false;
       return;
     }
-    getBackNavigationController()?.syncNav(activeNav);
-  }, [activeNav]);
+    getBackNavigationController()?.syncNav(resolvedNav);
+  }, [resolvedNav]);
 
   // Listen for new deployed app version ready to activate
   useEffect(() => {
@@ -125,21 +357,21 @@ export default function App() {
     return () => window.removeEventListener('comanda:update-available', onUpdateAvailable);
   }, []);
 
-  // Sync Caribe 1978 theme attribute & mobile browser theme-color
+  // Sync theme attribute & mobile browser theme-color
   useEffect(() => {
-    document.documentElement.dataset.theme = state.settings.theme;
+    document.documentElement.dataset.theme = settings.theme;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute(
         'content',
-        state.settings.theme === 'caribe_light' ? '#efece3' : '#091412',
+        settings.theme === 'caribe_light' ? '#efece3' : '#091412',
       );
     }
-  }, [state.settings.theme]);
+  }, [settings.theme]);
 
-  // Persist every state change to versioned localStorage (v2)
+  // Persist local fallback state cleanly
   useEffect(() => {
-    const ok = saveState(state);
+    const ok = saveState(localState);
     if (!ok) {
       const id = window.setTimeout(() => {
         showToast('Memoria llena: exporta un respaldo.', 'danger');
@@ -147,9 +379,9 @@ export default function App() {
       return () => window.clearTimeout(id);
     }
     return undefined;
-  }, [state, showToast]);
+  }, [localState, showToast]);
 
-  // Listen for PWA installability prompt
+  // Listen for install prompt
   useEffect(() => {
     const handler = (e: Event) => {
       e.preventDefault();
@@ -171,26 +403,64 @@ export default function App() {
 
   // Counts for badges
   const lowOrOutStockCount = useMemo(
-    () => state.products.filter((p) => p.stock <= p.stockMinimo).length,
-    [state.products],
+    () =>
+      products.filter((p) => p.stock <= p.stockMinimo || p.available === false).length +
+      stockItems.filter((s) => s.stock <= s.stockMinimo || !s.available).length,
+    [products, stockItems],
   );
   const outStockCount = useMemo(
-    () => state.products.filter((p) => p.stock === 0).length,
-    [state.products],
+    () =>
+      products.filter((p) => p.stock === 0 || p.available === false).length +
+      stockItems.filter((s) => s.stock === 0 || !s.available).length,
+    [products, stockItems],
   );
   const openDebtCount = useMemo(
-    () => state.closedTabs.filter((t) => t.status === 'debt').length,
-    [state.closedTabs],
+    () => closedTabs.filter((t) => t.status === 'debt').length,
+    [closedTabs],
   );
 
+  const pendingQueueCount = useMemo(() => {
+    let count = 0;
+    for (const tab of openTabs) {
+      for (const item of tab.items) {
+        const status = item.prepStatus ?? 'pending';
+        if (status === 'delivered') continue;
+        const isKitchen = item.station === 'cocina';
+        if (isKitchen && permissions.canCocinero) {
+          count += 1;
+        } else if (!isKitchen && permissions.canBartender && !item.isQuickBeer) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [openTabs, permissions.canCocinero, permissions.canBartender]);
+
+  const openBossInboxCount = useMemo(
+    () => bossInbox.filter((i) => i.status !== 'done').length,
+    [bossInbox],
+  );
+
+  const headerInboxBadgeCount = useMemo(() => {
+    if (!permissions.canViewBossInbox || alertsMutedState) return 0;
+    return openBossInboxCount + (lowOrOutStockCount > 0 ? 1 : 0);
+  }, [permissions.canViewBossInbox, alertsMutedState, openBossInboxCount, lowOrOutStockCount]);
+
+  const defaultInboxArea: InboxArea = useMemo(() => {
+    if (permissions.canCocinero && !permissions.canBartender && !permissions.canMesero) return 'cocina';
+    if (permissions.canBartender && !permissions.canMesero) return 'barra';
+    if (permissions.canCajaFull && !permissions.canMesero) return 'caja';
+    return 'salon';
+  }, [permissions]);
+
   const activeTab = useMemo(
-    () => state.openTabs.find((t) => t.id === state.activeTabId) ?? state.openTabs[0] ?? null,
-    [state.openTabs, state.activeTabId],
+    () => openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null,
+    [openTabs, selectedTabId],
   );
   const hasDraftTray =
-    activeNav === 'comanda' && Boolean(activeTab?.draftItems && activeTab.draftItems.length > 0);
+    resolvedNav === 'comanda' && Boolean(activeTab?.draftItems && activeTab.draftItems.length > 0);
   const hasStickyCheckoutBar =
-    activeNav === 'comanda' &&
+    resolvedNav === 'comanda' &&
     !hasDraftTray &&
     Boolean(activeTab && activeTab.items.length > 0);
 
@@ -201,190 +471,399 @@ export default function App() {
   }, []);
 
   const currentShiftDayKey = useMemo(
-    () => getBusinessDayKey(new Date(clockNow), state.settings.shiftCutoffHour),
-    [clockNow, state.settings.shiftCutoffHour],
+    () => getBusinessDayKey(new Date(clockNow), settings.shiftCutoffHour),
+    [clockNow, settings.shiftCutoffHour],
   );
+
+  const canEditBcv = permissions.isAdmin || permissions.canCajaFull;
+
+  // --- Helper for saving Pago Móvil receipts ---
+  const attachAndPersistReceipts = (
+    payments: PaymentAllocation[],
+    receiptUploads: PendingReceiptUpload[] | undefined,
+    meta: { dayKey: string; tabName: string; nowIso: string },
+  ): PaymentAllocation[] => {
+    if (!receiptUploads || receiptUploads.length === 0) return payments;
+    const uploadByChannel = new Map<PaymentChannelId, PendingReceiptUpload>();
+    for (const u of receiptUploads) {
+      uploadByChannel.set(u.channelId, u);
+    }
+    return payments.map((p) => {
+      const upload = uploadByChannel.get(p.channelId);
+      if (!upload) return p;
+      const receiptId = generateId('rcpt');
+      const receipt: PaymentReceipt = {
+        id: receiptId,
+        dayKey: meta.dayKey,
+        tabName: meta.tabName,
+        channelId: p.channelId,
+        channelLabel: p.labelSnapshot ?? getChannelLabel(p.channelId, settings.paymentChannels),
+        amountBs: p.amountBs,
+        amountUsd: p.amountUsd,
+        reference: upload.reference || p.reference,
+        dataUrl: upload.dataUrl,
+        uploadedByUid: actorUid,
+        uploadedByName: actorName,
+        createdAt: meta.nowIso,
+      };
+      if (useCloud) {
+        void savePaymentReceiptDoc(receipt);
+      } else {
+        setLocalReceipts((prev) => ({ ...prev, [receiptId]: receipt }));
+      }
+      return {
+        ...p,
+        receiptId,
+        reference: upload.reference || p.reference,
+      };
+    });
+  };
+
+  const handleFetchReceipt = async (receiptId: string): Promise<PaymentReceipt | null> => {
+    if (useCloud) {
+      return fetchPaymentReceiptDoc(receiptId);
+    }
+    return localReceipts[receiptId] ?? null;
+  };
 
   // --- Settings & BCV Rate ---
   const handleSaveBcvRate = (newRate: number) => {
     const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      settings: {
-        ...prev.settings,
-        bcvRate: round2(newRate),
-        bcvUpdatedAt: now,
-      },
-    }));
+    const nextSettings: AppSettings = {
+      ...settings,
+      bcvRate: round2(newRate),
+      bcvUpdatedAt: now,
+    };
+    if (useCloud) {
+      void saveSettingsDoc(nextSettings);
+    } else {
+      setLocalState((prev) => ({ ...prev, updatedAt: now, settings: nextSettings }));
+    }
     showToast(`Tasa BCV actualizada a ${formatRate(newRate)} Bs/$`, 'success');
   };
 
   const handleUpdateSettings = (partial: Partial<AppSettings>, toastMessage?: string) => {
     const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      settings: {
-        ...prev.settings,
-        ...partial,
-      },
-    }));
+    const nextSettings: AppSettings = {
+      ...settings,
+      ...partial,
+    };
+    if (useCloud) {
+      void saveSettingsDoc(nextSettings);
+    } else {
+      setLocalState((prev) => ({ ...prev, updatedAt: now, settings: nextSettings }));
+    }
     if (toastMessage) {
       showToast(toastMessage, 'success');
     }
   };
 
   const handleUpdateTodayCashFund = (dayKey: string, fund: ShiftCashFund) => {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      cashFundsByDay: {
-        ...prev.cashFundsByDay,
-        [dayKey]: {
-          usd: round2(Math.max(0, fund.usd)),
-          bs: round2(Math.max(0, fund.bs)),
+    const safeFund: ShiftCashFund = {
+      ...fund,
+      usd: round2(Math.max(0, fund.usd)),
+      bs: round2(Math.max(0, fund.bs)),
+    };
+    if (useCloud) {
+      void saveCashFundDoc(dayKey, safeFund);
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        cashFundsByDay: {
+          ...prev.cashFundsByDay,
+          [dayKey]: safeFund,
         },
-      },
-    }));
+      }));
+    }
   };
 
   // --- Tabs / Comandas ---
   const handleSelectTab = (tabId: string) => {
-    setState((prev) => ({ ...prev, activeTabId: tabId }));
+    setSelectedTabId(tabId);
+    if (!useCloud) {
+      setLocalState((prev) => ({ ...prev, activeTabId: tabId }));
+    }
   };
 
   const handleCreateTab = (name: string) => {
     const now = new Date().toISOString();
-    const isDetallado = normalizeText(name).startsWith('detallado');
+    const normalized = normalizeText(name);
+    const isDetallado = normalized.startsWith('detallado');
+    const serviceType: TabServiceType = normalized.includes('llevar')
+      ? 'llevar'
+      : normalized.includes('delivery')
+        ? 'delivery'
+        : 'local';
     const newTab: OpenTab = {
       id: generateId('tab'),
       nombre: name,
       ...(isDetallado ? { kind: 'detallado' as const } : {}),
+      serviceType,
+      ...(serviceType === 'delivery'
+        ? { deliveryFeeUsd: settings.defaultDeliveryFeeUsd ?? 2 }
+        : {}),
+      createdByUid: actorUid,
+      createdByName: actorName,
       createdAt: now,
       updatedAt: now,
       items: [],
     };
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      openTabs: [...prev.openTabs, newTab],
-      activeTabId: newTab.id,
-    }));
+    setSelectedTabId(newTab.id);
+    if (useCloud) {
+      void upsertOpenTabDoc(newTab);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: [...prev.openTabs, newTab],
+        activeTabId: newTab.id,
+      }));
+    }
     showToast(`Cuenta "${name}" creada.`, 'success');
   };
 
   const handleRenameTab = (tabId: string, newName: string) => {
     const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      openTabs: prev.openTabs.map((t) =>
-        t.id === tabId ? { ...t, nombre: newName, updatedAt: now } : t,
-      ),
-    }));
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const updated: OpenTab = { ...target, nombre: newName, updatedAt: now };
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+    }
     showToast(`Cuenta renombrada a "${newName}".`, 'success');
   };
 
-  const handleDeleteTab = (tabId: string) => {
-    const prevOpenTabs = state.openTabs;
-    const prevActiveId = state.activeTabId;
+  const handleUpdateTabService = (
+    tabId: string,
+    serviceType: TabServiceType,
+    deliveryFeeUsd?: number,
+  ) => {
     const now = new Date().toISOString();
-    setState((prev) => {
-      const remaining = prev.openTabs.filter((t) => t.id !== tabId);
-      const nextActive =
-        prev.activeTabId === tabId ? (remaining[0]?.id ?? null) : prev.activeTabId;
-      return {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const updated: OpenTab = {
+      ...target,
+      serviceType,
+      deliveryFeeUsd:
+        serviceType === 'delivery'
+          ? round2(Math.max(0, deliveryFeeUsd ?? settings.defaultDeliveryFeeUsd ?? 2))
+          : 0,
+      updatedAt: now,
+    };
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+    } else {
+      setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        openTabs: remaining,
-        activeTabId: nextActive,
-      };
-    });
-    showToast('Cuenta cancelada.', 'neutral', () => {
-      setState((prev) => ({
-        ...prev,
-        updatedAt: new Date().toISOString(),
-        openTabs: prevOpenTabs,
-        activeTabId: prevActiveId,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
       }));
-      showToast('Cuenta restaurada.', 'success');
-    });
+    }
+  };
+
+  const handleDeleteTab = (tabId: string) => {
+    const deleted = openTabs.find((t) => t.id === tabId);
+    if (!deleted) return;
+    const remaining = openTabs.filter((t) => t.id !== tabId);
+    const nextActive = selectedTabId === tabId ? (remaining[0]?.id ?? null) : selectedTabId;
+    setSelectedTabId(nextActive);
+
+    if (useCloud) {
+      void deleteOpenTabDoc(tabId).catch(() => {
+        showToast('No se pudo cancelar la cuenta.', 'danger');
+      });
+      showToast('Cuenta cancelada.', 'neutral', () => {
+        const restoredTab: OpenTab = {
+          ...deleted,
+          createdByUid: actorUid,
+          createdByName: actorName,
+          updatedAt: new Date().toISOString(),
+        };
+        void upsertOpenTabDoc(restoredTab)
+          .then(() => {
+            setSelectedTabId(deleted.id);
+            showToast('Cuenta restaurada.', 'success');
+          })
+          .catch(() => {
+            showToast('No se pudo restaurar la cuenta.', 'danger');
+          });
+      });
+    } else {
+      const prevOpenTabs = localState.openTabs;
+      const prevActiveId = localState.activeTabId;
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.filter((t) => t.id !== tabId),
+        activeTabId: nextActive,
+      }));
+      showToast('Cuenta cancelada.', 'neutral', () => {
+        setLocalState((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          openTabs: prevOpenTabs,
+          activeTabId: prevActiveId,
+        }));
+        setSelectedTabId(prevActiveId);
+        showToast('Cuenta restaurada.', 'success');
+      });
+    }
   };
 
   const handleAddProductToDraft = (product: Product) => {
+    if (product.available === false) {
+      showToast(`${product.nombre} no está disponible.`, 'warn');
+      return;
+    }
     const now = new Date().toISOString();
-    let exceeded = false;
+    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
 
-    setState((prev) => {
-      let openTabs = prev.openTabs;
-      let targetTabId =
-        prev.activeTabId && prev.openTabs.some((t) => t.id === prev.activeTabId)
-          ? prev.activeTabId
-          : (prev.openTabs[0]?.id ?? null);
+    if (!targetTab) {
+      targetTab = {
+        id: generateId('tab'),
+        nombre: 'Mesa 1',
+        serviceType: 'local',
+        createdByUid: actorUid,
+        createdByName: actorName,
+        createdAt: now,
+        updatedAt: now,
+        items: [],
+        draftItems: [],
+      };
+      setSelectedTabId(targetTab.id);
+    }
 
-      if (!targetTabId) {
-        const autoTab: OpenTab = {
-          id: generateId('tab'),
-          nombre: 'Mesa 1',
-          createdAt: now,
-          updatedAt: now,
-          items: [],
-          draftItems: [],
-        };
-        openTabs = [autoTab];
-        targetTabId = autoTab.id;
-      }
+    const currentDraft = targetTab.draftItems ?? [];
+    const existingDraft = currentDraft.find(
+      (i) => i.productId === product.id && !hasItemModifiers(i),
+    );
+    const confirmedQty = targetTab.items
+      .filter((i) => i.productId === product.id)
+      .reduce((s, i) => s + i.cantidad, 0);
+    const nextDraftQty = (existingDraft?.cantidad ?? 0) + 1;
+    const exceeded = confirmedQty + nextDraftQty > product.stock;
 
-      const nextTabs = openTabs.map((tab) => {
-        if (tab.id !== targetTabId) return tab;
-        const currentDraft = tab.draftItems ?? [];
-        const existingDraft = currentDraft.find((i) => i.productId === product.id);
-        const existingConfirmed = tab.items.find((i) => i.productId === product.id);
-        const nextDraftQty = (existingDraft?.cantidad ?? 0) + 1;
-        const combinedQty = (existingConfirmed?.cantidad ?? 0) + nextDraftQty;
-        if (combinedQty > product.stock) {
-          exceeded = true;
-        }
-        const nextDraft = existingDraft
-          ? currentDraft.map((i) =>
-              i.productId === product.id
-                ? {
-                    ...i,
-                    nombre: product.nombre,
-                    precioUsd: product.precioUsd,
-                    cantidad: nextDraftQty,
-                  }
-                : i,
-            )
-          : [
-              ...currentDraft,
-              {
-                productId: product.id,
+    const nextDraft: TabItem[] = existingDraft
+      ? currentDraft.map((i) =>
+          i === existingDraft
+            ? {
+                ...i,
                 nombre: product.nombre,
                 precioUsd: product.precioUsd,
-                cantidad: 1,
-              },
-            ];
-        return { ...tab, updatedAt: now, draftItems: nextDraft };
-      });
+                cantidad: nextDraftQty,
+              }
+            : i,
+        )
+      : [
+          ...currentDraft,
+          {
+            productId: product.id,
+            nombre: product.nombre,
+            precioUsd: product.precioUsd,
+            cantidad: 1,
+            station: product.station,
+            isQuickBeer: product.isQuickBeer,
+          },
+        ];
 
-      return {
+    const updatedTab: OpenTab = { ...targetTab, updatedAt: now, draftItems: nextDraft };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab);
+    } else {
+      const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
+      setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        openTabs: nextTabs,
-        activeTabId: targetTabId,
-      };
-    });
+        openTabs: exists
+          ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
+          : [...prev.openTabs, updatedTab],
+        activeTabId: updatedTab.id,
+      }));
+    }
 
     if (exceeded) {
       showToast(`Supera stock (${product.stock} disp.)`, 'warn');
     }
   };
 
+  const handleAddModifiedProductToDraft = (
+    product: Product,
+    selection: ModifiedOrderSelection,
+  ) => {
+    const now = new Date().toISOString();
+    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
+
+    if (!targetTab) {
+      targetTab = {
+        id: generateId('tab'),
+        nombre: 'Mesa 1',
+        serviceType: 'local',
+        createdByUid: actorUid,
+        createdByName: actorName,
+        createdAt: now,
+        updatedAt: now,
+        items: [],
+        draftItems: [],
+      };
+      setSelectedTabId(targetTab.id);
+    }
+
+    const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);
+    const unitUsd = round2(product.precioUsd + extrasSum);
+
+    const newItem: TabItem = {
+      lineId: generateId('line'),
+      productId: product.id,
+      nombre: product.nombre,
+      precioUsd: unitUsd,
+      cantidad: Math.max(1, selection.quantity),
+      ...(selection.removed.length > 0 ? { removed: selection.removed } : {}),
+      ...(selection.extras.length > 0 ? { extras: selection.extras } : {}),
+      ...(selection.mixer ? { mixerLabel: selection.mixer.label } : {}),
+      ...(selection.mixer && selection.mixer.deductions.length > 0
+        ? { mixerDeductions: selection.mixer.deductions }
+        : {}),
+      ...(selection.note ? { note: selection.note } : {}),
+      station: product.station,
+      isQuickBeer: product.isQuickBeer,
+    };
+
+    const updatedTab: OpenTab = {
+      ...targetTab,
+      updatedAt: now,
+      draftItems: [...(targetTab.draftItems ?? []), newItem],
+    };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab);
+    } else {
+      const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: exists
+          ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
+          : [...prev.openTabs, updatedTab],
+        activeTabId: updatedTab.id,
+      }));
+    }
+  };
+
   const handleOpenTabInComanda = (tabId: string) => {
-    setState((prev) => ({ ...prev, activeTabId: tabId }));
+    setSelectedTabId(tabId);
+    if (!useCloud) {
+      setLocalState((prev) => ({ ...prev, activeTabId: tabId }));
+    }
     setActiveNav('comanda');
   };
 
@@ -393,91 +872,113 @@ export default function App() {
     setActiveNav('comanda');
   };
 
-  const handleUpdateDraftQty = (tabId: string, productId: string, delta: number) => {
+  const handleUpdateDraftQty = (tabId: string, itemKey: string, delta: number) => {
     const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const nextDraft = (target.draftItems ?? [])
+      .map((item, idx) =>
+        matchesItemKey(item, idx, itemKey)
+          ? { ...item, cantidad: item.cantidad + delta }
+          : item,
+      )
+      .filter((item) => item.cantidad > 0);
+    const updated: OpenTab = {
+      ...target,
       updatedAt: now,
-      openTabs: prev.openTabs.map((tab) => {
-        if (tab.id !== tabId) return tab;
-        const nextDraft = (tab.draftItems ?? [])
-          .map((item) =>
-            item.productId === productId
-              ? { ...item, cantidad: item.cantidad + delta }
-              : item,
-          )
-          .filter((item) => item.cantidad > 0);
-        return {
-          ...tab,
-          updatedAt: now,
-          draftItems: nextDraft.length > 0 ? nextDraft : undefined,
-        };
-      }),
-    }));
+      draftItems: nextDraft.length > 0 ? nextDraft : undefined,
+    };
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+    }
   };
 
   const handleDiscardDraft = (tabId: string) => {
-    const prevOpenTabs = state.openTabs;
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
     const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      openTabs: prev.openTabs.map((tab) =>
-        tab.id === tabId ? { ...tab, updatedAt: now, draftItems: undefined } : tab,
-      ),
-    }));
-    showToast('Ronda descartada.', 'neutral', () => {
-      setState((prev) => ({
+    const updated: OpenTab = { ...target, updatedAt: now, draftItems: undefined };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+      showToast('Ronda descartada.', 'neutral', () => {
+        void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() });
+        showToast('Ronda restaurada.', 'success');
+      });
+    } else {
+      const prevOpenTabs = localState.openTabs;
+      setLocalState((prev) => ({
         ...prev,
-        updatedAt: new Date().toISOString(),
-        openTabs: prevOpenTabs,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
       }));
-      showToast('Ronda restaurada.', 'success');
-    });
+      showToast('Ronda descartada.', 'neutral', () => {
+        setLocalState((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          openTabs: prevOpenTabs,
+        }));
+        showToast('Ronda restaurada.', 'success');
+      });
+    }
   };
 
   const handleRepeatLastRound = (tabId: string) => {
     const now = new Date().toISOString();
-    const target = state.openTabs.find((t) => t.id === tabId);
+    const target = openTabs.find((t) => t.id === tabId);
     const lastRound = target?.lastRoundItems ?? [];
     if (!target || lastRound.length === 0) return;
 
-    const productMap = new Map(state.products.map((p) => [p.id, p]));
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      openTabs: prev.openTabs.map((tab) => {
-        if (tab.id !== tabId) return tab;
-        const mergedDraft = [...(tab.draftItems ?? [])];
-        for (const rItem of lastRound) {
-          const live = productMap.get(rItem.productId);
-          const freshName = live ? live.nombre : rItem.nombre;
-          const freshPrice = live ? live.precioUsd : rItem.precioUsd;
-          const idx = mergedDraft.findIndex((i) => i.productId === rItem.productId);
-          if (idx >= 0) {
-            mergedDraft[idx] = {
-              ...mergedDraft[idx],
-              nombre: freshName,
-              precioUsd: freshPrice,
-              cantidad: mergedDraft[idx].cantidad + rItem.cantidad,
-            };
-          } else {
-            mergedDraft.push({
-              ...rItem,
-              nombre: freshName,
-              precioUsd: freshPrice,
-            });
-          }
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    const mergedDraft = [...(target.draftItems ?? [])];
+    for (const rItem of lastRound) {
+      const live = productMap.get(rItem.productId);
+      if (live && live.available === false) continue;
+      const extrasSum = (rItem.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
+      const freshName = live ? live.nombre : rItem.nombre;
+      const freshPrice = live ? round2(live.precioUsd + extrasSum) : rItem.precioUsd;
+      if (!hasItemModifiers(rItem)) {
+        const idx = mergedDraft.findIndex(
+          (i) => i.productId === rItem.productId && !hasItemModifiers(i),
+        );
+        if (idx >= 0) {
+          mergedDraft[idx] = {
+            ...mergedDraft[idx],
+            nombre: freshName,
+            precioUsd: freshPrice,
+            cantidad: mergedDraft[idx].cantidad + rItem.cantidad,
+          };
+          continue;
         }
-        return { ...tab, updatedAt: now, draftItems: mergedDraft };
-      }),
-    }));
+      }
+      mergedDraft.push({
+        ...rItem,
+        lineId: hasItemModifiers(rItem) ? generateId('line') : undefined,
+        nombre: freshName,
+        precioUsd: freshPrice,
+      });
+    }
+
+    const updated: OpenTab = { ...target, updatedAt: now, draftItems: mergedDraft };
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+    }
   };
 
   const handleCommitDraftRound = (tabId: string) => {
-    const prevOpenTabs = state.openTabs;
-    const prevProducts = state.products;
-    const target = state.openTabs.find((t) => t.id === tabId);
+    const target = openTabs.find((t) => t.id === tabId);
     const draft = target?.draftItems ?? [];
     if (!target || draft.length === 0) return;
 
@@ -488,88 +989,117 @@ export default function App() {
       usageBump.set(item.productId, (usageBump.get(item.productId) ?? 0) + item.cantidad);
     }
 
-    setState((prev) => {
-      const nextTabs = prev.openTabs.map((tab) => {
-        if (tab.id !== tabId) return tab;
-        const merged = [...tab.items];
-        for (const dItem of draft) {
-          const idx = merged.findIndex((i) => i.productId === dItem.productId);
-          if (idx >= 0) {
-            merged[idx] = {
-              ...merged[idx],
-              nombre: dItem.nombre,
-              precioUsd: dItem.precioUsd,
-              cantidad: merged[idx].cantidad + dItem.cantidad,
-            };
-          } else {
-            merged.push({ ...dItem });
-          }
+    const merged = [...target.items];
+    for (const dItem of draft) {
+      const keepSeparate =
+        hasItemModifiers(dItem) || dItem.station === 'cocina' || !dItem.isQuickBeer;
+      if (!keepSeparate) {
+        const idx = merged.findIndex(
+          (i) => i.productId === dItem.productId && !hasItemModifiers(i),
+        );
+        if (idx >= 0) {
+          merged[idx] = {
+            ...merged[idx],
+            nombre: dItem.nombre,
+            precioUsd: dItem.precioUsd,
+            cantidad: merged[idx].cantidad + dItem.cantidad,
+            prepStatus: 'pending',
+            orderedAt: now,
+          };
+          continue;
         }
-        return {
-          ...tab,
-          updatedAt: now,
-          items: merged,
-          draftItems: undefined,
-          lastRoundItems: draft.map((d) => ({ ...d })),
-        };
+      }
+      merged.push({
+        ...dItem,
+        lineId: dItem.lineId ?? generateId('line'),
+        prepStatus: 'pending',
+        orderedAt: now,
       });
+    }
 
-      const nextProducts = prev.products.map((p) => {
-        const inc = usageBump.get(p.id);
-        return inc ? { ...p, usageCount: p.usageCount + inc } : p;
-      });
+    const updatedTab: OpenTab = {
+      ...target,
+      updatedAt: now,
+      items: merged,
+      draftItems: undefined,
+      lastRoundItems: draft.map((d) => ({ ...d })),
+    };
 
-      return {
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab);
+      for (const [prodId, inc] of usageBump.entries()) {
+        const prod = products.find((p) => p.id === prodId);
+        if (prod) {
+          void upsertProductDoc({ ...prod, usageCount: prod.usageCount + inc });
+        }
+      }
+      if (addedUnits > 0) {
+        showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success', () => {
+          void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() });
+          showToast('Ronda deshecha.', 'neutral');
+        });
+      }
+    } else {
+      const prevOpenTabs = localState.openTabs;
+      const prevProducts = localState.products;
+      setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        products: nextProducts,
-        openTabs: nextTabs,
-      };
-    });
-
-    if (addedUnits > 0) {
-      showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success', () => {
-        setState((prev) => ({
-          ...prev,
-          updatedAt: new Date().toISOString(),
-          openTabs: prevOpenTabs,
-          products: prevProducts,
-        }));
-        showToast('Ronda deshecha.', 'neutral');
-      });
+        products: prev.products.map((p) => {
+          const inc = usageBump.get(p.id);
+          return inc ? { ...p, usageCount: p.usageCount + inc } : p;
+        }),
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updatedTab : t)),
+      }));
+      if (addedUnits > 0) {
+        showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success', () => {
+          setLocalState((prev) => ({
+            ...prev,
+            updatedAt: new Date().toISOString(),
+            openTabs: prevOpenTabs,
+            products: prevProducts,
+          }));
+          showToast('Ronda deshecha.', 'neutral');
+        });
+      }
     }
   };
 
-  const handleSetConfirmedItemQty = (tabId: string, productId: string, nextQty: number) => {
-    const prevOpenTabs = state.openTabs;
+  const handleSetConfirmedItemQty = (tabId: string, itemKey: string, nextQty: number) => {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
     const now = new Date().toISOString();
     const safeQty = Math.max(0, Math.floor(nextQty));
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      openTabs: prev.openTabs.map((tab) => {
-        if (tab.id !== tabId) return tab;
-        const nextItems =
-          safeQty === 0
-            ? tab.items.filter((i) => i.productId !== productId)
-            : tab.items.map((i) =>
-                i.productId === productId ? { ...i, cantidad: safeQty } : i,
-              );
-        return { ...tab, updatedAt: now, items: nextItems };
-      }),
-    }));
-    showToast(
-      safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.',
-      'success',
-      () => {
-        setState((prev) => ({
+    const nextItems =
+      safeQty === 0
+        ? target.items.filter((i, idx) => !matchesItemKey(i, idx, itemKey))
+        : target.items.map((i, idx) =>
+            matchesItemKey(i, idx, itemKey) ? { ...i, cantidad: safeQty } : i,
+          );
+    const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+      showToast(safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.', 'success', () => {
+        void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() });
+        showToast('Cambio deshecho.', 'neutral');
+      });
+    } else {
+      const prevOpenTabs = localState.openTabs;
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+      showToast(safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.', 'success', () => {
+        setLocalState((prev) => ({
           ...prev,
           updatedAt: new Date().toISOString(),
           openTabs: prevOpenTabs,
         }));
         showToast('Cambio deshecho.', 'neutral');
-      },
-    );
+      });
+    }
   };
 
   const handleSplitTabItems = (
@@ -577,7 +1107,6 @@ export default function App() {
     moves: ReadonlyArray<{ productId: string; quantity: number }>,
     target: { kind: 'existing'; tabId: string } | { kind: 'new'; name: string },
   ) => {
-    const prevOpenTabs = state.openTabs;
     const now = new Date().toISOString();
     const moveMap = new Map<string, number>();
     for (const m of moves) {
@@ -588,7 +1117,7 @@ export default function App() {
     }
     if (moveMap.size === 0) return;
 
-    const sourceTab = state.openTabs.find((t) => t.id === fromTabId);
+    const sourceTab = openTabs.find((t) => t.id === fromTabId);
     if (!sourceTab) return;
 
     let totalMoved = 0;
@@ -600,6 +1129,7 @@ export default function App() {
       const actual = Math.min(req, item.cantidad);
       if (actual > 0) {
         movedItems.push({ ...item, cantidad: actual });
+        moveMap.set(item.productId, req - actual);
         totalMoved += actual;
       }
       const remaining = item.cantidad - actual;
@@ -612,62 +1142,199 @@ export default function App() {
 
     const destinationLabel =
       target.kind === 'existing'
-        ? (state.openTabs.find((t) => t.id === target.tabId)?.nombre ?? '')
+        ? (openTabs.find((t) => t.id === target.tabId)?.nombre ?? '')
         : target.name.trim() || 'Cuenta separada';
 
-    setState((prev) => {
-      let nextTabs = prev.openTabs.map((tab) =>
-        tab.id === fromTabId ? { ...tab, updatedAt: now, items: nextSourceItems } : tab,
-      );
+    const updatedSource: OpenTab = { ...sourceTab, updatedAt: now, items: nextSourceItems };
 
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedSource);
       if (target.kind === 'existing') {
-        nextTabs = nextTabs.map((tab) => {
-          if (tab.id !== target.tabId) return tab;
-          const merged = [...tab.items];
+        const destTab = openTabs.find((t) => t.id === target.tabId);
+        if (destTab) {
+          const merged = [...destTab.items];
           for (const mItem of movedItems) {
-            const idx = merged.findIndex((i) => i.productId === mItem.productId);
-            if (idx >= 0) {
-              merged[idx] = {
-                ...merged[idx],
-                cantidad: merged[idx].cantidad + mItem.cantidad,
-              };
-            } else {
-              merged.push({ ...mItem });
+            if (!hasItemModifiers(mItem)) {
+              const idx = merged.findIndex(
+                (i) => i.productId === mItem.productId && !hasItemModifiers(i),
+              );
+              if (idx >= 0) {
+                merged[idx] = { ...merged[idx], cantidad: merged[idx].cantidad + mItem.cantidad };
+                continue;
+              }
             }
+            merged.push({ ...mItem, lineId: generateId('line') });
           }
-          return { ...tab, updatedAt: now, items: merged };
-        });
+          void upsertOpenTabDoc({ ...destTab, updatedAt: now, items: merged });
+        }
       } else {
         const createdTab: OpenTab = {
           id: generateId('tab'),
           nombre: destinationLabel,
+          serviceType: sourceTab.serviceType ?? 'local',
+          createdByUid: actorUid,
+          createdByName: actorName,
           createdAt: now,
           updatedAt: now,
           items: movedItems,
         };
-        nextTabs = [...nextTabs, createdTab];
+        void upsertOpenTabDoc(createdTab);
       }
-
-      return {
-        ...prev,
-        updatedAt: now,
-        openTabs: nextTabs,
-      };
-    });
-
-    if (destinationLabel && totalMoved > 0) {
-      showToast(`Movidas ${totalMoved} uds a ${destinationLabel}.`, 'success', () => {
-        setState((prev) => ({
-          ...prev,
-          updatedAt: new Date().toISOString(),
-          openTabs: prevOpenTabs,
-        }));
-        showToast('Separación deshecha.', 'neutral');
+      if (destinationLabel && totalMoved > 0) {
+        showToast(`Movidas ${totalMoved} uds a ${destinationLabel}.`, 'success');
+      }
+    } else {
+      const prevOpenTabs = localState.openTabs;
+      setLocalState((prev) => {
+        let nextTabs = prev.openTabs.map((tab) => (tab.id === fromTabId ? updatedSource : tab));
+        if (target.kind === 'existing') {
+          nextTabs = nextTabs.map((tab) => {
+            if (tab.id !== target.tabId) return tab;
+            const merged = [...tab.items];
+            for (const mItem of movedItems) {
+              const idx = merged.findIndex(
+                (i) => i.productId === mItem.productId && !hasItemModifiers(i),
+              );
+              if (idx >= 0 && !hasItemModifiers(mItem)) {
+                merged[idx] = { ...merged[idx], cantidad: merged[idx].cantidad + mItem.cantidad };
+              } else {
+                merged.push({ ...mItem });
+              }
+            }
+            return { ...tab, updatedAt: now, items: merged };
+          });
+        } else {
+          const createdTab: OpenTab = {
+            id: generateId('tab'),
+            nombre: destinationLabel,
+            serviceType: sourceTab.serviceType ?? 'local',
+            createdAt: now,
+            updatedAt: now,
+            items: movedItems,
+          };
+          nextTabs = [...nextTabs, createdTab];
+        }
+        return { ...prev, updatedAt: now, openTabs: nextTabs };
       });
+      if (destinationLabel && totalMoved > 0) {
+        showToast(`Movidas ${totalMoved} uds a ${destinationLabel}.`, 'success', () => {
+          setLocalState((prev) => ({
+            ...prev,
+            updatedAt: new Date().toISOString(),
+            openTabs: prevOpenTabs,
+          }));
+          showToast('Separación deshecha.', 'neutral');
+        });
+      }
     }
   };
 
-  // Shared helper to freeze BCV snapshot and deduct inventory ONLY on closing (paid or debt)
+  // --- Station Queues (Cocina & Barra) ---
+  const handleUpdateItemPrepStatus = (tabId: string, lineKey: string, nextStatus: PrepStatus) => {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const updated: OpenTab = {
+      ...target,
+      updatedAt: now,
+      items: target.items.map((item, idx) =>
+        matchesItemKey(item, idx, lineKey) ? { ...item, prepStatus: nextStatus } : item,
+      ),
+    };
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+    }
+  };
+
+  const handleCancelPendingItem = (tabId: string, lineKey: string) => {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const updated: OpenTab = {
+      ...target,
+      updatedAt: now,
+      items: target.items.filter((item, idx) => !matchesItemKey(item, idx, lineKey)),
+    };
+    if (useCloud) {
+      void upsertOpenTabDoc(updated);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+    }
+    showToast('Pedido cancelado antes de preparar.', 'neutral');
+  };
+
+  const handleReportItemWaste = (tab: OpenTab, item: TabItem, lineKey: string) => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+
+    // 1. Remove item from open tab
+    const updatedTab: OpenTab = {
+      ...tab,
+      updatedAt: nowIso,
+      items: tab.items.filter((i, idx) => !matchesItemKey(i, idx, lineKey)),
+    };
+
+    // 2. Deduct stock for ruined/returned item (plus mixer deductions if any)
+    const deductions = new Map<string, number>();
+    deductions.set(item.productId, (deductions.get(item.productId) ?? 0) + item.cantidad);
+    for (const md of item.mixerDeductions ?? []) {
+      deductions.set(md.productId, (deductions.get(md.productId) ?? 0) + md.qty * item.cantidad);
+    }
+
+    const log: WasteLog = {
+      id: generateId('waste'),
+      dayKey,
+      area: item.station === 'cocina' ? 'cocina' : 'barra',
+      source: 'cuenta',
+      tabName: tab.nombre,
+      itemName: item.nombre,
+      quantity: item.cantidad,
+      unit: 'uds',
+      reason: 'Devuelto / dañado',
+      note: buildItemNoteSummary(item),
+      valueUsd: round2(item.precioUsd * item.cantidad),
+      reportedByUid: actorUid,
+      reportedByName: actorName,
+      createdAt: nowIso,
+    };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab);
+      void saveWasteLogDoc(log);
+      for (const [prodId, qty] of deductions.entries()) {
+        const prod = products.find((p) => p.id === prodId);
+        if (prod) {
+          void upsertProductDoc({ ...prod, stock: Math.max(0, prod.stock - qty) });
+        }
+      }
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        openTabs: prev.openTabs.map((t) => (t.id === tab.id ? updatedTab : t)),
+        products: prev.products.map((p) => {
+          const dec = deductions.get(p.id);
+          return dec ? { ...p, stock: Math.max(0, p.stock - dec) } : p;
+        }),
+      }));
+      setLocalWasteLogs((prev) => [log, ...prev]);
+    }
+
+    showToast(`Merma registrada: ${item.cantidad}× ${item.nombre}.`, 'warn');
+  };
+
+  // --- Shared Closing Helper (Paid or Debt) ---
   const closeTabInternal = (
     tabId: string,
     payload:
@@ -677,123 +1344,150 @@ export default function App() {
           tipUsd: number;
           tipBs: number;
           tipChannelId?: PaymentChannelId;
+          receiptUploads?: PendingReceiptUpload[];
         }
       | {
           status: 'debt';
           debtNote: string;
         },
   ) => {
+    const tab = openTabs.find((t) => t.id === tabId);
+    if (!tab || tab.items.length === 0) return;
+
     const now = new Date();
     const nowIso = now.toISOString();
+    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+    const rateSnapshot = settings.bcvRate;
+    const productMap = new Map(products.map((p) => [p.id, p]));
 
-    let feedback = '';
-
-    setState((prev) => {
-      const tab = prev.openTabs.find((t) => t.id === tabId);
-      if (!tab || tab.items.length === 0) return prev;
-
-      const dayKey = getBusinessDayKey(now, prev.settings.shiftCutoffHour);
-      const rateSnapshot = prev.settings.bcvRate;
-      const productMap = new Map(prev.products.map((p) => [p.id, p]));
-
-      const closedItems = tab.items.map((item) => {
-        const liveProduct = productMap.get(item.productId);
-        const unitUsd = liveProduct ? liveProduct.precioUsd : item.precioUsd;
-        const nombre = liveProduct ? liveProduct.nombre : item.nombre;
-        const subtotalUsd = round2(unitUsd * item.cantidad);
-        const subtotalBs = usdToBs(subtotalUsd, rateSnapshot);
-        return {
-          productId: item.productId,
-          nombre,
-          cantidad: item.cantidad,
-          precioUnitarioUsd: unitUsd,
-          subtotalUsd,
-          subtotalBs,
-        };
-      });
-
-      const totalUsd = round2(closedItems.reduce((sum, i) => sum + i.subtotalUsd, 0));
-      const totalBs = usdToBs(totalUsd, rateSnapshot);
-
-      const inheritedKind =
-        tab.kind === 'detallado' || normalizeText(tab.nombre).startsWith('detallado')
-          ? ('detallado' as const)
-          : undefined;
-
-      const closedRecord: ClosedTab =
-        payload.status === 'debt'
-          ? {
-              id: generateId('debt'),
-              nombre: tab.nombre,
-              ...(inheritedKind ? { kind: inheritedKind } : {}),
-              closedAt: nowIso,
-              dayKey,
-              bcvRateSnapshot: rateSnapshot,
-              status: 'debt',
-              payments: [],
-              tipUsd: 0,
-              tipBs: 0,
-              debtNote: payload.debtNote || undefined,
-              totalUsd,
-              totalBs,
-              items: closedItems,
-            }
-          : {
-              id: generateId('sale'),
-              nombre: tab.nombre,
-              ...(inheritedKind ? { kind: inheritedKind } : {}),
-              closedAt: nowIso,
-              dayKey,
-              bcvRateSnapshot: rateSnapshot,
-              status: 'paid',
-              payments: payload.payments,
-              tipUsd: round2(payload.tipUsd),
-              tipBs: round2(payload.tipBs),
-              tipChannelId: payload.tipChannelId,
-              totalUsd,
-              totalBs,
-              items: closedItems,
-            };
-
-      // Deduct stock ONLY on closing (paid or debt)
-      const soldQuantities = new Map<string, number>();
-      for (const item of tab.items) {
-        soldQuantities.set(
-          item.productId,
-          (soldQuantities.get(item.productId) ?? 0) + item.cantidad,
-        );
-      }
-
-      const nextProducts = prev.products.map((p) => {
-        const sold = soldQuantities.get(p.id);
-        if (!sold) return p;
-        return {
-          ...p,
-          stock: Math.max(0, p.stock - sold),
-        };
-      });
-
-      const remainingOpenTabs = prev.openTabs.filter((t) => t.id !== tabId);
-      const nextActiveTabId = remainingOpenTabs[0]?.id ?? null;
-
-      feedback =
-        payload.status === 'debt'
-          ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
-          : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`;
-
+    const closedItems = tab.items.map((item) => {
+      const liveProduct = productMap.get(item.productId);
+      const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
+      const unitUsd = liveProduct ? round2(liveProduct.precioUsd + extrasSum) : item.precioUsd;
+      const nombre = liveProduct ? liveProduct.nombre : item.nombre;
+      const subtotalUsd = round2(unitUsd * item.cantidad);
+      const subtotalBs = usdToBs(subtotalUsd, rateSnapshot);
+      const noteSummary = buildItemNoteSummary(item);
       return {
-        ...prev,
-        updatedAt: nowIso,
-        products: nextProducts,
-        openTabs: remainingOpenTabs,
-        closedTabs: [closedRecord, ...prev.closedTabs],
-        activeTabId: nextActiveTabId,
+        productId: item.productId,
+        nombre,
+        cantidad: item.cantidad,
+        precioUnitarioUsd: unitUsd,
+        subtotalUsd,
+        subtotalBs,
+        ...(noteSummary ? { noteSummary } : {}),
       };
     });
 
-    if (feedback) {
-      showToast(feedback, payload.status === 'debt' ? 'warn' : 'success');
+    const deliveryFeeUsd =
+      tab.serviceType === 'delivery' ? round2(Math.max(0, tab.deliveryFeeUsd ?? 0)) : 0;
+    const totalUsd = round2(
+      closedItems.reduce((sum, i) => sum + i.subtotalUsd, 0) + deliveryFeeUsd,
+    );
+    const totalBs = usdToBs(totalUsd, rateSnapshot);
+
+    const inheritedKind =
+      tab.kind === 'detallado' || normalizeText(tab.nombre).startsWith('detallado')
+        ? ('detallado' as const)
+        : undefined;
+
+    const linkedPayments =
+      payload.status === 'paid'
+        ? attachAndPersistReceipts(payload.payments, payload.receiptUploads, {
+            dayKey,
+            tabName: tab.nombre,
+            nowIso,
+          })
+        : [];
+
+    const closedRecord: ClosedTab =
+      payload.status === 'debt'
+        ? {
+            id: generateId('debt'),
+            nombre: tab.nombre,
+            ...(inheritedKind ? { kind: inheritedKind } : {}),
+            ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
+            ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
+            closedAt: nowIso,
+            dayKey,
+            bcvRateSnapshot: rateSnapshot,
+            status: 'debt',
+            payments: [],
+            tipUsd: 0,
+            tipBs: 0,
+            debtNote: payload.debtNote || undefined,
+            closedByUid: actorUid,
+            closedByName: actorName,
+            totalUsd,
+            totalBs,
+            items: closedItems,
+          }
+        : {
+            id: generateId('sale'),
+            nombre: tab.nombre,
+            ...(inheritedKind ? { kind: inheritedKind } : {}),
+            ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
+            ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
+            closedAt: nowIso,
+            dayKey,
+            bcvRateSnapshot: rateSnapshot,
+            status: 'paid',
+            payments: linkedPayments,
+            tipUsd: round2(payload.tipUsd),
+            tipBs: round2(payload.tipBs),
+            tipChannelId: payload.tipChannelId,
+            closedByUid: actorUid,
+            closedByName: actorName,
+            totalUsd,
+            totalBs,
+            items: closedItems,
+          };
+
+    // Deduct stock ONLY on closing (paid or debt) — including bottle service mixers!
+    const soldQuantities = new Map<string, number>();
+    for (const item of tab.items) {
+      soldQuantities.set(item.productId, (soldQuantities.get(item.productId) ?? 0) + item.cantidad);
+      for (const md of item.mixerDeductions ?? []) {
+        soldQuantities.set(
+          md.productId,
+          (soldQuantities.get(md.productId) ?? 0) + md.qty * item.cantidad,
+        );
+      }
     }
+
+    const remainingOpenTabs = openTabs.filter((t) => t.id !== tabId);
+    const nextActiveTabId = remainingOpenTabs[0]?.id ?? null;
+    setSelectedTabId(nextActiveTabId);
+
+    if (useCloud) {
+      void saveClosedTabDoc(closedRecord);
+      void deleteOpenTabDoc(tabId);
+      for (const [prodId, sold] of soldQuantities.entries()) {
+        const p = products.find((item) => item.id === prodId);
+        if (p) {
+          void upsertProductDoc({ ...p, stock: Math.max(0, p.stock - sold) });
+        }
+      }
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        products: prev.products.map((p) => {
+          const sold = soldQuantities.get(p.id);
+          return sold ? { ...p, stock: Math.max(0, p.stock - sold) } : p;
+        }),
+        openTabs: remainingOpenTabs,
+        closedTabs: [closedRecord, ...prev.closedTabs],
+        activeTabId: nextActiveTabId,
+      }));
+    }
+
+    showToast(
+      payload.status === 'debt'
+        ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
+        : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`,
+      payload.status === 'debt' ? 'warn' : 'success',
+    );
   };
 
   const handleCloseTabPaid = (
@@ -802,15 +1496,23 @@ export default function App() {
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => {
-    closeTabInternal(tabId, { status: 'paid', payments, tipUsd, tipBs, tipChannelId });
+    closeTabInternal(tabId, {
+      status: 'paid',
+      payments,
+      tipUsd,
+      tipBs,
+      tipChannelId,
+      receiptUploads,
+    });
   };
 
   const handleCloseTabAsDebt = (tabId: string, debtNote: string) => {
     closeTabInternal(tabId, { status: 'debt', debtNote });
   };
 
-  // Immediate walk-up sale ("Detallado"): deducts stock and records paid sale right away
+  // Immediate walk-up sale ("Detallado")
   const handleQuickDetailedSale = (
     items: TabItem[],
     note: string,
@@ -818,16 +1520,15 @@ export default function App() {
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => {
     if (items.length === 0) return;
-    const prevProducts = state.products;
-    const prevClosedTabs = state.closedTabs;
 
     const now = new Date();
     const nowIso = now.toISOString();
-    const dayKey = getBusinessDayKey(now, state.settings.shiftCutoffHour);
-    const rateSnapshot = state.settings.bcvRate;
-    const productMap = new Map(state.products.map((p) => [p.id, p]));
+    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+    const rateSnapshot = settings.bcvRate;
+    const productMap = new Map(products.map((p) => [p.id, p]));
 
     const closedItems = items.map((item) => {
       const liveProduct = productMap.get(item.productId);
@@ -849,6 +1550,12 @@ export default function App() {
     const totalBs = usdToBs(totalUsd, rateSnapshot);
     const label = note ? `Detallado · ${note}` : 'Detallado';
 
+    const linkedPayments = attachAndPersistReceipts(payments, receiptUploads, {
+      dayKey,
+      tabName: label,
+      nowIso,
+    });
+
     const closedRecord: ClosedTab = {
       id: generateId('det'),
       nombre: label,
@@ -857,10 +1564,12 @@ export default function App() {
       dayKey,
       bcvRateSnapshot: rateSnapshot,
       status: 'paid',
-      payments,
+      payments: linkedPayments,
       tipUsd: round2(tipUsd),
       tipBs: round2(tipBs),
       tipChannelId,
+      closedByUid: actorUid,
+      closedByName: actorName,
       totalUsd,
       totalBs,
       items: closedItems,
@@ -871,165 +1580,448 @@ export default function App() {
       soldQty.set(item.productId, (soldQty.get(item.productId) ?? 0) + item.cantidad);
     }
 
-    setState((prev) => ({
-      ...prev,
-      updatedAt: nowIso,
-      products: prev.products.map((p) => {
-        const sold = soldQty.get(p.id);
-        if (!sold) return p;
-        return {
-          ...p,
-          stock: Math.max(0, p.stock - sold),
-          usageCount: p.usageCount + sold,
-        };
-      }),
-      closedTabs: [closedRecord, ...prev.closedTabs],
-    }));
-
-    showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success', () => {
-      setState((prev) => ({
+    if (useCloud) {
+      void saveClosedTabDoc(closedRecord);
+      for (const [prodId, sold] of soldQty.entries()) {
+        const p = products.find((item) => item.id === prodId);
+        if (p) {
+          void upsertProductDoc({
+            ...p,
+            stock: Math.max(0, p.stock - sold),
+            usageCount: p.usageCount + sold,
+          });
+        }
+      }
+      showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success');
+    } else {
+      const prevProducts = localState.products;
+      const prevClosedTabs = localState.closedTabs;
+      setLocalState((prev) => ({
         ...prev,
-        updatedAt: new Date().toISOString(),
-        products: prevProducts,
-        closedTabs: prevClosedTabs,
+        updatedAt: nowIso,
+        products: prev.products.map((p) => {
+          const sold = soldQty.get(p.id);
+          if (!sold) return p;
+          return {
+            ...p,
+            stock: Math.max(0, p.stock - sold),
+            usageCount: p.usageCount + sold,
+          };
+        }),
+        closedTabs: [closedRecord, ...prev.closedTabs],
       }));
-      showToast('Cobro detallado deshecho.', 'neutral');
-    });
+      showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success', () => {
+        setLocalState((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          products: prevProducts,
+          closedTabs: prevClosedTabs,
+        }));
+        showToast('Cobro detallado deshecho.', 'neutral');
+      });
+    }
   };
 
-  // Settle an existing debt from Caja (moves amount from Deuda -> Total Cobrado)
+  // Settle an existing debt
   const handleSettleDebt = (
     tabId: string,
     payments: PaymentAllocation[],
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => {
+    const target = closedTabs.find((t) => t.id === tabId && t.status === 'debt');
+    if (!target) return;
     const nowIso = new Date().toISOString();
-    let settledName = '';
+    const linkedPayments = attachAndPersistReceipts(payments, receiptUploads, {
+      dayKey: target.dayKey,
+      tabName: target.nombre,
+      nowIso,
+    });
 
-    setState((prev) => ({
-      ...prev,
-      updatedAt: nowIso,
-      closedTabs: prev.closedTabs.map((tab) => {
-        if (tab.id !== tabId || tab.status !== 'debt') return tab;
-        settledName = tab.nombre;
-        return {
-          ...tab,
-          status: 'paid',
-          payments,
-          tipUsd: round2(tab.tipUsd + tipUsd),
-          tipBs: round2(tab.tipBs + tipBs),
-          tipChannelId: tipUsd > 0 ? tipChannelId : tab.tipChannelId,
-          settledAt: nowIso,
-        };
-      }),
-    }));
+    const settled: ClosedTab = {
+      ...target,
+      status: 'paid',
+      payments: linkedPayments,
+      tipUsd: round2(target.tipUsd + tipUsd),
+      tipBs: round2(target.tipBs + tipBs),
+      tipChannelId: tipUsd > 0 ? tipChannelId : target.tipChannelId,
+      settledAt: nowIso,
+    };
 
-    if (settledName) {
-      showToast(`Deuda liquidada: ${settledName}.`, 'success');
+    if (useCloud) {
+      void saveClosedTabDoc(settled);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        closedTabs: prev.closedTabs.map((t) => (t.id === tabId ? settled : t)),
+      }));
     }
+    showToast(`Deuda liquidada: ${target.nombre}.`, 'success');
   };
 
-  // --- Inventory CRUD ---
+  // --- Inventory CRUD (Menu Products + Role-Scoped StockItems + Waste + Internal) ---
   const handleAddProduct = (data: Omit<Product, 'id' | 'usageCount'>) => {
     const now = new Date().toISOString();
     const nextProduct: Product = {
       ...data,
       id: generateId('prod'),
       usageCount: 0,
+      available: data.available ?? true,
     };
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      products: [nextProduct, ...prev.products],
-    }));
+    if (useCloud) {
+      void upsertProductDoc(nextProduct);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: [nextProduct, ...prev.products],
+      }));
+    }
     showToast(`Producto "${data.nombre}" creado.`, 'success');
   };
 
   const handleUpdateProduct = (id: string, data: Omit<Product, 'id' | 'usageCount'>) => {
     const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      products: prev.products.map((p) => (p.id === id ? { ...p, ...data } : p)),
-      openTabs: prev.openTabs.map((tab) => ({
-        ...tab,
-        items: tab.items.map((item) =>
-          item.productId === id
-            ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
-            : item,
-        ),
-        ...(tab.draftItems
-          ? {
-              draftItems: tab.draftItems.map((item) =>
-                item.productId === id
-                  ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
-                  : item,
-              ),
-            }
-          : {}),
-      })),
-    }));
+    const existing = products.find((p) => p.id === id);
+    if (!existing) return;
+    const updatedProduct: Product = { ...existing, ...data };
+    if (useCloud) {
+      void upsertProductDoc(updatedProduct);
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.map((p) => (p.id === id ? updatedProduct : p)),
+        openTabs: prev.openTabs.map((tab) => ({
+          ...tab,
+          items: tab.items.map((item) =>
+            item.productId === id
+              ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
+              : item,
+          ),
+          ...(tab.draftItems
+            ? {
+                draftItems: tab.draftItems.map((item) =>
+                  item.productId === id
+                    ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
+                    : item,
+                ),
+              }
+            : {}),
+        })),
+      }));
+    }
     showToast(`"${data.nombre}" actualizado.`, 'success');
   };
 
   const handleDeleteProduct = (id: string) => {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      products: prev.products.filter((p) => p.id !== id),
-    }));
+    if (useCloud) {
+      void deleteProductDoc(id);
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.filter((p) => p.id !== id),
+      }));
+    }
     showToast('Producto eliminado del inventario.', 'neutral');
   };
 
   const handleAdjustStock = (id: string, delta: number) => {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      products: prev.products.map((p) =>
-        p.id === id ? { ...p, stock: Math.max(0, p.stock + delta) } : p,
-      ),
-    }));
+    const existing = products.find((p) => p.id === id);
+    if (!existing) return;
+    const nextStock = Math.max(0, existing.stock + delta);
+    if (useCloud) {
+      void upsertProductDoc({ ...existing, stock: nextStock });
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.map((p) => (p.id === id ? { ...p, stock: nextStock } : p)),
+      }));
+    }
   };
 
   const handleSetStock = (id: string, stock: number) => {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      products: prev.products.map((p) =>
-        p.id === id ? { ...p, stock: Math.max(0, Math.floor(stock)) } : p,
-      ),
-    }));
+    const existing = products.find((p) => p.id === id);
+    if (!existing) return;
+    const nextStock = Math.max(0, Math.floor(stock));
+    if (useCloud) {
+      void upsertProductDoc({ ...existing, stock: nextStock });
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.map((p) => (p.id === id ? { ...p, stock: nextStock } : p)),
+      }));
+    }
+  };
+
+  const handleToggleProductAvailable = (productId: string) => {
+    const existing = products.find((p) => p.id === productId);
+    if (!existing) return;
+    const nextAvail = existing.available === false ? true : false;
+    if (useCloud) {
+      void upsertProductDoc({ ...existing, available: nextAvail });
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.map((p) =>
+          p.id === productId ? { ...p, available: nextAvail } : p,
+        ),
+      }));
+    }
+    showToast(
+      nextAvail ? `${existing.nombre} activado.` : `${existing.nombre} marcado en OFF.`,
+      nextAvail ? 'success' : 'warn',
+    );
+  };
+
+  const handleSaveStockItem = (item: StockItem) => {
+    if (useCloud) {
+      void upsertStockItemDoc(item);
+    } else {
+      setLocalStockItems((prev) => {
+        const exists = prev.some((s) => s.id === item.id);
+        return exists ? prev.map((s) => (s.id === item.id ? item : s)) : [item, ...prev];
+      });
+    }
+  };
+
+  const handleDeleteStockItem = (itemId: string) => {
+    if (useCloud) {
+      void deleteStockItemDoc(itemId);
+    } else {
+      setLocalStockItems((prev) => prev.filter((s) => s.id !== itemId));
+    }
+    showToast('Insumo eliminado.', 'neutral');
+  };
+
+  const handleLogWaste = (payload: {
+    area: 'barra' | 'cocina' | 'empaques';
+    itemName: string;
+    quantity: number;
+    unit: string;
+    reason: string;
+    note?: string;
+    stockItemId?: string;
+    productId?: string;
+  }) => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+
+    let valueUsd = 0;
+    if (payload.productId) {
+      const prod = products.find((p) => p.id === payload.productId);
+      if (prod) {
+        valueUsd = round2(prod.precioUsd * payload.quantity);
+        handleAdjustStock(prod.id, -payload.quantity);
+      }
+    } else if (payload.stockItemId) {
+      const st = stockItems.find((s) => s.id === payload.stockItemId);
+      if (st) {
+        handleSaveStockItem({
+          ...st,
+          stock: Math.max(0, st.stock - payload.quantity),
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    const log: WasteLog = {
+      id: generateId('waste'),
+      dayKey,
+      area: payload.area,
+      source: 'interno',
+      itemName: payload.itemName,
+      quantity: payload.quantity,
+      unit: payload.unit,
+      reason: payload.reason,
+      note: payload.note,
+      valueUsd,
+      reportedByUid: actorUid,
+      reportedByName: actorName,
+      createdAt: nowIso,
+    };
+
+    if (useCloud) {
+      void saveWasteLogDoc(log);
+    } else {
+      setLocalWasteLogs((prev) => [log, ...prev]);
+    }
+    showToast(`Merma registrada: ${payload.quantity} ${payload.itemName}.`, 'warn');
+  };
+
+  const handleLogInternalConsumption = (payload: {
+    category: InternalConsumptionCategory;
+    itemName: string;
+    quantity: number;
+    note?: string;
+    stockItemId?: string;
+    productId?: string;
+  }) => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+
+    let valueUsd = 0;
+    if (payload.productId) {
+      const prod = products.find((p) => p.id === payload.productId);
+      if (prod) {
+        valueUsd = round2(prod.precioUsd * payload.quantity);
+        handleAdjustStock(prod.id, -payload.quantity);
+      }
+    } else if (payload.stockItemId) {
+      const st = stockItems.find((s) => s.id === payload.stockItemId);
+      if (st) {
+        handleSaveStockItem({
+          ...st,
+          stock: Math.max(0, st.stock - payload.quantity),
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    const record: InternalConsumption = {
+      id: generateId('cons'),
+      dayKey,
+      category: payload.category,
+      itemName: payload.itemName,
+      quantity: payload.quantity,
+      note: payload.note,
+      valueUsd,
+      recordedByUid: actorUid,
+      recordedByName: actorName,
+      createdAt: nowIso,
+    };
+
+    if (useCloud) {
+      void saveInternalConsumptionDoc(record);
+    } else {
+      setLocalInternalConsumption((prev) => [record, ...prev]);
+    }
+    showToast(`Consumo interno registrado: ${payload.itemName}.`, 'success');
+  };
+
+  // --- Boss Inbox ---
+  const handleSendBossRequest = (payload: {
+    fromArea: InboxArea;
+    title: string;
+    note?: string;
+    urgency: 'normal' | 'urgente';
+  }) => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+    const item: BossInboxItem = {
+      id: generateId('req'),
+      dayKey,
+      fromUid: actorUid,
+      fromName: actorName,
+      fromArea: payload.fromArea,
+      title: payload.title,
+      note: payload.note,
+      urgency: payload.urgency,
+      status: 'open',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (useCloud) {
+      void saveBossInboxItemDoc(item);
+    } else {
+      setLocalBossInbox((prev) => [item, ...prev]);
+    }
+    showToast('Solicitud enviada a la bandeja del Jefe.', 'success');
+  };
+
+  const handleUpdateBossInboxStatus = (item: BossInboxItem, status: InboxStatus) => {
+    if (useCloud) {
+      void updateBossInboxStatusDoc(item, status);
+    } else {
+      const nowIso = new Date().toISOString();
+      setLocalBossInbox((prev) =>
+        prev.map((i) => (i.id === item.id ? { ...i, status, updatedAt: nowIso } : i)),
+      );
+    }
+  };
+
+  // --- Team Management ---
+  const handleUpdateTeamUser = (profile: UserProfile) => {
+    if (!useCloud) return;
+    void updateUserProfileDoc(profile);
+    showToast(`Permisos actualizados para ${profile.displayName}.`, 'success');
+  };
+
+  const handleTurnOffAllStaffShift = async () => {
+    if (!useCloud) return;
+    const count = await setOperationalStaffOffShift(cloud.teamUsers);
+    showToast(
+      count > 0
+        ? `Turno apagado para ${count} trabajador${count === 1 ? '' : 'es'}.`
+        : 'No había personal operativo en turno.',
+      'neutral',
+    );
+  };
+
+  const handleSaveAdminPin = (pin: string) => {
+    const cleanPin = pin.trim();
+    if (useCloud) {
+      void saveAdminSecurityDoc(cleanPin)
+        .then(() => {
+          showToast(cleanPin ? 'PIN de Admin guardado.' : 'PIN de Admin desactivado.', 'success');
+        })
+        .catch(() => {
+          showToast('No se pudo guardar el PIN de Admin.', 'danger');
+        });
+    } else {
+      handleUpdateSettings(
+        { adminPin: cleanPin || undefined },
+        cleanPin ? 'PIN de Admin guardado.' : 'PIN de Admin desactivado.',
+      );
+    }
   };
 
   // --- Cash Register Cleanup ---
   const handleClearToday = (dayKey: string) => {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      closedTabs: prev.closedTabs.filter((t) => t.dayKey !== dayKey),
-    }));
+    if (useCloud) {
+      void clearClosedTabsByDay(dayKey);
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        closedTabs: prev.closedTabs.filter((t) => t.dayKey !== dayKey),
+      }));
+    }
     showToast('Cuentas de hoy eliminadas del historial.', 'neutral');
   };
 
   const handleClearAllHistory = () => {
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      closedTabs: [],
-    }));
+    if (useCloud) {
+      void clearClosedTabsByDay();
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        closedTabs: [],
+      }));
+    }
     showToast('Historial de caja limpiado.', 'neutral');
   };
 
-  // --- Backup JSON Export / Import / Reset ---
+  // --- Backup Export / Import / Reset ---
   const handleExportBackup = () => {
-    const json = serializeBackup(state);
+    const json = serializeBackup(effectiveStateForAjustes);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -1043,82 +2035,320 @@ export default function App() {
   };
 
   const handleImportState = (nextState: AppState) => {
-    setState({
-      ...nextState,
-      updatedAt: new Date().toISOString(),
-    });
+    if (useCloud) {
+      void saveSettingsDoc(nextState.settings);
+      void replaceAllMenuProducts(nextState.products);
+      for (const t of nextState.openTabs) void upsertOpenTabDoc(t);
+      for (const c of nextState.closedTabs) void saveClosedTabDoc(c);
+      for (const [k, f] of Object.entries(nextState.cashFundsByDay)) void saveCashFundDoc(k, f);
+    } else {
+      setLocalState({
+        ...nextState,
+        updatedAt: new Date().toISOString(),
+      });
+    }
     showToast('Respaldo importado.', 'success');
   };
 
   const handleLoadMenuOnly = () => {
-    const now = new Date().toISOString();
     const menu = createDefaultMenuProducts();
-    setState((prev) => ({
-      ...prev,
-      updatedAt: now,
-      products: menu,
-    }));
+    if (useCloud) {
+      void replaceAllMenuProducts(menu);
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: menu,
+      }));
+    }
     setActiveNav('inventario');
     showToast(`Menú cargado (${menu.length} productos).`, 'success');
   };
 
   const handleResetDemo = () => {
     const seed = createSeedState();
-    setState({
-      ...seed,
-      settings: {
-        ...seed.settings,
-        theme: state.settings.theme,
-        shiftCutoffHour: state.settings.shiftCutoffHour,
-      },
-    });
+    if (useCloud) {
+      void replaceAllMenuProducts(seed.products);
+    } else {
+      setLocalState({
+        ...seed,
+        settings: {
+          ...seed.settings,
+          theme: settings.theme,
+          shiftCutoffHour: settings.shiftCutoffHour,
+        },
+      });
+    }
     setActiveNav('mesas');
     showToast('Menú inicial cargado.', 'success');
   };
 
   const handleFactoryReset = () => {
-    const clean = createEmptyState(
-      state.settings.bcvRate,
-      state.settings.businessName,
-      state.settings.theme,
-      state.settings.shiftCutoffHour,
-    );
-    setState(clean);
+    if (useCloud) {
+      void replaceAllMenuProducts([]);
+      void clearClosedTabsByDay();
+      for (const t of openTabs) void deleteOpenTabDoc(t.id);
+    } else {
+      const clean = createEmptyState(
+        settings.bcvRate,
+        settings.businessName,
+        settings.theme,
+        settings.shiftCutoffHour,
+      );
+      setLocalState(clean);
+    }
     setActiveNav('comanda');
     showToast('Datos borrados.', 'neutral');
   };
 
+  // --- Auth Gate (blocks unauthenticated / pending / off-shift / revoked users before rendering any business data) ---
+  if (!localFallbackMode) {
+    if (authLoading || (firebaseUser && profileLoading)) {
+      return (
+        <AuthGateView
+          mode="loading"
+          onSignInGoogle={handleSignInGoogle}
+          onSignOut={handleSignOut}
+          onContinueLocal={() => setLocalFallbackMode(true)}
+        />
+      );
+    }
+
+    if (!firebaseUser) {
+      return (
+        <AuthGateView
+          mode="signed_out"
+          error={authError}
+          busy={authBusy}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOut={handleSignOut}
+          onContinueLocal={() => setLocalFallbackMode(true)}
+        />
+      );
+    }
+
+    if (!userProfile || userProfile.status === 'pending') {
+      return (
+        <AuthGateView
+          mode="pending"
+          profile={userProfile}
+          email={firebaseUser.email}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOut={handleSignOut}
+          onContinueLocal={() => setLocalFallbackMode(true)}
+        />
+      );
+    }
+
+    if (userProfile.status === 'revoked') {
+      return (
+        <AuthGateView
+          mode="revoked"
+          profile={userProfile}
+          email={firebaseUser.email}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOut={handleSignOut}
+          onContinueLocal={() => setLocalFallbackMode(true)}
+        />
+      );
+    }
+
+    if (!userProfile.onShift && !userProfile.isOwner && !userProfile.isAdmin) {
+      return (
+        <AuthGateView
+          mode="off_shift"
+          profile={userProfile}
+          email={firebaseUser.email}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOut={handleSignOut}
+          onContinueLocal={() => setLocalFallbackMode(true)}
+        />
+      );
+    }
+  }
+
+  const currentPreviewLabel =
+    ROLE_PREVIEW_OPTIONS.find((o) => o.id === rolePreview)?.label ?? 'Todos';
+
+  const authAccountSection = (
+    <section className="card form-stack" aria-label="Cuenta y sesión">
+      <div className="section-header">
+        <h3 className="section-title" style={{ fontSize: '0.96rem' }}>
+          {useCloud ? 'Sesión activa' : 'Modo solo en este teléfono'}
+        </h3>
+        {useCloud && userProfile && (
+          <span className="status-pill ok">
+            {userProfile.isOwner ? 'Jefe' : userProfile.isAdmin ? 'Admin' : 'En turno'}
+          </span>
+        )}
+      </div>
+
+      {useCloud && userProfile ? (
+        <>
+          <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+            <strong>{userProfile.displayName}</strong>
+            {firebaseUser?.email ? ` · ${firebaseUser.email}` : ''}
+          </div>
+          {requiresAdminPin && (
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              onClick={() => {
+                if (adminPinUnlockedSession) {
+                  setAdminPinUnlockedSession(false);
+                  showToast('Modo Admin bloqueado.', 'neutral');
+                } else {
+                  setAdminPinInput('');
+                  setAdminPinError('');
+                  setAdminPinSheetOpen(true);
+                }
+              }}
+            >
+              {adminPinUnlockedSession ? 'Bloquear modo Admin' : 'Desbloquear modo Admin con PIN'}
+            </button>
+          )}
+          <button
+            type="button"
+            id="btn-ajustes-signout"
+            className="btn btn-sm btn-ghost"
+            onClick={() => {
+              setRolePreview('actual');
+              void handleSignOut();
+            }}
+          >
+            Cerrar sesión
+          </button>
+        </>
+      ) : (
+        <div className="form-stack" style={{ gap: 8 }}>
+          <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+            Los datos se guardan solo en este dispositivo sin sincronizar con el equipo.
+          </div>
+          <button
+            type="button"
+            id="btn-connect-team"
+            className="btn btn-sm btn-primary"
+            onClick={() => {
+              setLocalFallbackMode(false);
+              setRolePreview('actual');
+            }}
+          >
+            Iniciar sesión con el equipo
+          </button>
+        </div>
+      )}
+    </section>
+  );
+
+  const teamSection =
+    useCloud && permissions.canManageTeam && userProfile ? (
+      <TeamManageSection
+        currentUser={userProfile}
+        users={cloud.teamUsers}
+        emailsByUid={cloud.teamEmailsByUid}
+        adminPin={activeAdminPin}
+        onUpdateUser={handleUpdateTeamUser}
+        onTurnOffAllShift={() => {
+          void handleTurnOffAllStaffShift();
+        }}
+        onSaveAdminPin={handleSaveAdminPin}
+      />
+    ) : undefined;
+
   return (
     <div className="app-shell">
-      {/* Fixed Top Header with Tappable BCV Badge */}
+      {/* Fixed Top Header */}
       <header className="app-header">
         <div className="brand-block">
           <div className="brand-mark" aria-hidden="true">
             <IconClipboard size={19} />
           </div>
           <div className="brand-text">
-            <h1 className="brand-title">{state.settings.businessName}</h1>
+            <h1 className="brand-title">{settings.businessName}</h1>
           </div>
         </div>
 
-        <button
-          type="button"
-          id="header-bcv-badge"
-          className="bcv-badge"
-          onClick={() => setBcvSheetOpen(true)}
-          aria-label={`Editar tasa BCV: Bs ${formatRate(state.settings.bcvRate)}`}
-        >
-          <span className="bcv-badge-label">BCV</span>
-          <span className="bcv-badge-value tabular">
-            Bs {formatRate(state.settings.bcvRate)}
-          </span>
-        </button>
+        <div className="header-actions-row">
+          {canUseRolePreview && (
+            <button
+              type="button"
+              id="btn-role-preview"
+              className={`role-preview-chip ${rolePreview !== 'actual' ? 'active' : ''}`}
+              onClick={() => setRolePreviewOpen(true)}
+              aria-label="Cambiar vista de rol"
+            >
+              {rolePreview === 'actual' ? 'Vista' : currentPreviewLabel}
+            </button>
+          )}
+
+          {requiresAdminPin && !adminPinUnlockedSession && (
+            <button
+              type="button"
+              id="btn-unlock-pin"
+              className="role-preview-chip"
+              onClick={() => {
+                setAdminPinInput('');
+                setAdminPinError('');
+                setAdminPinSheetOpen(true);
+              }}
+            >
+              PIN
+            </button>
+          )}
+
+          <button
+            type="button"
+            id="btn-boss-inbox"
+            className="header-icon-btn"
+            onClick={() => setInboxSheetOpen(true)}
+            aria-label={permissions.canViewBossInbox ? 'Bandeja del Jefe' : 'Pedir al Jefe'}
+          >
+            <IconBell size={18} />
+            {headerInboxBadgeCount > 0 && (
+              <span className="header-icon-badge tabular">{headerInboxBadgeCount}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            id="header-bcv-badge"
+            className="bcv-badge"
+            onClick={() => {
+              if (canEditBcv) {
+                setBcvSheetOpen(true);
+              } else {
+                showToast(`Tasa BCV actual: Bs ${formatRate(settings.bcvRate)}`, 'neutral');
+              }
+            }}
+            aria-label={`Tasa BCV: Bs ${formatRate(settings.bcvRate)}`}
+          >
+            <span className="bcv-badge-label">BCV</span>
+            <span className="bcv-badge-value tabular">Bs {formatRate(settings.bcvRate)}</span>
+          </button>
+        </div>
       </header>
 
       {/* Main Content */}
       <main
         className={`app-main ${hasDraftTray ? 'has-draft-tray' : hasStickyCheckoutBar ? 'has-checkout-bar' : ''}`}
       >
+        {rolePreview !== 'actual' && (
+          <div className="role-preview-banner" id="role-preview-banner">
+            <span>
+              Probando vista: <strong>{currentPreviewLabel}</strong>
+            </span>
+            <button
+              type="button"
+              id="btn-exit-role-preview"
+              className="btn btn-xs btn-secondary"
+              onClick={() => setRolePreview('actual')}
+            >
+              Volver a vista completa
+            </button>
+          </div>
+        )}
+
         {applyUpdateFn && (
           <div className="update-banner" id="app-update-banner" role="status">
             <span>Nueva versión disponible</span>
@@ -1143,15 +2373,16 @@ export default function App() {
           </div>
         )}
 
-        {activeNav === 'mesas' && (
+        {resolvedNav === 'mesas' && (
           <MesasView
-            businessName={state.settings.businessName}
+            businessName={settings.businessName}
             currentShiftDayKey={currentShiftDayKey}
-            products={state.products}
-            openTabs={state.openTabs}
-            closedTabs={state.closedTabs}
-            bcvRate={state.settings.bcvRate}
-            paymentChannels={state.settings.paymentChannels}
+            products={products}
+            openTabs={openTabs}
+            closedTabs={closedTabs}
+            bcvRate={settings.bcvRate}
+            paymentChannels={settings.paymentChannels}
+            canCharge={permissions.canCharge}
             onOpenTabInComanda={handleOpenTabInComanda}
             onCreateTabAndOpen={handleCreateTabAndOpen}
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
@@ -1160,14 +2391,16 @@ export default function App() {
           />
         )}
 
-        {activeNav === 'comanda' && (
+        {resolvedNav === 'comanda' && (
           <ComandaView
-            businessName={state.settings.businessName}
-            products={state.products}
-            openTabs={state.openTabs}
-            activeTabId={state.activeTabId}
-            bcvRate={state.settings.bcvRate}
-            paymentChannels={state.settings.paymentChannels}
+            businessName={settings.businessName}
+            products={products}
+            openTabs={openTabs}
+            activeTabId={activeTab?.id ?? null}
+            bcvRate={settings.bcvRate}
+            paymentChannels={settings.paymentChannels}
+            canCharge={permissions.canCharge}
+            defaultDeliveryFeeUsd={settings.defaultDeliveryFeeUsd ?? 2}
             onGoToMesas={() => setActiveNav('mesas')}
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
             onNotify={showToast}
@@ -1176,6 +2409,8 @@ export default function App() {
             onRenameTab={handleRenameTab}
             onDeleteTab={handleDeleteTab}
             onAddProductToDraft={handleAddProductToDraft}
+            onAddModifiedProductToDraft={handleAddModifiedProductToDraft}
+            onUpdateTabService={handleUpdateTabService}
             onUpdateDraftQty={handleUpdateDraftQty}
             onDiscardDraft={handleDiscardDraft}
             onRepeatLastRound={handleRepeatLastRound}
@@ -1187,27 +2422,54 @@ export default function App() {
           />
         )}
 
-        {activeNav === 'inventario' && (
-          <InventarioView
-            products={state.products}
-            bcvRate={state.settings.bcvRate}
+        {resolvedNav === 'colas' && (
+          <StationQueueView
+            openTabs={openTabs}
+            canCocina={permissions.canCocinero}
+            canBarra={permissions.canBartender}
+            alertsMuted={alertsMutedState}
+            onToggleMute={handleToggleAlertsMute}
+            onUpdateItemStatus={handleUpdateItemPrepStatus}
+            onCancelPendingItem={handleCancelPendingItem}
+            onReportItemWaste={handleReportItemWaste}
+          />
+        )}
+
+        {resolvedNav === 'inventario' && (
+          <StockHubView
+            permissions={permissions}
+            products={products}
+            stockItems={stockItems}
+            bcvRate={settings.bcvRate}
             onAddProduct={handleAddProduct}
             onUpdateProduct={handleUpdateProduct}
             onDeleteProduct={handleDeleteProduct}
             onAdjustStock={handleAdjustStock}
             onSetStock={handleSetStock}
+            onToggleProductAvailable={handleToggleProductAvailable}
+            onSaveStockItem={handleSaveStockItem}
+            onDeleteStockItem={handleDeleteStockItem}
+            onLogWaste={handleLogWaste}
+            onLogInternalConsumption={handleLogInternalConsumption}
           />
         )}
 
-        {activeNav === 'caja' && (
+        {resolvedNav === 'caja' && (
           <CajaView
-            businessName={state.settings.businessName}
-            currentBcvRate={state.settings.bcvRate}
+            businessName={settings.businessName}
+            currentBcvRate={settings.bcvRate}
             currentShiftDayKey={currentShiftDayKey}
-            closedTabs={state.closedTabs}
-            paymentChannels={state.settings.paymentChannels}
-            cashFundsByDay={state.cashFundsByDay}
-            defaultCashFund={state.settings.defaultCashFund}
+            closedTabs={closedTabs}
+            paymentChannels={settings.paymentChannels}
+            cashFundsByDay={cashFundsByDay}
+            defaultCashFund={settings.defaultCashFund}
+            wasteLogs={wasteLogs}
+            internalConsumption={internalConsumption}
+            canTurnOffStaff={useCloud && permissions.canManageTeam}
+            onFetchReceipt={handleFetchReceipt}
+            onCloseShiftTurnOffStaff={() => {
+              void handleTurnOffAllStaffShift();
+            }}
             onUpdateTodayCashFund={handleUpdateTodayCashFund}
             onSettleDebt={handleSettleDebt}
             onExportBackup={handleExportBackup}
@@ -1217,9 +2479,9 @@ export default function App() {
           />
         )}
 
-        {activeNav === 'ajustes' && (
+        {resolvedNav === 'ajustes' && (
           <AjustesView
-            state={state}
+            state={effectiveStateForAjustes}
             canInstallPwa={Boolean(installPrompt)}
             onInstallPwa={handleInstallPwa}
             onUpdateSettings={handleUpdateSettings}
@@ -1228,112 +2490,243 @@ export default function App() {
             onLoadMenuOnly={handleLoadMenuOnly}
             onResetDemo={handleResetDemo}
             onFactoryReset={handleFactoryReset}
+            teamSection={teamSection}
+            authSection={authAccountSection}
           />
         )}
       </main>
 
-      {/* Bottom Thumb Navigation (becomes Left Sidebar on Desktop >= 960px) */}
-      <nav className="bottom-nav" aria-label="Navegación principal">
-        <button
-          type="button"
-          id="nav-mesas"
-          className={`nav-item ${activeNav === 'mesas' ? 'active' : ''}`}
-          onClick={() => setActiveNav('mesas')}
-          aria-current={activeNav === 'mesas' ? 'page' : undefined}
-        >
-          <IconGrid size={20} />
-          <span>Mesas</span>
-          {state.openTabs.length > 0 && (
-            <span
-              className="nav-badge warn tabular"
-              aria-label={`${state.openTabs.length} cuentas abiertas`}
-            >
-              {state.openTabs.length}
-            </span>
-          )}
-        </button>
+      {/* Role-Adaptive Navigation Bar */}
+      <nav
+        className={`bottom-nav nav-cols-${allowedNavs.length}`}
+        aria-label="Navegación principal"
+      >
+        {allowedNavs.includes('mesas') && (
+          <button
+            type="button"
+            id="nav-mesas"
+            className={`nav-item ${resolvedNav === 'mesas' ? 'active' : ''}`}
+            onClick={() => setActiveNav('mesas')}
+            aria-current={resolvedNav === 'mesas' ? 'page' : undefined}
+          >
+            <IconGrid size={20} />
+            <span>Mesas</span>
+            {openTabs.length > 0 && (
+              <span
+                className="nav-badge warn tabular"
+                aria-label={`${openTabs.length} cuentas abiertas`}
+              >
+                {openTabs.length}
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          type="button"
-          id="nav-comanda"
-          className={`nav-item ${activeNav === 'comanda' ? 'active' : ''}`}
-          onClick={() => setActiveNav('comanda')}
-          aria-current={activeNav === 'comanda' ? 'page' : undefined}
-        >
-          <IconClipboard size={20} />
-          <span>Comanda</span>
-        </button>
+        {allowedNavs.includes('comanda') && (
+          <button
+            type="button"
+            id="nav-comanda"
+            className={`nav-item ${resolvedNav === 'comanda' ? 'active' : ''}`}
+            onClick={() => setActiveNav('comanda')}
+            aria-current={resolvedNav === 'comanda' ? 'page' : undefined}
+          >
+            <IconClipboard size={20} />
+            <span>Comanda</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          id="nav-inventario"
-          className={`nav-item ${activeNav === 'inventario' ? 'active' : ''}`}
-          onClick={() => setActiveNav('inventario')}
-          aria-current={activeNav === 'inventario' ? 'page' : undefined}
-        >
-          <IconBox size={20} />
-          <span>Inventario</span>
-          {lowOrOutStockCount > 0 && (
-            <span
-              className={`nav-badge tabular ${outStockCount === 0 ? 'warn' : ''}`}
-              aria-label={`${lowOrOutStockCount} productos con stock bajo o agotado`}
-            >
-              {lowOrOutStockCount}
-            </span>
-          )}
-        </button>
+        {allowedNavs.includes('colas') && (
+          <button
+            type="button"
+            id="nav-colas"
+            className={`nav-item ${resolvedNav === 'colas' ? 'active' : ''}`}
+            onClick={() => setActiveNav('colas')}
+            aria-current={resolvedNav === 'colas' ? 'page' : undefined}
+          >
+            <IconQueue size={20} />
+            <span>Colas</span>
+            {pendingQueueCount > 0 && (
+              <span
+                className="nav-badge tabular"
+                aria-label={`${pendingQueueCount} pedidos pendientes`}
+              >
+                {pendingQueueCount}
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          type="button"
-          id="nav-caja"
-          className={`nav-item ${activeNav === 'caja' ? 'active' : ''}`}
-          onClick={() => setActiveNav('caja')}
-          aria-current={activeNav === 'caja' ? 'page' : undefined}
-        >
-          <IconCash size={20} />
-          <span>Caja</span>
-          {openDebtCount > 0 && (
-            <span
-              className="nav-badge warn tabular"
-              aria-label={`${openDebtCount} deudas pendientes`}
-            >
-              {openDebtCount}
-            </span>
-          )}
-        </button>
+        {allowedNavs.includes('inventario') && (
+          <button
+            type="button"
+            id="nav-inventario"
+            className={`nav-item ${resolvedNav === 'inventario' ? 'active' : ''}`}
+            onClick={() => setActiveNav('inventario')}
+            aria-current={resolvedNav === 'inventario' ? 'page' : undefined}
+          >
+            <IconBox size={20} />
+            <span>Stock</span>
+            {lowOrOutStockCount > 0 && (
+              <span
+                className={`nav-badge tabular ${outStockCount === 0 ? 'warn' : ''}`}
+                aria-label={`${lowOrOutStockCount} productos con stock bajo o agotado`}
+              >
+                {lowOrOutStockCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {allowedNavs.includes('caja') && (
+          <button
+            type="button"
+            id="nav-caja"
+            className={`nav-item ${resolvedNav === 'caja' ? 'active' : ''}`}
+            onClick={() => setActiveNav('caja')}
+            aria-current={resolvedNav === 'caja' ? 'page' : undefined}
+          >
+            <IconCash size={20} />
+            <span>Caja</span>
+            {openDebtCount > 0 && (
+              <span
+                className="nav-badge warn tabular"
+                aria-label={`${openDebtCount} deudas pendientes`}
+              >
+                {openDebtCount}
+              </span>
+            )}
+          </button>
+        )}
 
         <button
           type="button"
           id="nav-ajustes"
-          className={`nav-item ${activeNav === 'ajustes' ? 'active' : ''}`}
+          className={`nav-item ${resolvedNav === 'ajustes' ? 'active' : ''}`}
           onClick={() => setActiveNav('ajustes')}
-          aria-current={activeNav === 'ajustes' ? 'page' : undefined}
+          aria-current={resolvedNav === 'ajustes' ? 'page' : undefined}
         >
           <IconSettings size={20} />
           <span>Ajustes</span>
         </button>
       </nav>
 
-      {/* Quick BCV Rate Sheet (from Header Badge) */}
+      {/* Quick BCV Rate Sheet */}
       <BcvRateSheet
         open={bcvSheetOpen}
-        currentRate={state.settings.bcvRate}
-        updatedAt={state.settings.bcvUpdatedAt}
+        currentRate={settings.bcvRate}
+        updatedAt={settings.bcvUpdatedAt}
         onClose={() => setBcvSheetOpen(false)}
         onSaveRate={handleSaveBcvRate}
       />
 
       {/* Quick Detailed Sale Sheet ("Detallado") */}
-      <DetailedSaleSheet
-        open={detailedSheetOpen}
-        products={state.products}
-        bcvRate={state.settings.bcvRate}
-        paymentChannels={state.settings.paymentChannels}
-        onClose={() => setDetailedSheetOpen(false)}
-        onConfirmDetailedSale={handleQuickDetailedSale}
+      {permissions.canCharge && (
+        <DetailedSaleSheet
+          open={detailedSheetOpen}
+          products={products}
+          bcvRate={settings.bcvRate}
+          paymentChannels={settings.paymentChannels}
+          onClose={() => setDetailedSheetOpen(false)}
+          onConfirmDetailedSale={handleQuickDetailedSale}
+        />
+      )}
+
+      {/* Boss Inbox / Team Request Sheet */}
+      <BossInboxSheet
+        open={inboxSheetOpen}
+        canViewBossInbox={permissions.canViewBossInbox}
+        alertsMuted={alertsMutedState}
+        inboxItems={bossInbox}
+        products={products}
+        stockItems={stockItems}
+        defaultArea={defaultInboxArea}
+        onClose={() => setInboxSheetOpen(false)}
+        onToggleMute={handleToggleAlertsMute}
+        onSendRequest={handleSendBossRequest}
+        onUpdateStatus={handleUpdateBossInboxStatus}
       />
 
-      {/* Live Feedback Toast (bottom floating pill with optional Undo — never blocks top tabs) */}
+      {/* Role Preview Switcher Sheet */}
+      <BottomSheet
+        open={rolePreviewOpen}
+        title="Probar vista por rol"
+        onClose={() => setRolePreviewOpen(false)}
+        id="role-preview-sheet"
+      >
+        <div className="form-stack" style={{ gap: 8 }}>
+          {ROLE_PREVIEW_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              id={`btn-preview-${opt.id}`}
+              className={`channel-option-card ${rolePreview === opt.id ? 'selected' : ''}`}
+              onClick={() => {
+                setRolePreview(opt.id);
+                setRolePreviewOpen(false);
+              }}
+              style={{ textAlign: 'left', justifyContent: 'space-between' }}
+            >
+              <div>
+                <div style={{ fontWeight: 800, fontSize: '0.92rem' }}>{opt.label}</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                  {opt.desc}
+                </div>
+              </div>
+              {rolePreview === opt.id && <span className="status-pill ok">Activa</span>}
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+
+      {/* Admin PIN Unlock Sheet */}
+      <BottomSheet
+        open={adminPinSheetOpen}
+        title="PIN de Admin"
+        onClose={() => setAdminPinSheetOpen(false)}
+        id="admin-pin-sheet"
+      >
+        <div className="form-stack">
+          <div className="field">
+            <label htmlFor="admin-pin-verify">Ingresa el PIN para activar permisos de Admin</label>
+            <input
+              id="admin-pin-verify"
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              className="input tabular"
+              value={adminPinInput}
+              onChange={(e) => {
+                setAdminPinInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                setAdminPinError('');
+              }}
+              placeholder="PIN de 4 a 6 dígitos"
+              autoFocus
+            />
+          </div>
+          {adminPinError && (
+            <div style={{ color: 'var(--danger)', fontSize: '0.84rem', fontWeight: 700 }}>
+              {adminPinError}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            onClick={() => {
+              if (adminPinInput === activeAdminPin) {
+                setAdminPinUnlockedSession(true);
+                setAdminPinSheetOpen(false);
+                showToast('Permisos de Admin activados.', 'success');
+              } else {
+                setAdminPinError('PIN incorrecto.');
+              }
+            }}
+          >
+            Desbloquear Admin
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* Live Feedback Toast */}
       {toast && (
         <div
           className={`toast ${toast.tone} ${toast.undoAction ? 'has-undo' : ''} ${

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { IconCheck, IconDownload, IconTrash, IconUpload } from '../components/Icons';
 import { validateAndMigrateState } from '../data/storage.ts';
@@ -22,6 +22,8 @@ interface AjustesViewProps {
   onLoadMenuOnly: () => void;
   onResetDemo: () => void;
   onFactoryReset: () => void;
+  teamSection?: ReactNode;
+  authSection?: ReactNode;
 }
 
 export function AjustesView({
@@ -34,6 +36,8 @@ export function AjustesView({
   onLoadMenuOnly,
   onResetDemo,
   onFactoryReset,
+  teamSection,
+  authSection,
 }: AjustesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draftRate, setDraftRate] = useState<string | null>(null);
@@ -276,6 +280,9 @@ export function AjustesView({
                 : `Las ventas antes de las ${state.settings.shiftCutoffHour}:00 AM quedan en el turno de la noche anterior.`}
             </span>
           </section>
+
+          {authSection}
+          {teamSection}
         </div>
 
         <div className="ajustes-col">

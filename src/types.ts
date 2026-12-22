@@ -1,6 +1,6 @@
 export const SCHEMA_VERSION = 2 as const;
 
-export type NavTab = 'mesas' | 'comanda' | 'inventario' | 'caja' | 'ajustes';
+export type NavTab = 'mesas' | 'comanda' | 'colas' | 'inventario' | 'caja' | 'ajustes';
 
 export type ThemeMode = 'caribe_dark' | 'caribe_light';
 
@@ -14,6 +14,14 @@ export type PaymentChannelId =
   | 'vzla_personal'
   | 'vzla_juridico'
   | 'bancamiga_juridico';
+
+export const PAGO_MOVIL_CHANNEL_IDS: ReadonlySet<PaymentChannelId> = new Set<PaymentChannelId>([
+  'banesco_personal',
+  'provincial_personal',
+  'vzla_personal',
+  'vzla_juridico',
+  'bancamiga_juridico',
+]);
 
 export type ChannelCurrency = 'USD' | 'BS';
 
@@ -29,11 +37,57 @@ export interface PaymentAllocation {
   amountUsd: number;
   amountBs: number;
   labelSnapshot?: string;
+  reference?: string;
+  receiptId?: string;
+}
+
+export interface PaymentReceipt {
+  id: string;
+  dayKey: string;
+  tabName: string;
+  channelId: PaymentChannelId;
+  channelLabel: string;
+  amountBs: number;
+  amountUsd: number;
+  reference?: string;
+  dataUrl: string;
+  uploadedByUid: string;
+  uploadedByName: string;
+  createdAt: string;
 }
 
 export interface ShiftCashFund {
   usd: number;
   bs: number;
+  closedAt?: string;
+  closedByName?: string;
+}
+
+export type PrepStation = 'barra' | 'cocina' | 'otro';
+export type StockArea = 'cocina' | 'botellas' | 'empaques';
+export type PrepStatus = 'pending' | 'preparing' | 'ready' | 'delivered';
+export type TabServiceType = 'local' | 'llevar' | 'delivery';
+
+export interface RecipeComponent {
+  stockId: string;
+  area: StockArea | 'barra';
+  nombre: string;
+  qty: number;
+}
+
+export interface ProductExtra {
+  id: string;
+  label: string;
+  priceUsd: number;
+  stockId?: string;
+  area?: StockArea | 'barra';
+  qty?: number;
+}
+
+export interface MixerChoice {
+  id: string;
+  label: string;
+  deductions: Array<{ productId: string; qty: number }>;
 }
 
 export interface Product {
@@ -44,13 +98,54 @@ export interface Product {
   stock: number;
   stockMinimo: number;
   usageCount: number;
+  /** Quick 1-tap ON/OFF availability (e.g., turn off Mojito when out of lime). Defaults to true. */
+  available?: boolean;
+  station?: PrepStation;
+  isQuickBeer?: boolean;
+  isService?: boolean;
+  removableIngredients?: string[];
+  extras?: ProductExtra[];
+  mixerChoices?: MixerChoice[];
+  recipe?: RecipeComponent[];
+}
+
+export interface StockItem {
+  id: string;
+  area: StockArea;
+  nombre: string;
+  unidad: string;
+  stock: number;
+  stockMinimo: number;
+  /** Quick ON/OFF availability (especially useful for bar bottles) */
+  available: boolean;
+  serviceOnly?: boolean;
+  updatedAt: string;
+}
+
+export interface SelectedExtra {
+  id: string;
+  label: string;
+  priceUsd: number;
+  stockId?: string;
+  area?: StockArea | 'barra';
+  qty?: number;
 }
 
 export interface TabItem {
+  lineId?: string;
   productId: string;
   nombre: string;
   precioUsd: number;
   cantidad: number;
+  removed?: string[];
+  extras?: SelectedExtra[];
+  mixerLabel?: string;
+  mixerDeductions?: Array<{ productId: string; qty: number }>;
+  note?: string;
+  station?: PrepStation;
+  isQuickBeer?: boolean;
+  prepStatus?: PrepStatus;
+  orderedAt?: string;
 }
 
 export type OrderKind = 'mesa' | 'detallado';
@@ -59,6 +154,11 @@ export interface OpenTab {
   id: string;
   nombre: string;
   kind?: OrderKind;
+  serviceType?: TabServiceType;
+  deliveryFeeUsd?: number;
+  deliveryAddress?: string;
+  createdByUid?: string;
+  createdByName?: string;
   createdAt: string;
   updatedAt: string;
   items: TabItem[];
@@ -73,6 +173,7 @@ export interface ClosedTabItem {
   precioUnitarioUsd: number;
   subtotalUsd: number;
   subtotalBs: number;
+  noteSummary?: string;
 }
 
 export type ClosedTabStatus = 'paid' | 'debt';
@@ -81,6 +182,8 @@ export interface ClosedTab {
   id: string;
   nombre: string;
   kind?: OrderKind;
+  serviceType?: TabServiceType;
+  deliveryFeeUsd?: number;
   closedAt: string;
   dayKey: string;
   bcvRateSnapshot: number;
@@ -91,9 +194,242 @@ export interface ClosedTab {
   tipChannelId?: PaymentChannelId;
   debtNote?: string;
   settledAt?: string;
+  closedByUid?: string;
+  closedByName?: string;
   totalUsd: number;
   totalBs: number;
   items: ClosedTabItem[];
+}
+
+export interface WasteLog {
+  id: string;
+  dayKey: string;
+  area: 'barra' | 'cocina' | 'empaques';
+  source: 'cuenta' | 'interno';
+  tabName?: string;
+  itemName: string;
+  quantity: number;
+  unit: string;
+  reason: string;
+  note?: string;
+  valueUsd: number;
+  reportedByUid: string;
+  reportedByName: string;
+  createdAt: string;
+}
+
+export type InternalConsumptionCategory = 'jefe' | 'personal' | 'cortesia';
+
+export interface InternalConsumption {
+  id: string;
+  dayKey: string;
+  category: InternalConsumptionCategory;
+  itemName: string;
+  quantity: number;
+  note?: string;
+  valueUsd: number;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt: string;
+}
+
+export type InboxArea = 'cocina' | 'barra' | 'salon' | 'caja' | 'empaques';
+export type InboxStatus = 'open' | 'seen' | 'done';
+
+export interface BossInboxItem {
+  id: string;
+  dayKey: string;
+  fromUid: string;
+  fromName: string;
+  fromArea: InboxArea;
+  title: string;
+  note?: string;
+  urgency: 'normal' | 'urgente';
+  status: InboxStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type UserStatus = 'pending' | 'approved' | 'revoked';
+
+export interface UserStations {
+  mesero: boolean;
+  bartender: boolean;
+  cocinero: boolean;
+  cajeroSoft: boolean;
+  cajeroFull: boolean;
+}
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  photoURL?: string;
+  status: UserStatus;
+  onShift: boolean;
+  isOwner: boolean;
+  isAdmin: boolean;
+  stations: UserStations;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserPrivate {
+  uid: string;
+  email: string;
+  updatedAt: string;
+}
+
+export type RolePreviewMode =
+  | 'actual'
+  | 'mesero'
+  | 'mesero_soft'
+  | 'bartender'
+  | 'cocinero'
+  | 'cajero';
+
+export interface EffectivePermissions {
+  isOwner: boolean;
+  isAdmin: boolean;
+  canMesero: boolean;
+  canBartender: boolean;
+  canCocinero: boolean;
+  canCharge: boolean;
+  canCajaFull: boolean;
+  canManageTeam: boolean;
+  canManageKitchenStock: boolean;
+  canManageBarStock: boolean;
+  canManageEmpaques: boolean;
+  canViewBossInbox: boolean;
+}
+
+export function getEffectivePermissions(
+  profile: UserProfile | null,
+  previewMode: RolePreviewMode = 'actual',
+  adminUnlocked = true,
+): EffectivePermissions {
+  if (!profile) {
+    // Offline emergency local mode: full access on local device
+    return {
+      isOwner: true,
+      isAdmin: true,
+      canMesero: true,
+      canBartender: true,
+      canCocinero: true,
+      canCharge: true,
+      canCajaFull: true,
+      canManageTeam: false,
+      canManageKitchenStock: true,
+      canManageBarStock: true,
+      canManageEmpaques: true,
+      canViewBossInbox: true,
+    };
+  }
+
+  const canPreview = profile.isOwner || profile.isAdmin;
+  const activePreview = canPreview ? previewMode : 'actual';
+
+  if (activePreview === 'mesero') {
+    return {
+      isOwner: false,
+      isAdmin: false,
+      canMesero: true,
+      canBartender: false,
+      canCocinero: false,
+      canCharge: false,
+      canCajaFull: false,
+      canManageTeam: false,
+      canManageKitchenStock: false,
+      canManageBarStock: false,
+      canManageEmpaques: false,
+      canViewBossInbox: false,
+    };
+  }
+
+  if (activePreview === 'mesero_soft') {
+    return {
+      isOwner: false,
+      isAdmin: false,
+      canMesero: true,
+      canBartender: false,
+      canCocinero: false,
+      canCharge: true,
+      canCajaFull: false,
+      canManageTeam: false,
+      canManageKitchenStock: false,
+      canManageBarStock: false,
+      canManageEmpaques: false,
+      canViewBossInbox: false,
+    };
+  }
+
+  if (activePreview === 'bartender') {
+    return {
+      isOwner: false,
+      isAdmin: false,
+      canMesero: false,
+      canBartender: true,
+      canCocinero: false,
+      canCharge: false,
+      canCajaFull: false,
+      canManageTeam: false,
+      canManageKitchenStock: false,
+      canManageBarStock: true,
+      canManageEmpaques: true,
+      canViewBossInbox: false,
+    };
+  }
+
+  if (activePreview === 'cocinero') {
+    return {
+      isOwner: false,
+      isAdmin: false,
+      canMesero: false,
+      canBartender: false,
+      canCocinero: true,
+      canCharge: false,
+      canCajaFull: false,
+      canManageTeam: false,
+      canManageKitchenStock: true,
+      canManageBarStock: false,
+      canManageEmpaques: true,
+      canViewBossInbox: false,
+    };
+  }
+
+  if (activePreview === 'cajero') {
+    return {
+      isOwner: false,
+      isAdmin: false,
+      canMesero: true,
+      canBartender: false,
+      canCocinero: false,
+      canCharge: true,
+      canCajaFull: true,
+      canManageTeam: false,
+      canManageKitchenStock: false,
+      canManageBarStock: false,
+      canManageEmpaques: false,
+      canViewBossInbox: false,
+    };
+  }
+
+  const elevated = profile.isOwner || (profile.isAdmin && adminUnlocked);
+  const s = profile.stations;
+
+  return {
+    isOwner: profile.isOwner,
+    isAdmin: elevated,
+    canMesero: elevated || s.mesero || s.cajeroFull,
+    canBartender: elevated || s.bartender,
+    canCocinero: elevated || s.cocinero,
+    canCharge: elevated || s.cajeroSoft || s.cajeroFull,
+    canCajaFull: elevated || s.cajeroFull,
+    canManageTeam: elevated,
+    canManageKitchenStock: elevated || s.cocinero,
+    canManageBarStock: elevated || s.bartender,
+    canManageEmpaques: elevated || s.cocinero || s.bartender,
+    canViewBossInbox: elevated,
+  };
 }
 
 export interface AppSettings {
@@ -104,6 +440,8 @@ export interface AppSettings {
   paymentChannels: PaymentChannelConfig[];
   defaultCashFund: ShiftCashFund;
   shiftCutoffHour: number;
+  adminPin?: string;
+  defaultDeliveryFeeUsd?: number;
 }
 
 export interface AppState {
@@ -153,3 +491,11 @@ export const DEFAULT_CATEGORIES = [
   'Postres',
   'Otros',
 ] as const;
+
+export const DEFAULT_USER_STATIONS: UserStations = {
+  mesero: false,
+  bartender: false,
+  cocinero: false,
+  cajeroSoft: false,
+  cajeroFull: false,
+};

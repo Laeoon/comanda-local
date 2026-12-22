@@ -8,7 +8,7 @@ import {
   IconInfo,
   IconTrash,
 } from '../components/Icons';
-import { PaymentCollector } from '../components/PaymentCollector';
+import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import {
   computeClosureSummary,
   formatWhatsAppClosureText,
@@ -16,10 +16,13 @@ import {
 } from '../data/accounting.ts';
 import type {
   ClosedTab,
+  InternalConsumption,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
+  PaymentReceipt,
   ShiftCashFund,
+  WasteLog,
 } from '../types.ts';
 import { copyPlainText } from '../utils/clipboard.ts';
 import {
@@ -42,6 +45,11 @@ interface CajaViewProps {
   paymentChannels: PaymentChannelConfig[];
   cashFundsByDay: Record<string, ShiftCashFund>;
   defaultCashFund: ShiftCashFund;
+  wasteLogs?: WasteLog[];
+  internalConsumption?: InternalConsumption[];
+  canTurnOffStaff?: boolean;
+  onFetchReceipt?: (receiptId: string) => Promise<PaymentReceipt | null>;
+  onCloseShiftTurnOffStaff?: () => void;
   onUpdateTodayCashFund: (dayKey: string, fund: ShiftCashFund) => void;
   onSettleDebt: (
     tabId: string,
@@ -49,6 +57,7 @@ interface CajaViewProps {
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
   ) => void;
   onExportBackup: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
@@ -64,6 +73,11 @@ export function CajaView({
   paymentChannels,
   cashFundsByDay,
   defaultCashFund,
+  wasteLogs = [],
+  internalConsumption = [],
+  canTurnOffStaff = false,
+  onFetchReceipt,
+  onCloseShiftTurnOffStaff,
   onUpdateTodayCashFund,
   onSettleDebt,
   onExportBackup,
@@ -75,7 +89,10 @@ export function CajaView({
   const [selectedPeriod, setSelectedPeriod] = useState<'current' | 'all' | string>('current');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [clearSheetOpen, setClearSheetOpen] = useState(false);
+  const [closeShiftOpen, setCloseShiftOpen] = useState(false);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
+  const [viewingReceipt, setViewingReceipt] = useState<PaymentReceipt | null>(null);
+  const [loadingReceiptId, setLoadingReceiptId] = useState<string | null>(null);
 
   // Independent draft strings for Fondo Caja ($ and Bs never auto-convert into each other)
   const [draftFundUsd, setDraftFundUsd] = useState<string | null>(null);
@@ -176,18 +193,71 @@ export function CajaView({
         ? `Turno (${formatDayLabel(currentShiftDayKey)})`
         : `Turno (${formatDayLabel(activeDayKey)})`;
 
-  const handleCopyWhatsApp = async () => {
-    const text = formatWhatsAppClosureText({
+  const visibleWasteLogs = useMemo(
+    () =>
+      selectedPeriod === 'all'
+        ? wasteLogs
+        : wasteLogs.filter((w) => w.dayKey === activeDayKey),
+    [wasteLogs, selectedPeriod, activeDayKey],
+  );
+
+  const visibleInternal = useMemo(
+    () =>
+      selectedPeriod === 'all'
+        ? internalConsumption
+        : internalConsumption.filter((c) => c.dayKey === activeDayKey),
+    [internalConsumption, selectedPeriod, activeDayKey],
+  );
+
+  const buildFullClosureText = () => {
+    const base = formatWhatsAppClosureText({
       businessName,
       periodLabel: selectedPeriodLabel,
       currentBcvRate,
       summary,
     });
-    const ok = await copyPlainText(text);
+    const extra: string[] = [];
+    if (visibleWasteLogs.length > 0) {
+      extra.push('');
+      extra.push(`*Mermas / Devueltos (aparte):* ${visibleWasteLogs.length}`);
+      for (const w of visibleWasteLogs.slice(0, 15)) {
+        extra.push(`• ${w.quantity}× ${w.itemName} — ${w.reason}`);
+      }
+    }
+    if (visibleInternal.length > 0) {
+      extra.push('');
+      extra.push(`*Consumo interno / Cortesías (aparte):* ${visibleInternal.length}`);
+      for (const c of visibleInternal.slice(0, 15)) {
+        const tag = c.category === 'jefe' ? 'Jefe' : c.category === 'personal' ? 'Personal' : 'Cortesía';
+        extra.push(`• ${c.quantity}× ${c.itemName} (${tag})`);
+      }
+    }
+    return extra.length > 0 ? `${base}\n${extra.join('\n')}` : base;
+  };
+
+  const handleCopyWhatsApp = async () => {
+    const ok = await copyPlainText(buildFullClosureText());
     onNotify(
       ok ? 'Cierre copiado para WhatsApp.' : 'No se pudo copiar automáticamente.',
       ok ? 'success' : 'warn',
     );
+  };
+
+  const handleOpenReceipt = async (receiptId: string) => {
+    if (!onFetchReceipt) return;
+    setLoadingReceiptId(receiptId);
+    try {
+      const receipt = await onFetchReceipt(receiptId);
+      if (receipt) {
+        setViewingReceipt(receipt);
+      } else {
+        onNotify('No se encontró la foto del comprobante.', 'warn');
+      }
+    } catch {
+      onNotify('Error al cargar el comprobante.', 'danger');
+    } finally {
+      setLoadingReceiptId(null);
+    }
   };
 
   const prevCount = dayCounts.get(prevShiftDayKey) ?? 0;
@@ -407,6 +477,52 @@ export function CajaView({
             <IconCopy size={18} />
             <span>Copiar cierre para WhatsApp</span>
           </button>
+
+          {canTurnOffStaff && onCloseShiftTurnOffStaff && (
+            <button
+              type="button"
+              id="btn-formal-close-shift"
+              className="btn btn-secondary btn-block"
+              style={{ marginTop: 8 }}
+              onClick={() => setCloseShiftOpen(true)}
+            >
+              <IconCheck size={17} />
+              <span>Cerrar turno</span>
+            </button>
+          )}
+
+          {visibleWasteLogs.length > 0 && (
+            <section className="card form-stack" style={{ marginTop: 12, gap: 6 }} aria-label="Mermas del turno">
+              <strong style={{ fontSize: '0.88rem', color: 'var(--danger-text)' }}>
+                Mermas / Dañados ({visibleWasteLogs.length}) · aparte de ventas
+              </strong>
+              {visibleWasteLogs.slice(0, 12).map((w) => (
+                <div key={w.id} className="kv-row" style={{ fontSize: '0.8rem' }}>
+                  <span>
+                    <strong>{w.quantity}×</strong> {w.itemName} · {w.reason}
+                  </span>
+                  <span style={{ color: 'var(--text-muted)' }}>{w.reportedByName}</span>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {visibleInternal.length > 0 && (
+            <section className="card form-stack" style={{ marginTop: 10, gap: 6 }} aria-label="Consumo interno">
+              <strong style={{ fontSize: '0.88rem', color: 'var(--lagoon-strong)' }}>
+                Consumo interno / Cortesías ({visibleInternal.length}) · aparte de ventas
+              </strong>
+              {visibleInternal.slice(0, 12).map((c) => (
+                <div key={c.id} className="kv-row" style={{ fontSize: '0.8rem' }}>
+                  <span>
+                    <strong>{c.quantity}×</strong> {c.itemName} (
+                    {c.category === 'jefe' ? 'Jefe' : c.category === 'personal' ? 'Personal' : 'Cortesía'})
+                  </span>
+                  <span style={{ color: 'var(--text-muted)' }}>{c.recordedByName}</span>
+                </div>
+              ))}
+            </section>
+          )}
         </div>
 
         <div className="caja-right-col">
@@ -658,13 +774,32 @@ export function CajaView({
                           {tab.payments.map((p, idx) => (
                             <div
                               key={`${tab.id}_pay_${p.channelId}_${idx}`}
-                              style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 8,
+                                flexWrap: 'wrap',
+                              }}
                             >
                               <span>
                                 {p.labelSnapshot ?? getChannelLabel(p.channelId, paymentChannels)}
+                                {p.reference ? ` · Ref. ${p.reference}` : ''}
                               </span>
-                              <span>
-                                {formatUsd(p.amountUsd)} · {formatBs(p.amountBs)}
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <span>
+                                  {formatUsd(p.amountUsd)} · {formatBs(p.amountBs)}
+                                </span>
+                                {p.receiptId && onFetchReceipt && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs btn-lagoon"
+                                    disabled={loadingReceiptId === p.receiptId}
+                                    onClick={() => handleOpenReceipt(p.receiptId!)}
+                                  >
+                                    {loadingReceiptId === p.receiptId ? 'Cargando…' : 'Ver capture'}
+                                  </button>
+                                )}
                               </span>
                             </div>
                           ))}
@@ -726,13 +861,95 @@ export function CajaView({
               bcvRate={settlingDebtTab.bcvRateSnapshot}
               allowDebt={false}
               confirmPaidLabel="Liquidar deuda"
-              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId) => {
-                onSettleDebt(settlingDebtTab.id, payments, tipUsd, tipBs, tipChannelId);
+              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+                onSettleDebt(
+                  settlingDebtTab.id,
+                  payments,
+                  tipUsd,
+                  tipBs,
+                  tipChannelId,
+                  receiptUploads,
+                );
                 setSettlingDebtTab(null);
               }}
             />
           </div>
         )}
+      </BottomSheet>
+
+      {/* Pago Móvil Receipt Photo Preview Sheet */}
+      <BottomSheet
+        open={Boolean(viewingReceipt)}
+        title="Comprobante Pago Móvil"
+        onClose={() => setViewingReceipt(null)}
+        id="receipt-preview-sheet"
+      >
+        {viewingReceipt && (
+          <div className="form-stack">
+            <div className="card-elevated tabular" style={{ fontSize: '0.84rem' }}>
+              <div>
+                <strong>{viewingReceipt.tabName}</strong> · {viewingReceipt.channelLabel}
+              </div>
+              <div style={{ color: 'var(--lagoon-strong)', fontWeight: 800, marginTop: 3 }}>
+                {formatUsd(viewingReceipt.amountUsd)} · {formatBs(viewingReceipt.amountBs)}
+              </div>
+              {viewingReceipt.reference && (
+                <div style={{ marginTop: 3 }}>Ref.: <strong>{viewingReceipt.reference}</strong></div>
+              )}
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}>
+                Subido por {viewingReceipt.uploadedByName} · {formatTime(viewingReceipt.createdAt)}
+              </div>
+            </div>
+            <img
+              src={viewingReceipt.dataUrl}
+              alt={`Comprobante ${viewingReceipt.tabName}`}
+              style={{
+                width: '100%',
+                maxHeight: '60dvh',
+                objectFit: 'contain',
+                borderRadius: 10,
+                border: '1px solid var(--border-default)',
+              }}
+            />
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Formal Close Shift Sheet */}
+      <BottomSheet
+        open={closeShiftOpen}
+        title="Cerrar turno"
+        onClose={() => setCloseShiftOpen(false)}
+        id="close-shift-sheet"
+      >
+        <div className="form-stack">
+          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
+            Copia el cierre completo para WhatsApp (ventas, mermas y consumo interno) y decide si deseas apagar el acceso <strong>En turno</strong> del equipo operativo hasta la próxima jornada.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            onClick={async () => {
+              await handleCopyWhatsApp();
+              onCloseShiftTurnOffStaff?.();
+              setCloseShiftOpen(false);
+            }}
+          >
+            <IconCheck size={17} />
+            <span>Copiar cierre y apagar turno al equipo</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            onClick={async () => {
+              await handleCopyWhatsApp();
+              setCloseShiftOpen(false);
+            }}
+          >
+            <IconCopy size={17} />
+            <span>Solo copiar cierre</span>
+          </button>
+        </div>
       </BottomSheet>
 
       {/* Clear Shift / History Confirmation Sheet */}

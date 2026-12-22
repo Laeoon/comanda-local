@@ -2698,3 +2698,209 @@ button:focus-visible {
     grid-template-columns: minmax(0, 1fr) 440px;
   }
 }
+
+/* ==========================================================================
+   v3 Real-Time Multi-Role Additions (AuthGate, Role Preview, Queues, Inbox)
+   ========================================================================== */
+
+:root,
+[data-theme='caribe_dark'],
+[data-theme='caribe_light'] {
+  --teal-accent: var(--lagoon-strong);
+  --surface-2: var(--bg-elevated);
+  --border: var(--border-default);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field > label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+.input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.channel-option-card {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.channel-option-card.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.filter-chip.active-danger {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+
+/* Header Action Cluster */
+.header-actions-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.header-icon-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.header-icon-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.header-icon-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.65rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.role-preview-chip {
+  height: 34px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 800;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role-preview-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.role-preview-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  font-size: 0.82rem;
+  color: var(--text-primary);
+}
+
+/* Role-adaptive bottom nav columns on mobile */
+@media (max-width: 959px) {
+  .bottom-nav.nav-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .bottom-nav.nav-cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .bottom-nav.nav-cols-4 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .bottom-nav.nav-cols-5 {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .bottom-nav.nav-cols-6 {
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .bottom-nav.nav-cols-6 .nav-item {
+    font-size: 0.66rem;
+    padding: 4px 2px;
+  }
+}
+
+/* Auth Gate (Sign-In / Pending / Off-Shift / Revoked) */
+.auth-gate-shell {
+  min-height: 100dvh;
+  background: var(--bg-app);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+}
+
+.auth-gate-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.auth-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Station Queue Tickets (Cocina & Barra) */
+.queue-ticket {
+  border-left: 4px solid var(--accent);
+}
+
+.queue-ticket.status-preparing {
+  border-left-color: var(--warning);
+}
+
+.queue-ticket.status-ready {
+  border-left-color: var(--lagoon);
+}
+
