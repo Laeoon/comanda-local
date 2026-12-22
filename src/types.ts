@@ -103,6 +103,7 @@ export interface AppSettings {
   theme: ThemeMode;
   paymentChannels: PaymentChannelConfig[];
   defaultCashFund: ShiftCashFund;
+  shiftCutoffHour: number;
 }
 
 export interface AppState {
@@ -132,6 +133,8 @@ export const DEFAULT_CASH_FUND: ShiftCashFund = {
   usd: 11,
   bs: 1100,
 };
+
+export const DEFAULT_SHIFT_CUTOFF_HOUR = 6;
 
 export function createDefaultPaymentChannels(): PaymentChannelConfig[] {
   return CANONICAL_PAYMENT_CHANNELS.map((ch) => ({ ...ch }));

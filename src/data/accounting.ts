@@ -330,3 +330,96 @@ export function formatWhatsAppClosureText({
 
   return lines.join('\n');
 }
+
+export interface CashChangeInput {
+  receivedAmount: number;
+  currency: 'USD' | 'BS';
+  totalUsd: number;
+  totalBs: number;
+  bcvRate: number;
+}
+
+export interface CashChangeResult {
+  receivedUsd: number;
+  receivedBs: number;
+  changeUsd: number;
+  changeBs: number;
+  isEnough: boolean;
+}
+
+/**
+ * Computes cash change in both USD and Bs for Efectivo $ or Efectivo Bs payments.
+ * Negative changeUsd/changeBs indicates remaining shortfall when received < total.
+ */
+export function computeCashChange({
+  receivedAmount,
+  currency,
+  totalUsd,
+  totalBs,
+  bcvRate,
+}: CashChangeInput): CashChangeResult {
+  const safeReceived = Number.isFinite(receivedAmount) && receivedAmount > 0 ? round2(receivedAmount) : 0;
+
+  if (currency === 'USD') {
+    const changeUsd = round2(safeReceived - round2(totalUsd));
+    const changeBs = usdToBs(changeUsd, bcvRate);
+    return {
+      receivedUsd: safeReceived,
+      receivedBs: usdToBs(safeReceived, bcvRate),
+      changeUsd,
+      changeBs,
+      isEnough: changeUsd >= -0.005,
+    };
+  }
+
+  const changeBs = round2(safeReceived - round2(totalBs));
+  const changeUsd = bsToUsd(changeBs, bcvRate);
+  return {
+    receivedUsd: bsToUsd(safeReceived, bcvRate),
+    receivedBs: safeReceived,
+    changeUsd,
+    changeBs,
+    isEnough: changeBs >= -0.05,
+  };
+}
+
+export interface WhatsAppTabItem {
+  nombre: string;
+  cantidad: number;
+  subtotalUsd: number;
+}
+
+export interface WhatsAppTabOptions {
+  businessName: string;
+  tabName: string;
+  items: ReadonlyArray<WhatsAppTabItem>;
+  totalUsd: number;
+  totalBs: number;
+  bcvRate: number;
+  isDebt?: boolean;
+  debtNote?: string;
+}
+
+export function formatWhatsAppTabText({
+  businessName,
+  tabName,
+  items,
+  totalUsd,
+  totalBs,
+  bcvRate,
+  isDebt = false,
+  debtNote,
+}: WhatsAppTabOptions): string {
+  const lines: string[] = [];
+  lines.push(`*${businessName} — ${isDebt ? 'Cuenta pendiente' : 'Cuenta'}*`);
+  lines.push(`*${tabName}*${debtNote ? ` (${debtNote})` : ''}`);
+  lines.push('');
+  for (const item of items) {
+    lines.push(`• ${item.cantidad}× ${item.nombre}: ${formatUsd(item.subtotalUsd)}`);
+  }
+  lines.push('');
+  lines.push(`*Total:* ${formatUsd(totalUsd)} | ${formatBs(totalBs)}`);
+  lines.push(`Tasa BCV: Bs ${formatRate(bcvRate)}`);
+  return lines.join('\n');
+}
+

@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { pushBackOverlay } from '../utils/backNavigation.ts';
 import { IconClose } from './Icons';
 
 interface BottomSheetProps {
@@ -10,14 +11,25 @@ interface BottomSheetProps {
 }
 
 export function BottomSheet({ open, title, onClose, children, id }: BottomSheetProps) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    const releaseBack = pushBackOverlay(id ?? title, () => {
+      onCloseRef.current();
+    });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      releaseBack();
+    };
+  }, [open, id, title]);
 
   if (!open) return null;
 

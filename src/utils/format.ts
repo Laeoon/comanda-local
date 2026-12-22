@@ -57,6 +57,35 @@ export function getLocalDayKey(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Returns the operational shift day key (YYYY-MM-DD).
+ * For night-shift venues (default cutoff 6:00 AM), timestamps between 00:00 and 05:59
+ * belong to the previous evening's shift so Friday night + Saturday early morning
+ * stay unified in a single cash register closure.
+ */
+export function getBusinessDayKey(date: Date = new Date(), cutoffHour = 6): string {
+  const safeCutoff = Math.max(0, Math.min(12, Math.floor(cutoffHour)));
+  const shifted = new Date(date.getTime());
+  if (safeCutoff > 0 && shifted.getHours() < safeCutoff) {
+    shifted.setDate(shifted.getDate() - 1);
+  }
+  return getLocalDayKey(shifted);
+}
+
+export function getPreviousDayKey(dayKey: string): string {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  if (!y || !m || !d) return dayKey;
+  const date = new Date(y, m - 1, d);
+  date.setDate(date.getDate() - 1);
+  return getLocalDayKey(date);
+}
+
+export function formatCutoffHourLabel(hour: number): string {
+  if (hour === 0) return '12:00 AM';
+  if (hour === 12) return '12:00 PM';
+  return `${hour}:00 AM`;
+}
+
 export function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--';

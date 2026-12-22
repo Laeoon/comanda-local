@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   buildAllocationFromNativeAmount,
+  computeCashChange,
   evaluateMixedPaymentBalance,
   normalizeBalancedAllocations,
 } from '../data/accounting.ts';
@@ -65,6 +66,9 @@ export function PaymentCollector({
   );
   const [mixedInputs, setMixedInputs] = useState<Record<string, string>>({});
 
+  // Optional cash change helper (Efectivo $ / Efectivo Bs only)
+  const [cashReceivedRaw, setCashReceivedRaw] = useState('');
+
   // Separate optional tip (never added to Total Cobrado or Total Ventas)
   const [tipCurrency, setTipCurrency] = useState<'USD' | 'BS'>('USD');
   const [tipRaw, setTipRaw] = useState('');
@@ -79,6 +83,46 @@ export function PaymentCollector({
 
   const resolvedSingleChannel =
     channelMap.get(singleChannelId) ?? activeChannels[0];
+
+  const isCashSingle =
+    mode === 'single' &&
+    (resolvedSingleChannel?.id === 'efectivo_usd' || resolvedSingleChannel?.id === 'efectivo_bs');
+
+  const cashCurrency: 'USD' | 'BS' =
+    resolvedSingleChannel?.id === 'efectivo_usd' ? 'USD' : 'BS';
+
+  const quickCashBills = useMemo(() => {
+    if (!isCashSingle) return [];
+    if (cashCurrency === 'USD') {
+      const candidates = [5, 10, 20, 50, 100].filter((bill) => bill >= totalUsd);
+      const unique = new Set<number>(candidates.slice(0, 4));
+      return Array.from(unique);
+    }
+    const base = Math.max(1, totalBs);
+    const steps = [100, 200, 500, 1000, 2000, 5000];
+    const unique = new Set<number>();
+    for (const step of steps) {
+      const rounded = Math.ceil(base / step) * step;
+      if (rounded >= base && rounded <= base * 5) {
+        unique.add(rounded);
+      }
+      if (unique.size >= 4) break;
+    }
+    return Array.from(unique).sort((a, b) => a - b);
+  }, [isCashSingle, cashCurrency, totalUsd, totalBs]);
+
+  const cashChange = useMemo(() => {
+    if (!isCashSingle) return null;
+    const parsed = parseDecimalInput(cashReceivedRaw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    return computeCashChange({
+      receivedAmount: parsed,
+      currency: cashCurrency,
+      totalUsd,
+      totalBs,
+      bcvRate,
+    });
+  }, [isCashSingle, cashReceivedRaw, cashCurrency, totalUsd, totalBs, bcvRate]);
 
   const mixedAllocations = useMemo(() => {
     return mixedIds
@@ -209,29 +253,110 @@ export function PaymentCollector({
 
       {/* Single Channel Mode */}
       {mode === 'single' && (
-        <div className="field-group">
-          <span className="field-label">Canal de pago</span>
-          <div className="payment-grid" role="radiogroup" aria-label="Canales de pago">
-            {activeChannels.map((ch) => {
-              const selected = resolvedSingleChannel?.id === ch.id;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  id={`pay-channel-${ch.id}`}
-                  className={`payment-option ${selected ? 'active' : ''}`}
-                  onClick={() => setSingleChannelId(ch.id)}
-                >
-                  <span className="payment-option-label">{ch.label}</span>
-                  <span className="payment-option-hint">
-                    {ch.nativeCurrency === 'USD' ? 'USD' : 'Bs'}
-                  </span>
-                </button>
-              );
-            })}
+        <div className="form-stack" style={{ gap: 10 }}>
+          <div className="field-group">
+            <span className="field-label">Canal de pago</span>
+            <div className="payment-grid" role="radiogroup" aria-label="Canales de pago">
+              {activeChannels.map((ch) => {
+                const selected = resolvedSingleChannel?.id === ch.id;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    id={`pay-channel-${ch.id}`}
+                    className={`payment-option ${selected ? 'active' : ''}`}
+                    onClick={() => {
+                      setSingleChannelId(ch.id);
+                      setCashReceivedRaw('');
+                    }}
+                  >
+                    <span className="payment-option-label">{ch.label}</span>
+                    <span className="payment-option-hint">
+                      {ch.nativeCurrency === 'USD' ? 'USD' : 'Bs'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Optional Cash Change Helper (Efectivo $ / Efectivo Bs) */}
+          {isCashSingle && (
+            <div className="card-elevated form-stack" id="cash-change-box" style={{ gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <label className="field-label" htmlFor="cash-received-input">
+                  Vuelto ({cashCurrency === 'USD' ? 'Efectivo $' : 'Efectivo Bs'})
+                </label>
+                {cashReceivedRaw && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    onClick={() => setCashReceivedRaw('')}
+                  >
+                    Limpiar
+                  </button>
+                )}
+              </div>
+
+              {quickCashBills.length > 0 && (
+                <div className="payment-wrap-chips">
+                  {quickCashBills.map((bill) => {
+                    const active = parseDecimalInput(cashReceivedRaw) === bill;
+                    return (
+                      <button
+                        key={bill}
+                        type="button"
+                        id={`cash-bill-${bill}`}
+                        className={`filter-chip tabular ${active ? 'active' : ''}`}
+                        onClick={() => setCashReceivedRaw(String(bill))}
+                      >
+                        {cashCurrency === 'USD' ? `$${bill}` : `${bill.toLocaleString('en-US')} Bs`}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <input
+                id="cash-received-input"
+                type="text"
+                inputMode="decimal"
+                className="field-input tabular"
+                value={cashReceivedRaw}
+                onChange={(e) => setCashReceivedRaw(e.target.value)}
+                placeholder={
+                  cashCurrency === 'USD'
+                    ? `Con cuánto paga (ej. ${Math.max(5, Math.ceil(totalUsd / 5) * 5)})`
+                    : `Con cuánto paga en Bs`
+                }
+              />
+
+              {cashChange && (
+                <div
+                  id="cash-change-result"
+                  className="kv-row tabular"
+                  style={{ paddingTop: 4, borderTop: '1px solid var(--border-subtle)' }}
+                >
+                  <span className="kv-label">
+                    {cashChange.isEnough ? 'Vuelto a dar' : 'Falta'}
+                  </span>
+                  <span
+                    className="kv-value"
+                    style={{
+                      color: cashChange.isEnough
+                        ? 'var(--lagoon-strong)'
+                        : 'var(--accent-strong)',
+                    }}
+                  >
+                    {formatUsd(Math.abs(cashChange.changeUsd))} ·{' '}
+                    {formatBs(Math.abs(cashChange.changeBs))}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

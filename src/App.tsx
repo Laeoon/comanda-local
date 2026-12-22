@@ -27,10 +27,12 @@ import type {
   ShiftCashFund,
   TabItem,
 } from './types.ts';
+import { getBackNavigationController } from './utils/backNavigation.ts';
 import {
   formatRate,
   formatUsd,
   generateId,
+  getBusinessDayKey,
   getLocalDayKey,
   normalizeText,
   round2,
@@ -60,7 +62,10 @@ export default function App() {
   const [detailedSheetOpen, setDetailedSheetOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [applyUpdateFn, setApplyUpdateFn] = useState<(() => void) | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const activeNavRef = useRef<NavTab>('mesas');
+  const navFromPopRef = useRef(false);
 
   const showToast = useCallback(
     (message: string, tone: ToastState['tone'] = 'neutral', undoAction?: () => void) => {
@@ -77,6 +82,47 @@ export default function App() {
     },
     [],
   );
+
+  useEffect(() => {
+    activeNavRef.current = activeNav;
+  }, [activeNav]);
+
+  // Synchronize hardware/gesture Back button on mobile & installed PWAs
+  useEffect(() => {
+    const controller = getBackNavigationController();
+    if (!controller) return;
+    return controller.init('mesas', {
+      onNavChange: (nav) => {
+        if (nav !== activeNavRef.current) {
+          navFromPopRef.current = true;
+          setActiveNav(nav);
+        }
+      },
+      onExitHint: () => {
+        showToast('Toca atrás otra vez para salir', 'neutral');
+      },
+    });
+  }, [showToast]);
+
+  useEffect(() => {
+    if (navFromPopRef.current) {
+      navFromPopRef.current = false;
+      return;
+    }
+    getBackNavigationController()?.syncNav(activeNav);
+  }, [activeNav]);
+
+  // Listen for new deployed app version ready to activate
+  useEffect(() => {
+    const onUpdateAvailable = (event: Event) => {
+      const detail = (event as CustomEvent<{ applyUpdate?: () => void }>).detail;
+      if (typeof detail?.applyUpdate === 'function') {
+        setApplyUpdateFn(() => detail.applyUpdate!);
+      }
+    };
+    window.addEventListener('comanda:update-available', onUpdateAvailable);
+    return () => window.removeEventListener('comanda:update-available', onUpdateAvailable);
+  }, []);
 
   // Sync Caribe 1978 theme attribute & mobile browser theme-color
   useEffect(() => {
@@ -147,8 +193,16 @@ export default function App() {
     !hasDraftTray &&
     Boolean(activeTab && activeTab.items.length > 0);
 
-  const todayKey = getLocalDayKey();
-  const todayCashFund = state.cashFundsByDay[todayKey] ?? state.settings.defaultCashFund;
+  const [clockNow, setClockNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setClockNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const currentShiftDayKey = useMemo(
+    () => getBusinessDayKey(new Date(clockNow), state.settings.shiftCutoffHour),
+    [clockNow, state.settings.shiftCutoffHour],
+  );
 
   // --- Settings & BCV Rate ---
   const handleSaveBcvRate = (newRate: number) => {
@@ -630,7 +684,6 @@ export default function App() {
   ) => {
     const now = new Date();
     const nowIso = now.toISOString();
-    const dayKey = getLocalDayKey(now);
 
     let feedback = '';
 
@@ -638,6 +691,7 @@ export default function App() {
       const tab = prev.openTabs.find((t) => t.id === tabId);
       if (!tab || tab.items.length === 0) return prev;
 
+      const dayKey = getBusinessDayKey(now, prev.settings.shiftCutoffHour);
       const rateSnapshot = prev.settings.bcvRate;
       const productMap = new Map(prev.products.map((p) => [p.id, p]));
 
@@ -770,7 +824,7 @@ export default function App() {
 
     const now = new Date();
     const nowIso = now.toISOString();
-    const dayKey = getLocalDayKey(now);
+    const dayKey = getBusinessDayKey(now, state.settings.shiftCutoffHour);
     const rateSnapshot = state.settings.bcvRate;
     const productMap = new Map(state.products.map((p) => [p.id, p]));
 
@@ -1013,6 +1067,7 @@ export default function App() {
       state.settings.bcvRate,
       state.settings.businessName,
       state.settings.theme,
+      state.settings.shiftCutoffHour,
     );
     setState(clean);
     setActiveNav('comanda');
@@ -1050,8 +1105,34 @@ export default function App() {
       <main
         className={`app-main ${hasDraftTray ? 'has-draft-tray' : hasStickyCheckoutBar ? 'has-checkout-bar' : ''}`}
       >
+        {applyUpdateFn && (
+          <div className="update-banner" id="app-update-banner" role="status">
+            <span>Nueva versión disponible</span>
+            <div style={{ display: 'inline-flex', gap: 6 }}>
+              <button
+                type="button"
+                id="btn-apply-update"
+                className="btn btn-xs btn-primary"
+                onClick={() => applyUpdateFn()}
+              >
+                Actualizar
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => setApplyUpdateFn(null)}
+                aria-label="Cerrar aviso"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeNav === 'mesas' && (
           <MesasView
+            businessName={state.settings.businessName}
+            currentShiftDayKey={currentShiftDayKey}
             products={state.products}
             openTabs={state.openTabs}
             closedTabs={state.closedTabs}
@@ -1060,12 +1141,14 @@ export default function App() {
             onOpenTabInComanda={handleOpenTabInComanda}
             onCreateTabAndOpen={handleCreateTabAndOpen}
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
+            onNotify={showToast}
             onSettleDebt={handleSettleDebt}
           />
         )}
 
         {activeNav === 'comanda' && (
           <ComandaView
+            businessName={state.settings.businessName}
             products={state.products}
             openTabs={state.openTabs}
             activeTabId={state.activeTabId}
@@ -1073,6 +1156,7 @@ export default function App() {
             paymentChannels={state.settings.paymentChannels}
             onGoToMesas={() => setActiveNav('mesas')}
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
+            onNotify={showToast}
             onSelectTab={handleSelectTab}
             onCreateTab={handleCreateTab}
             onRenameTab={handleRenameTab}
@@ -1105,9 +1189,11 @@ export default function App() {
           <CajaView
             businessName={state.settings.businessName}
             currentBcvRate={state.settings.bcvRate}
+            currentShiftDayKey={currentShiftDayKey}
             closedTabs={state.closedTabs}
             paymentChannels={state.settings.paymentChannels}
-            todayCashFund={todayCashFund}
+            cashFundsByDay={state.cashFundsByDay}
+            defaultCashFund={state.settings.defaultCashFund}
             onUpdateTodayCashFund={handleUpdateTodayCashFund}
             onSettleDebt={handleSettleDebt}
             onExportBackup={handleExportBackup}

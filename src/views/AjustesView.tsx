@@ -236,6 +236,44 @@ export function AjustesView({
               </button>
             </div>
           </section>
+
+          {/* Corte de turno (jornada nocturna) */}
+          <section className="card form-stack" aria-label="Corte de turno">
+            <h3 className="section-title" style={{ fontSize: '0.96rem' }}>
+              Corte de turno
+            </h3>
+
+            <div className="segmented cols-4" role="radiogroup" aria-label="Hora de corte de turno">
+              {[0, 4, 6, 8].map((hour) => {
+                const active = state.settings.shiftCutoffHour === hour;
+                return (
+                  <button
+                    key={hour}
+                    type="button"
+                    role="radio"
+                    id={`shift-cutoff-${hour}`}
+                    aria-checked={active}
+                    className={`segmented-btn tabular ${active ? 'active' : ''}`}
+                    onClick={() => {
+                      if (active) return;
+                      onUpdateSettings(
+                        { shiftCutoffHour: hour },
+                        `Corte de turno: ${hour === 0 ? '12:00 AM' : `${hour}:00 AM`}.`,
+                      );
+                    }}
+                  >
+                    {hour === 0 ? '12 AM' : `${hour} AM`}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="field-hint">
+              {state.settings.shiftCutoffHour === 0
+                ? 'Cada turno corta a medianoche.'
+                : `Las ventas antes de las ${state.settings.shiftCutoffHour}:00 AM quedan en el turno de la noche anterior.`}
+            </span>
+          </section>
         </div>
 
         <div className="ajustes-col">

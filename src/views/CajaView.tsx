@@ -12,6 +12,7 @@ import { PaymentCollector } from '../components/PaymentCollector';
 import {
   computeClosureSummary,
   formatWhatsAppClosureText,
+  formatWhatsAppTabText,
 } from '../data/accounting.ts';
 import type {
   ClosedTab,
@@ -20,6 +21,7 @@ import type {
   PaymentChannelId,
   ShiftCashFund,
 } from '../types.ts';
+import { copyPlainText } from '../utils/clipboard.ts';
 import {
   formatBs,
   formatDayLabel,
@@ -27,7 +29,7 @@ import {
   formatTime,
   formatUsd,
   getChannelLabel,
-  getLocalDayKey,
+  getPreviousDayKey,
   parseDecimalInput,
   round2,
 } from '../utils/format.ts';
@@ -35,9 +37,11 @@ import {
 interface CajaViewProps {
   businessName: string;
   currentBcvRate: number;
+  currentShiftDayKey: string;
   closedTabs: ClosedTab[];
   paymentChannels: PaymentChannelConfig[];
-  todayCashFund: ShiftCashFund;
+  cashFundsByDay: Record<string, ShiftCashFund>;
+  defaultCashFund: ShiftCashFund;
   onUpdateTodayCashFund: (dayKey: string, fund: ShiftCashFund) => void;
   onSettleDebt: (
     tabId: string,
@@ -55,9 +59,11 @@ interface CajaViewProps {
 export function CajaView({
   businessName,
   currentBcvRate,
+  currentShiftDayKey,
   closedTabs,
   paymentChannels,
-  todayCashFund,
+  cashFundsByDay,
+  defaultCashFund,
   onUpdateTodayCashFund,
   onSettleDebt,
   onExportBackup,
@@ -65,7 +71,8 @@ export function CajaView({
   onClearToday,
   onClearAllHistory,
 }: CajaViewProps) {
-  const [scope, setScope] = useState<'today' | 'all'>('today');
+  // 'current' = active night shift, 'all' = full history, or explicit YYYY-MM-DD shift key
+  const [selectedPeriod, setSelectedPeriod] = useState<'current' | 'all' | string>('current');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [clearSheetOpen, setClearSheetOpen] = useState(false);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
@@ -74,22 +81,54 @@ export function CajaView({
   const [draftFundUsd, setDraftFundUsd] = useState<string | null>(null);
   const [draftFundBs, setDraftFundBs] = useState<string | null>(null);
 
-  const todayKey = getLocalDayKey();
+  const prevShiftDayKey = useMemo(
+    () => getPreviousDayKey(currentShiftDayKey),
+    [currentShiftDayKey],
+  );
 
-  const fundUsdDisplay = draftFundUsd ?? String(todayCashFund.usd);
-  const fundBsDisplay = draftFundBs ?? String(todayCashFund.bs);
+  const activeDayKey =
+    selectedPeriod === 'current'
+      ? currentShiftDayKey
+      : selectedPeriod === 'all'
+        ? currentShiftDayKey
+        : selectedPeriod;
+
+  const activeCashFund = cashFundsByDay[activeDayKey] ?? defaultCashFund;
+
+  const fundUsdDisplay = draftFundUsd ?? String(activeCashFund.usd);
+  const fundBsDisplay = draftFundBs ?? String(activeCashFund.bs);
+
+  const selectPeriod = (next: 'current' | 'all' | string) => {
+    setSelectedPeriod(next);
+    setDraftFundUsd(null);
+    setDraftFundBs(null);
+  };
+
+  // Count tabs per shift day and discover any older shifts beyond current & yesterday
+  const { dayCounts, olderShiftDays } = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tab of closedTabs) {
+      counts.set(tab.dayKey, (counts.get(tab.dayKey) ?? 0) + 1);
+    }
+    const older = Array.from(counts.keys())
+      .filter((k) => k !== currentShiftDayKey && k !== prevShiftDayKey)
+      .sort((a, b) => b.localeCompare(a));
+    return { dayCounts: counts, olderShiftDays: older };
+  }, [closedTabs, currentShiftDayKey, prevShiftDayKey]);
 
   const visibleTabs = useMemo(() => {
     const filtered =
-      scope === 'today' ? closedTabs.filter((t) => t.dayKey === todayKey) : closedTabs;
+      selectedPeriod === 'all'
+        ? closedTabs
+        : closedTabs.filter((t) => t.dayKey === activeDayKey);
     return [...filtered].sort(
       (a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime(),
     );
-  }, [closedTabs, scope, todayKey]);
+  }, [closedTabs, selectedPeriod, activeDayKey]);
 
   const summary = useMemo(
-    () => computeClosureSummary(visibleTabs, paymentChannels, todayCashFund),
-    [visibleTabs, paymentChannels, todayCashFund],
+    () => computeClosureSummary(visibleTabs, paymentChannels, activeCashFund),
+    [visibleTabs, paymentChannels, activeCashFund],
   );
 
   // Display enabled channels PLUS any disabled channel that has movement in the selected period
@@ -102,14 +141,14 @@ export function CajaView({
     setDraftFundUsd(raw);
     const parsed = parseDecimalInput(raw);
     if (Number.isFinite(parsed) && parsed >= 0) {
-      onUpdateTodayCashFund(todayKey, {
+      onUpdateTodayCashFund(activeDayKey, {
         usd: round2(parsed),
-        bs: todayCashFund.bs,
+        bs: activeCashFund.bs,
       });
     } else if (raw.trim() === '') {
-      onUpdateTodayCashFund(todayKey, {
+      onUpdateTodayCashFund(activeDayKey, {
         usd: 0,
-        bs: todayCashFund.bs,
+        bs: activeCashFund.bs,
       });
     }
   };
@@ -118,52 +157,40 @@ export function CajaView({
     setDraftFundBs(raw);
     const parsed = parseDecimalInput(raw);
     if (Number.isFinite(parsed) && parsed >= 0) {
-      onUpdateTodayCashFund(todayKey, {
-        usd: todayCashFund.usd,
+      onUpdateTodayCashFund(activeDayKey, {
+        usd: activeCashFund.usd,
         bs: round2(parsed),
       });
     } else if (raw.trim() === '') {
-      onUpdateTodayCashFund(todayKey, {
-        usd: todayCashFund.usd,
+      onUpdateTodayCashFund(activeDayKey, {
+        usd: activeCashFund.usd,
         bs: 0,
       });
     }
   };
 
+  const selectedPeriodLabel =
+    selectedPeriod === 'all'
+      ? 'Historial completo'
+      : selectedPeriod === 'current'
+        ? `Turno (${formatDayLabel(currentShiftDayKey)})`
+        : `Turno (${formatDayLabel(activeDayKey)})`;
+
   const handleCopyWhatsApp = async () => {
     const text = formatWhatsAppClosureText({
       businessName,
-      periodLabel:
-        scope === 'today' ? `Hoy (${formatDayLabel(todayKey)})` : 'Historial completo',
+      periodLabel: selectedPeriodLabel,
       currentBcvRate,
       summary,
     });
-
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(text);
-        onNotify('Cierre copiado para WhatsApp.', 'success');
-        return;
-      }
-    } catch {
-      // Fallback below
-    }
-
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.focus();
-      textarea.select();
-      document.execCommand('copy');
-      textarea.remove();
-      onNotify('Cierre copiado para WhatsApp.', 'success');
-    } catch {
-      onNotify('No se pudo copiar automáticamente.', 'warn');
-    }
+    const ok = await copyPlainText(text);
+    onNotify(
+      ok ? 'Cierre copiado para WhatsApp.' : 'No se pudo copiar automáticamente.',
+      ok ? 'success' : 'warn',
+    );
   };
+
+  const prevCount = dayCounts.get(prevShiftDayKey) ?? 0;
 
   return (
     <div className="view-section">
@@ -180,29 +207,59 @@ export function CajaView({
         </button>
       </div>
 
-      {/* Period Toggle */}
-      <div className="segmented" role="tablist" aria-label="Periodo de caja">
+      {/* Period / Shift Selector */}
+      <div className="segmented cols-3" role="tablist" aria-label="Periodo de caja">
         <button
           type="button"
           role="tab"
           id="caja-scope-today"
-          aria-selected={scope === 'today'}
-          className={`segmented-btn ${scope === 'today' ? 'active' : ''}`}
-          onClick={() => setScope('today')}
+          aria-selected={selectedPeriod === 'current'}
+          className={`segmented-btn ${selectedPeriod === 'current' ? 'active' : ''}`}
+          onClick={() => selectPeriod('current')}
         >
-          Hoy ({formatDayLabel(todayKey)})
+          Turno ({formatDayLabel(currentShiftDayKey)})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="caja-scope-yesterday"
+          aria-selected={selectedPeriod === prevShiftDayKey}
+          className={`segmented-btn ${selectedPeriod === prevShiftDayKey ? 'active' : ''}`}
+          onClick={() => selectPeriod(prevShiftDayKey)}
+        >
+          Ayer{prevCount > 0 ? ` (${prevCount})` : ''}
         </button>
         <button
           type="button"
           role="tab"
           id="caja-scope-all"
-          aria-selected={scope === 'all'}
-          className={`segmented-btn ${scope === 'all' ? 'active' : ''}`}
-          onClick={() => setScope('all')}
+          aria-selected={selectedPeriod === 'all'}
+          className={`segmented-btn ${selectedPeriod === 'all' ? 'active' : ''}`}
+          onClick={() => selectPeriod('all')}
         >
-          Historial ({closedTabs.length})
+          Todo ({closedTabs.length})
         </button>
       </div>
+
+      {olderShiftDays.length > 0 && (
+        <div className="chips-scroll" aria-label="Turnos anteriores">
+          {olderShiftDays.map((dayKey) => {
+            const count = dayCounts.get(dayKey) ?? 0;
+            const active = selectedPeriod === dayKey;
+            return (
+              <button
+                key={dayKey}
+                type="button"
+                id={`caja-day-chip-${dayKey}`}
+                className={`filter-chip tabular ${active ? 'active' : ''}`}
+                onClick={() => selectPeriod(dayKey)}
+              >
+                {formatDayLabel(dayKey)} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="caja-workspace">
         <div className="caja-left-col">
@@ -425,15 +482,49 @@ export function CajaView({
                   {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
                 </div>
 
-                <button
-                  type="button"
-                  id={`btn-settle-debt-${debt.id}`}
-                  className="btn btn-sm btn-primary btn-block"
-                  onClick={() => setSettlingDebtTab(debt)}
-                >
-                  <IconCheck size={17} />
-                  <span>Cobrar / Liquidar deuda</span>
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    id={`btn-settle-debt-${debt.id}`}
+                    className="btn btn-sm btn-primary"
+                    style={{ flex: 1 }}
+                    onClick={() => setSettlingDebtTab(debt)}
+                  >
+                    <IconCheck size={17} />
+                    <span>Cobrar / Liquidar deuda</span>
+                  </button>
+                  <button
+                    type="button"
+                    id={`btn-copy-debt-${debt.id}`}
+                    className="btn btn-sm btn-secondary"
+                    style={{ padding: '0 12px', flexShrink: 0 }}
+                    onClick={async () => {
+                      const text = formatWhatsAppTabText({
+                        businessName,
+                        tabName: debt.nombre,
+                        items: debt.items.map((i) => ({
+                          nombre: i.nombre,
+                          cantidad: i.cantidad,
+                          subtotalUsd: i.subtotalUsd,
+                        })),
+                        totalUsd: debt.totalUsd,
+                        totalBs: debt.totalBs,
+                        bcvRate: debt.bcvRateSnapshot,
+                        isDebt: true,
+                        debtNote: debt.debtNote,
+                      });
+                      const ok = await copyPlainText(text);
+                      onNotify(
+                        ok ? 'Deuda copiada para WhatsApp.' : 'No se pudo copiar.',
+                        ok ? 'success' : 'warn',
+                      );
+                    }}
+                    aria-label={`Copiar deuda de ${debt.nombre}`}
+                    title="Copiar para WhatsApp"
+                  >
+                    <IconCopy size={15} />
+                  </button>
+                </div>
               </article>
             ))}
           </div>
@@ -463,7 +554,7 @@ export function CajaView({
         {visibleTabs.length === 0 ? (
           <div className="empty-state">
             <h4 className="empty-state-title">
-              {scope === 'today' ? 'Sin cobros hoy' : 'Sin historial'}
+              {selectedPeriod === 'all' ? 'Sin historial' : 'Sin cobros en este turno'}
             </h4>
           </div>
         ) : (
@@ -508,7 +599,7 @@ export function CajaView({
                         className="tabular"
                         style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}
                       >
-                        {scope === 'all' ? `${formatDayLabel(tab.dayKey)} · ` : ''}
+                        {selectedPeriod === 'all' ? `${formatDayLabel(tab.dayKey)} · ` : ''}
                         {formatTime(tab.closedAt)} · BCV Bs {formatRate(tab.bcvRateSnapshot)}
                       </div>
                     </div>
@@ -665,18 +756,18 @@ export function CajaView({
             <span>Exportar respaldo</span>
           </button>
 
-          {scope === 'today' ? (
+          {selectedPeriod !== 'all' ? (
             <button
               type="button"
               id="btn-confirm-clear-today"
               className="btn btn-danger btn-block"
               onClick={() => {
-                onClearToday(todayKey);
+                onClearToday(activeDayKey);
                 setClearSheetOpen(false);
               }}
             >
               <IconTrash size={17} />
-              <span>Borrar cobros de hoy ({visibleTabs.length})</span>
+              <span>Borrar cobros de este turno ({visibleTabs.length})</span>
             </button>
           ) : (
             <button

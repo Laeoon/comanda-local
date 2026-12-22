@@ -4,6 +4,7 @@ import {
   IconAlert,
   IconCheck,
   IconChevronDown,
+  IconCopy,
   IconEdit,
   IconGrid,
   IconPlus,
@@ -12,6 +13,7 @@ import {
 } from '../components/Icons';
 import { PaymentCollector } from '../components/PaymentCollector';
 import { SearchInput } from '../components/SearchInput';
+import { formatWhatsAppTabText } from '../data/accounting.ts';
 import type {
   OpenTab,
   PaymentAllocation,
@@ -19,6 +21,7 @@ import type {
   PaymentChannelId,
   Product,
 } from '../types.ts';
+import { copyPlainText } from '../utils/clipboard.ts';
 import {
   formatBs,
   formatRate,
@@ -29,6 +32,7 @@ import {
 } from '../utils/format.ts';
 
 interface ComandaViewProps {
+  businessName: string;
   products: Product[];
   openTabs: OpenTab[];
   activeTabId: string | null;
@@ -36,6 +40,7 @@ interface ComandaViewProps {
   paymentChannels: PaymentChannelConfig[];
   onGoToMesas: () => void;
   onOpenDetailedSale: () => void;
+  onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
   onSelectTab: (tabId: string) => void;
   onCreateTab: (name: string) => void;
   onRenameTab: (tabId: string, newName: string) => void;
@@ -79,6 +84,7 @@ const QUICK_TAB_PRESETS = [
 ];
 
 export function ComandaView({
+  businessName,
   products,
   openTabs,
   activeTabId,
@@ -86,6 +92,7 @@ export function ComandaView({
   paymentChannels,
   onGoToMesas,
   onOpenDetailedSale,
+  onNotify,
   onSelectTab,
   onCreateTab,
   onRenameTab,
@@ -526,18 +533,49 @@ export function ComandaView({
                   </div>
                   <div className="active-tab-actions">
                     {confirmedLines.length > 0 && (
-                      <button
-                        type="button"
-                        id="btn-split-tab"
-                        className="btn btn-xs btn-secondary"
-                        style={{ minHeight: 38, padding: '0 10px' }}
-                        onClick={() => setSplitSheetState({ open: true })}
-                        aria-label="Separar cuenta"
-                        title="Separar cuenta"
-                      >
-                        <IconSplit size={16} />
-                        <span>Separar</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          id="btn-copy-tab"
+                          className="icon-btn"
+                          style={{ width: 38, height: 38 }}
+                          onClick={async () => {
+                            const text = formatWhatsAppTabText({
+                              businessName,
+                              tabName: activeTab.nombre,
+                              items: confirmedLines.map((l) => ({
+                                nombre: l.nombre,
+                                cantidad: l.cantidad,
+                                subtotalUsd: l.subtotalUsd,
+                              })),
+                              totalUsd: tabTotalUsd,
+                              totalBs: tabTotalBs,
+                              bcvRate,
+                            });
+                            const ok = await copyPlainText(text);
+                            onNotify(
+                              ok ? 'Cuenta copiada para WhatsApp.' : 'No se pudo copiar.',
+                              ok ? 'success' : 'warn',
+                            );
+                          }}
+                          aria-label="Copiar cuenta para WhatsApp"
+                          title="Copiar cuenta"
+                        >
+                          <IconCopy size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          id="btn-split-tab"
+                          className="btn btn-xs btn-secondary"
+                          style={{ minHeight: 38, padding: '0 10px' }}
+                          onClick={() => setSplitSheetState({ open: true })}
+                          aria-label="Separar cuenta"
+                          title="Separar cuenta"
+                        >
+                          <IconSplit size={16} />
+                          <span>Separar</span>
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"

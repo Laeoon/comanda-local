@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   PaymentAllocation,
   PaymentChannelConfig,
@@ -6,6 +6,7 @@ import type {
   Product,
   TabItem,
 } from '../types.ts';
+import { pushBackOverlay } from '../utils/backNavigation.ts';
 import {
   formatBs,
   formatRate,
@@ -76,6 +77,13 @@ function DetailedSaleFlow({
   const [category, setCategory] = useState<string>('__top__');
   const [cart, setCart] = useState<TabItem[]>([]);
   const [note, setNote] = useState('');
+
+  useEffect(() => {
+    if (step !== 'pay') return;
+    return pushBackOverlay('detailed-sale-pay', () => {
+      setStep('pick');
+    });
+  }, [step]);
 
   const productMap = useMemo(
     () => new Map(products.map((p) => [p.id, p])),

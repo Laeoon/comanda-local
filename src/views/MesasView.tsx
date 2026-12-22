@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
-import { IconCheck, IconPlus } from '../components/Icons';
+import { IconCheck, IconCopy, IconPlus } from '../components/Icons';
 import { PaymentCollector } from '../components/PaymentCollector';
+import { formatWhatsAppTabText } from '../data/accounting.ts';
 import type {
   ClosedTab,
   OpenTab,
@@ -10,6 +11,7 @@ import type {
   PaymentChannelId,
   Product,
 } from '../types.ts';
+import { copyPlainText } from '../utils/clipboard.ts';
 import {
   formatBs,
   formatDayLabel,
@@ -17,13 +19,14 @@ import {
   formatTime,
   formatUsd,
   getChannelLabel,
-  getLocalDayKey,
   normalizeText,
   round2,
   usdToBs,
 } from '../utils/format.ts';
 
 interface MesasViewProps {
+  businessName: string;
+  currentShiftDayKey: string;
   products: Product[];
   openTabs: OpenTab[];
   closedTabs: ClosedTab[];
@@ -32,6 +35,7 @@ interface MesasViewProps {
   onOpenTabInComanda: (tabId: string) => void;
   onCreateTabAndOpen: (name: string) => void;
   onOpenDetailedSale: () => void;
+  onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
   onSettleDebt: (
     tabId: string,
     payments: PaymentAllocation[],
@@ -58,6 +62,8 @@ function isDetailedRecord(record: { kind?: string; nombre: string }): boolean {
 }
 
 export function MesasView({
+  businessName,
+  currentShiftDayKey,
   products,
   openTabs,
   closedTabs,
@@ -66,6 +72,7 @@ export function MesasView({
   onOpenTabInComanda,
   onCreateTabAndOpen,
   onOpenDetailedSale,
+  onNotify,
   onSettleDebt,
 }: MesasViewProps) {
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -74,7 +81,7 @@ export function MesasView({
   const [expandedPaidId, setExpandedPaidId] = useState<string | null>(null);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
 
-  const todayKey = getLocalDayKey();
+  const todayKey = currentShiftDayKey;
 
   const productMap = useMemo(() => {
     const map = new Map<string, Product>();
@@ -438,15 +445,49 @@ export function MesasView({
               <div className="mesa-card-items">
                 {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
               </div>
-              <button
-                type="button"
-                id={`mesa-settle-debt-${debt.id}`}
-                className="btn btn-sm btn-primary btn-block"
-                onClick={() => setSettlingDebtTab(debt)}
-              >
-                <IconCheck size={16} />
-                <span>Cobrar deuda</span>
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  id={`mesa-settle-debt-${debt.id}`}
+                  className="btn btn-sm btn-primary"
+                  style={{ flex: 1 }}
+                  onClick={() => setSettlingDebtTab(debt)}
+                >
+                  <IconCheck size={16} />
+                  <span>Cobrar deuda</span>
+                </button>
+                <button
+                  type="button"
+                  id={`mesa-copy-debt-${debt.id}`}
+                  className="btn btn-sm btn-secondary"
+                  style={{ padding: '0 12px', flexShrink: 0 }}
+                  onClick={async () => {
+                    const text = formatWhatsAppTabText({
+                      businessName,
+                      tabName: debt.nombre,
+                      items: debt.items.map((i) => ({
+                        nombre: i.nombre,
+                        cantidad: i.cantidad,
+                        subtotalUsd: i.subtotalUsd,
+                      })),
+                      totalUsd: debt.totalUsd,
+                      totalBs: debt.totalBs,
+                      bcvRate: debt.bcvRateSnapshot,
+                      isDebt: true,
+                      debtNote: debt.debtNote,
+                    });
+                    const ok = await copyPlainText(text);
+                    onNotify(
+                      ok ? 'Deuda copiada para WhatsApp.' : 'No se pudo copiar.',
+                      ok ? 'success' : 'warn',
+                    );
+                  }}
+                  aria-label={`Copiar deuda de ${debt.nombre}`}
+                  title="Copiar para WhatsApp"
+                >
+                  <IconCopy size={15} />
+                </button>
+              </div>
             </article>
           ))}
 

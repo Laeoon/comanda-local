@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildAllocationFromNativeAmount,
+  computeCashChange,
   computeClosureSummary,
   evaluateMixedPaymentBalance,
   formatWhatsAppClosureText,
+  formatWhatsAppTabText,
   normalizeBalancedAllocations,
 } from '../src/data/accounting.ts';
 import { validateAndMigrateState } from '../src/data/storage.ts';
@@ -14,6 +16,7 @@ import {
   createDefaultPaymentChannels,
   SCHEMA_VERSION,
 } from '../src/types.ts';
+import { getBusinessDayKey, getPreviousDayKey } from '../src/utils/format.ts';
 
 describe('Schema migration v1 -> v2 (validateAndMigrateState)', () => {
   it('migrates v1 state to v2 preserving inventory, open tabs, and immutable closed snapshots', () => {
@@ -473,3 +476,85 @@ describe('Closure accounting rules (Fondo Caja, Deuda, Total Ventas, Propinas)',
     assert.match(text, /\*Propinas \(aparte\):\* \$1\.00 \| 52\.40 Bs/);
   });
 });
+
+describe('Night-shift business day cutoff (getBusinessDayKey)', () => {
+  it('keeps Friday night and Saturday early-morning sales in the same Friday shift with 6 AM cutoff', () => {
+    const fridayNight = new Date(2026, 11, 25, 23, 30, 0); // Fri Dec 25, 11:30 PM
+    const saturdayEarly = new Date(2026, 11, 26, 2, 45, 0); // Sat Dec 26, 2:45 AM
+    const saturdayBeforeCutoff = new Date(2026, 11, 26, 5, 59, 0); // Sat Dec 26, 5:59 AM
+    const saturdayAfterCutoff = new Date(2026, 11, 26, 6, 0, 0); // Sat Dec 26, 6:00 AM
+
+    assert.equal(getBusinessDayKey(fridayNight, 6), '2026-12-25');
+    assert.equal(getBusinessDayKey(saturdayEarly, 6), '2026-12-25');
+    assert.equal(getBusinessDayKey(saturdayBeforeCutoff, 6), '2026-12-25');
+    assert.equal(getBusinessDayKey(saturdayAfterCutoff, 6), '2026-12-26');
+    assert.equal(getPreviousDayKey('2026-12-26'), '2026-12-25');
+  });
+
+  it('splits at midnight when cutoffHour is 0', () => {
+    const fridayLate = new Date(2026, 11, 25, 23, 59, 0);
+    const saturdayMidnight = new Date(2026, 11, 26, 0, 5, 0);
+
+    assert.equal(getBusinessDayKey(fridayLate, 0), '2026-12-25');
+    assert.equal(getBusinessDayKey(saturdayMidnight, 0), '2026-12-26');
+  });
+});
+
+describe('Cash change helper (computeCashChange) and WhatsApp tab receipt', () => {
+  it('computes dual-currency change for Efectivo $ and Efectivo Bs accurately', () => {
+    const usdChange = computeCashChange({
+      receivedAmount: 20,
+      currency: 'USD',
+      totalUsd: 6.5,
+      totalBs: 340.6,
+      bcvRate: 52.4,
+    });
+    assert.equal(usdChange.isEnough, true);
+    assert.equal(usdChange.changeUsd, 13.5);
+    assert.equal(usdChange.changeBs, 707.4);
+
+    const bsChange = computeCashChange({
+      receivedAmount: 500,
+      currency: 'BS',
+      totalUsd: 6.5,
+      totalBs: 340.6,
+      bcvRate: 52.4,
+    });
+    assert.equal(bsChange.isEnough, true);
+    assert.equal(bsChange.changeBs, 159.4);
+    assert.equal(bsChange.changeUsd, 3.04);
+
+    const short = computeCashChange({
+      receivedAmount: 5,
+      currency: 'USD',
+      totalUsd: 6.5,
+      totalBs: 340.6,
+      bcvRate: 52.4,
+    });
+    assert.equal(short.isEnough, false);
+    assert.equal(short.changeUsd, -1.5);
+  });
+
+  it('formats plain-text customer tab and debt receipts for WhatsApp', () => {
+    const text = formatWhatsAppTabText({
+      businessName: 'Comanda Local',
+      tabName: 'Mesa 2',
+      items: [
+        { nombre: 'Cerveza Polar Pilsen', cantidad: 4, subtotalUsd: 6.0 },
+        { nombre: 'Tequeños (x6)', cantidad: 1, subtotalUsd: 5.0 },
+      ],
+      totalUsd: 11.0,
+      totalBs: 576.4,
+      bcvRate: 52.4,
+      isDebt: true,
+      debtNote: 'Paga el viernes',
+    });
+
+    assert.match(text, /\*Comanda Local — Cuenta pendiente\*/);
+    assert.match(text, /\*Mesa 2\* \(Paga el viernes\)/);
+    assert.match(text, /4× Cerveza Polar Pilsen: \$6\.00/);
+    assert.match(text, /\*Total:\* \$11\.00 \| 576\.40 Bs/);
+    assert.match(text, /Tasa BCV: Bs 52\.40/);
+  });
+});
+

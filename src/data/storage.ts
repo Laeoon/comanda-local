@@ -16,9 +16,10 @@ import {
   CANONICAL_PAYMENT_CHANNELS,
   createDefaultPaymentChannels,
   DEFAULT_CASH_FUND,
+  DEFAULT_SHIFT_CUTOFF_HOUR,
   SCHEMA_VERSION,
 } from '../types.ts';
-import { bsToUsd, getLocalDayKey, round2, usdToBs } from '../utils/format.ts';
+import { bsToUsd, getBusinessDayKey, getLocalDayKey, round2, usdToBs } from '../utils/format.ts';
 import { normalizeBalancedAllocations } from './accounting.ts';
 
 export const STORAGE_KEY = 'comanda_local_db';
@@ -31,7 +32,7 @@ const VALID_THEMES = new Set<ThemeMode>(['caribe_dark', 'caribe_light']);
 
 export function createSeedState(): AppState {
   const now = new Date().toISOString();
-  const todayKey = getLocalDayKey();
+  const todayKey = getBusinessDayKey(new Date(), DEFAULT_SHIFT_CUTOFF_HOUR);
 
   const products: Product[] = [
     {
@@ -202,6 +203,7 @@ export function createSeedState(): AppState {
       theme: 'caribe_dark',
       paymentChannels: createDefaultPaymentChannels(),
       defaultCashFund: { ...DEFAULT_CASH_FUND },
+      shiftCutoffHour: DEFAULT_SHIFT_CUTOFF_HOUR,
     },
     products,
     openTabs,
@@ -217,9 +219,10 @@ export function createEmptyState(
   bcvRate = 52.4,
   businessName = 'Comanda Local',
   theme: ThemeMode = 'caribe_dark',
+  shiftCutoffHour = DEFAULT_SHIFT_CUTOFF_HOUR,
 ): AppState {
   const now = new Date().toISOString();
-  const todayKey = getLocalDayKey();
+  const todayKey = getBusinessDayKey(new Date(), shiftCutoffHour);
   const initialTab: OpenTab = {
     id: 'tab_mesa_1',
     nombre: 'Mesa 1',
@@ -238,6 +241,7 @@ export function createEmptyState(
       theme,
       paymentChannels: createDefaultPaymentChannels(),
       defaultCashFund: { ...DEFAULT_CASH_FUND },
+      shiftCutoffHour,
     },
     products: [],
     openTabs: [initialTab],
@@ -642,6 +646,13 @@ export function validateAndMigrateState(raw: unknown): ValidationResult {
   const defaultCashFund =
     version === 2 ? sanitizeCashFund(raw.settings.defaultCashFund) : { ...DEFAULT_CASH_FUND };
 
+  const shiftCutoffHour =
+    version === 2 &&
+    typeof raw.settings.shiftCutoffHour === 'number' &&
+    Number.isFinite(raw.settings.shiftCutoffHour)
+      ? Math.max(0, Math.min(12, Math.floor(raw.settings.shiftCutoffHour)))
+      : DEFAULT_SHIFT_CUTOFF_HOUR;
+
   const cashFundsByDay = version === 2 ? sanitizeCashFundsByDay(raw.cashFundsByDay) : {};
 
   const products = raw.products
@@ -678,6 +689,7 @@ export function validateAndMigrateState(raw: unknown): ValidationResult {
         theme,
         paymentChannels,
         defaultCashFund,
+        shiftCutoffHour,
       },
       products,
       openTabs,

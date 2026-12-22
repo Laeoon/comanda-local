@@ -1786,19 +1786,39 @@ button:focus-visible {
   grid-template-columns: repeat(3, 1fr);
 }
 
+.segmented.cols-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 .segmented-btn {
   min-height: 39px;
   border-radius: 8px;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 700;
   color: var(--text-secondary);
   border: 1px solid transparent;
+  padding: 0 6px;
 }
 
 .segmented-btn.active {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: var(--lagoon-soft);
+  border: 1px solid var(--lagoon);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 700;
 }
 
 /* Payment Channels Selector (9 Channels Grid) */
