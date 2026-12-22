@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { IconEdit, IconPlus, IconTrash } from '../components/Icons';
 import { SearchInput } from '../components/SearchInput';
+import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
 import type { Product } from '../types';
 import { DEFAULT_CATEGORIES } from '../types';
 import {
@@ -70,7 +71,7 @@ export function InventarioView({
     for (const p of products) {
       if (p.categoria) set.add(p.categoria);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+    return sortCategoriesByMenuOrder(set);
   }, [products]);
 
   const filteredProducts = useMemo(() => {

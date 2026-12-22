@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
 import type {
   PaymentAllocation,
   PaymentChannelConfig,
@@ -95,7 +96,7 @@ function DetailedSaleFlow({
     for (const p of products) {
       if (p.categoria) set.add(p.categoria);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+    return sortCategoriesByMenuOrder(set);
   }, [products]);
 
   const displayedProducts = useMemo(() => {

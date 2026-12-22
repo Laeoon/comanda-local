@@ -14,6 +14,7 @@ import {
 import { PaymentCollector } from '../components/PaymentCollector';
 import { SearchInput } from '../components/SearchInput';
 import { formatWhatsAppTabText } from '../data/accounting.ts';
+import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
 import type {
   OpenTab,
   PaymentAllocation,
@@ -193,7 +194,7 @@ export function ComandaView({
     for (const p of products) {
       if (p.categoria) set.add(p.categoria);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+    return sortCategoriesByMenuOrder(set);
   }, [products]);
 
   const quickProducts = useMemo(() => {

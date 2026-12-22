@@ -21,6 +21,7 @@ import {
 } from '../types.ts';
 import { bsToUsd, getBusinessDayKey, getLocalDayKey, round2, usdToBs } from '../utils/format.ts';
 import { normalizeBalancedAllocations } from './accounting.ts';
+import { createDefaultMenuProducts } from './menuCatalog.ts';
 
 export const STORAGE_KEY = 'comanda_local_db';
 
@@ -34,134 +35,7 @@ export function createSeedState(): AppState {
   const now = new Date().toISOString();
   const todayKey = getBusinessDayKey(new Date(), DEFAULT_SHIFT_CUTOFF_HOUR);
 
-  const products: Product[] = [
-    {
-      id: 'prod_polar_pilsen',
-      nombre: 'Cerveza Polar Pilsen',
-      categoria: 'Cervezas',
-      precioUsd: 1.5,
-      stock: 48,
-      stockMinimo: 12,
-      usageCount: 18,
-    },
-    {
-      id: 'prod_solera_azul',
-      nombre: 'Solera Azul',
-      categoria: 'Cervezas',
-      precioUsd: 2.0,
-      stock: 30,
-      stockMinimo: 10,
-      usageCount: 14,
-    },
-    {
-      id: 'prod_zulia',
-      nombre: 'Cerveza Zulia',
-      categoria: 'Cervezas',
-      precioUsd: 1.75,
-      stock: 18,
-      stockMinimo: 8,
-      usageCount: 9,
-    },
-    {
-      id: 'prod_tequenos',
-      nombre: 'Tequeños (x6)',
-      categoria: 'Comida',
-      precioUsd: 5.0,
-      stock: 14,
-      stockMinimo: 5,
-      usageCount: 16,
-    },
-    {
-      id: 'prod_hamburguesa',
-      nombre: 'Hamburguesa Clásica',
-      categoria: 'Comida',
-      precioUsd: 7.5,
-      stock: 10,
-      stockMinimo: 4,
-      usageCount: 11,
-    },
-    {
-      id: 'prod_papas_fritas',
-      nombre: 'Papas Fritas',
-      categoria: 'Comida',
-      precioUsd: 4.0,
-      stock: 16,
-      stockMinimo: 5,
-      usageCount: 8,
-    },
-    {
-      id: 'prod_parrilla_mixta',
-      nombre: 'Parrilla Mixta',
-      categoria: 'Comida',
-      precioUsd: 14.0,
-      stock: 4,
-      stockMinimo: 4,
-      usageCount: 5,
-    },
-    {
-      id: 'prod_mojito',
-      nombre: 'Mojito Clásico',
-      categoria: 'Cocteles',
-      precioUsd: 6.0,
-      stock: 12,
-      stockMinimo: 4,
-      usageCount: 12,
-    },
-    {
-      id: 'prod_cuba_libre',
-      nombre: 'Cuba Libre',
-      categoria: 'Cocteles',
-      precioUsd: 5.5,
-      stock: 15,
-      stockMinimo: 5,
-      usageCount: 10,
-    },
-    {
-      id: 'prod_ron_linaje',
-      nombre: 'Ron Santa Teresa (Trago)',
-      categoria: 'Licores',
-      precioUsd: 4.5,
-      stock: 3,
-      stockMinimo: 5,
-      usageCount: 7,
-    },
-    {
-      id: 'prod_whisky_12',
-      nombre: 'Whisky 12 Años (Trago)',
-      categoria: 'Licores',
-      precioUsd: 8.0,
-      stock: 0,
-      stockMinimo: 3,
-      usageCount: 4,
-    },
-    {
-      id: 'prod_refresco',
-      nombre: 'Refresco Lata',
-      categoria: 'Sin Alcohol',
-      precioUsd: 1.5,
-      stock: 24,
-      stockMinimo: 8,
-      usageCount: 13,
-    },
-    {
-      id: 'prod_agua',
-      nombre: 'Agua Mineral',
-      categoria: 'Sin Alcohol',
-      precioUsd: 1.0,
-      stock: 28,
-      stockMinimo: 8,
-      usageCount: 9,
-    },
-    {
-      id: 'prod_papelon',
-      nombre: 'Papelón con Limón',
-      categoria: 'Sin Alcohol',
-      precioUsd: 2.5,
-      stock: 10,
-      stockMinimo: 4,
-      usageCount: 6,
-    },
-  ];
+  const products: Product[] = createDefaultMenuProducts();
 
   const openTabs: OpenTab[] = [
     {
@@ -169,20 +43,7 @@ export function createSeedState(): AppState {
       nombre: 'Mesa 1',
       createdAt: now,
       updatedAt: now,
-      items: [
-        {
-          productId: 'prod_polar_pilsen',
-          nombre: 'Cerveza Polar Pilsen',
-          precioUsd: 1.5,
-          cantidad: 2,
-        },
-        {
-          productId: 'prod_tequenos',
-          nombre: 'Tequeños (x6)',
-          precioUsd: 5.0,
-          cantidad: 1,
-        },
-      ],
+      items: [],
     },
     {
       id: 'tab_barra',

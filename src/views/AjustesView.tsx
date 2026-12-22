@@ -19,6 +19,7 @@ interface AjustesViewProps {
   onUpdateSettings: (partial: Partial<AppSettings>, toastMessage?: string) => void;
   onExportBackup: () => void;
   onImportState: (nextState: AppState) => void;
+  onLoadMenuOnly: () => void;
   onResetDemo: () => void;
   onFactoryReset: () => void;
 }
@@ -30,6 +31,7 @@ export function AjustesView({
   onUpdateSettings,
   onExportBackup,
   onImportState,
+  onLoadMenuOnly,
   onResetDemo,
   onFactoryReset,
 }: AjustesViewProps) {
@@ -398,7 +400,7 @@ export function AjustesView({
             className="btn btn-secondary btn-sm"
             onClick={() => setResetMode('seed')}
           >
-            Cargar ejemplo
+            Cargar menú
           </button>
           <button
             type="button"
@@ -470,41 +472,69 @@ export function AjustesView({
         )}
       </BottomSheet>
 
-      {/* Reset Confirmation Sheet */}
+      {/* Reset / Menu Load Confirmation Sheet */}
       <BottomSheet
         open={resetMode !== null}
-        title={resetMode === 'seed' ? 'Cargar ejemplo' : 'Borrar todo'}
+        title={resetMode === 'seed' ? 'Cargar menú' : 'Borrar todo'}
         onClose={() => setResetMode(null)}
         id="reset-confirm-sheet"
       >
-        <div className="form-stack">
-          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
-            {resetMode === 'seed'
-              ? 'Esto reemplazará los datos actuales por el menú de ejemplo.'
-              : 'Se borrarán productos, cuentas abiertas e historial de caja.'}
-          </p>
-          <div className="form-row-2">
+        {resetMode === 'seed' ? (
+          <div className="form-stack">
+            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
+              Carga los 56 productos del menú con sus precios actuales. Puedes conservar tu tasa BCV e historial de caja o reiniciar todo desde cero.
+            </p>
             <button
               type="button"
-              className="btn btn-secondary"
-              onClick={() => setResetMode(null)}
+              id="btn-confirm-load-menu-only"
+              className="btn btn-primary btn-block"
+              onClick={() => {
+                onLoadMenuOnly();
+                setResetMode(null);
+              }}
             >
-              Cancelar
+              <IconCheck size={18} />
+              <span>Solo cargar menú (conservar caja)</span>
             </button>
             <button
               type="button"
               id="btn-confirm-reset"
-              className="btn btn-danger-solid"
+              className="btn btn-secondary btn-block"
               onClick={() => {
-                if (resetMode === 'seed') onResetDemo();
-                if (resetMode === 'empty') onFactoryReset();
+                onResetDemo();
                 setResetMode(null);
               }}
             >
-              Confirmar
+              Reiniciar todo con el menú
             </button>
           </div>
-        </div>
+        ) : (
+          <div className="form-stack">
+            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
+              Se borrarán productos, cuentas abiertas e historial de caja.
+            </p>
+            <div className="form-row-2">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setResetMode(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                id="btn-confirm-reset"
+                className="btn btn-danger-solid"
+                onClick={() => {
+                  onFactoryReset();
+                  setResetMode(null);
+                }}
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+        )}
       </BottomSheet>
     </div>
   );

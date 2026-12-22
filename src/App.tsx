@@ -8,6 +8,7 @@ import {
   IconGrid,
   IconSettings,
 } from './components/Icons';
+import { createDefaultMenuProducts } from './data/menuCatalog.ts';
 import {
   createEmptyState,
   createSeedState,
@@ -1049,6 +1050,18 @@ export default function App() {
     showToast('Respaldo importado.', 'success');
   };
 
+  const handleLoadMenuOnly = () => {
+    const now = new Date().toISOString();
+    const menu = createDefaultMenuProducts();
+    setState((prev) => ({
+      ...prev,
+      updatedAt: now,
+      products: menu,
+    }));
+    setActiveNav('inventario');
+    showToast(`Menú cargado (${menu.length} productos).`, 'success');
+  };
+
   const handleResetDemo = () => {
     const seed = createSeedState();
     setState({
@@ -1056,10 +1069,11 @@ export default function App() {
       settings: {
         ...seed.settings,
         theme: state.settings.theme,
+        shiftCutoffHour: state.settings.shiftCutoffHour,
       },
     });
-    setActiveNav('comanda');
-    showToast('Datos iniciales cargados.', 'success');
+    setActiveNav('mesas');
+    showToast('Menú inicial cargado.', 'success');
   };
 
   const handleFactoryReset = () => {
@@ -1211,6 +1225,7 @@ export default function App() {
             onUpdateSettings={handleUpdateSettings}
             onExportBackup={handleExportBackup}
             onImportState={handleImportState}
+            onLoadMenuOnly={handleLoadMenuOnly}
             onResetDemo={handleResetDemo}
             onFactoryReset={handleFactoryReset}
           />

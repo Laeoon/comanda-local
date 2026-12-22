@@ -142,9 +142,14 @@ export function createDefaultPaymentChannels(): PaymentChannelConfig[] {
 
 export const DEFAULT_CATEGORIES = [
   'Cervezas',
-  'Licores',
-  'Cocteles',
-  'Comida',
+  'Tobos',
+  'Tragos',
+  'Cócteles',
+  'Servicios',
+  'Hamburguesas',
+  'Snacks',
   'Sin Alcohol',
+  'Café',
+  'Postres',
   'Otros',
 ] as const;
