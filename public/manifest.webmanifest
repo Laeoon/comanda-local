@@ -1,0 +1,21 @@
+{
+  "name": "Comanda Local",
+  "short_name": "Comanda",
+  "description": "Cuentas abiertas, inventario y cierre de caja en doble moneda con tasa BCV manual.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#091412",
+  "theme_color": "#091412",
+  "lang": "es",
+  "categories": ["business", "finance", "food"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

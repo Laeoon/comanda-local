@@ -1,0 +1,514 @@
+import { useMemo, useState } from 'react';
+import { BottomSheet } from '../components/BottomSheet';
+import { IconEdit, IconPlus, IconTrash } from '../components/Icons';
+import { SearchInput } from '../components/SearchInput';
+import type { Product } from '../types';
+import { DEFAULT_CATEGORIES } from '../types';
+import {
+  formatBs,
+  formatUsd,
+  normalizeText,
+  parseDecimalInput,
+  round2,
+  usdToBs,
+} from '../utils/format';
+
+interface InventarioViewProps {
+  products: Product[];
+  bcvRate: number;
+  onAddProduct: (data: Omit<Product, 'id' | 'usageCount'>) => void;
+  onUpdateProduct: (id: string, data: Omit<Product, 'id' | 'usageCount'>) => void;
+  onDeleteProduct: (id: string) => void;
+  onAdjustStock: (id: string, delta: number) => void;
+  onSetStock: (id: string, stock: number) => void;
+}
+
+export function InventarioView({
+  products,
+  bcvRate,
+  onAddProduct,
+  onUpdateProduct,
+  onDeleteProduct,
+  onAdjustStock,
+  onSetStock,
+}: InventarioViewProps) {
+  const [query, setQuery] = useState('');
+  const [filterKey, setFilterKey] = useState<string>('__all__');
+
+  // Product modal form state
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [nombre, setNombre] = useState('');
+  const [categoria, setCategoria] = useState<string>('Cervezas');
+  const [customCategory, setCustomCategory] = useState('');
+  const [precioRaw, setPrecioRaw] = useState('');
+  const [stockRaw, setStockRaw] = useState('0');
+  const [minStockRaw, setMinStockRaw] = useState('5');
+  const [formError, setFormError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const stats = useMemo(() => {
+    let outCount = 0;
+    let lowCount = 0;
+    for (const p of products) {
+      if (p.stock === 0) outCount += 1;
+      else if (p.stock <= p.stockMinimo) lowCount += 1;
+    }
+    return { total: products.length, outCount, lowCount, alertCount: outCount + lowCount };
+  }, [products]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(DEFAULT_CATEGORIES);
+    for (const p of products) {
+      if (p.categoria) set.add(p.categoria);
+    }
+    return Array.from(set);
+  }, [products]);
+
+  const productCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.categoria) set.add(p.categoria);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = normalizeText(query);
+    return products
+      .filter((p) => {
+        if (filterKey === '__alerts__' && p.stock > p.stockMinimo) return false;
+        if (
+          filterKey !== '__all__' &&
+          filterKey !== '__alerts__' &&
+          p.categoria !== filterKey
+        ) {
+          return false;
+        }
+        if (!q) return true;
+        return normalizeText(p.nombre).includes(q) || normalizeText(p.categoria).includes(q);
+      })
+      .sort((a, b) => {
+        // Put out of stock and low stock first when viewing alerts
+        if (filterKey === '__alerts__') {
+          if (a.stock !== b.stock) return a.stock - b.stock;
+        }
+        return a.nombre.localeCompare(b.nombre, 'es');
+      });
+  }, [products, query, filterKey]);
+
+  const openCreateForm = () => {
+    setEditingId(null);
+    setNombre('');
+    setCategoria('Cervezas');
+    setCustomCategory('');
+    setPrecioRaw('');
+    setStockRaw('10');
+    setMinStockRaw('5');
+    setFormError('');
+    setConfirmDelete(false);
+    setFormOpen(true);
+  };
+
+  const openEditForm = (product: Product) => {
+    setEditingId(product.id);
+    setNombre(product.nombre);
+    if (categories.includes(product.categoria)) {
+      setCategoria(product.categoria);
+      setCustomCategory('');
+    } else {
+      setCategoria('__custom__');
+      setCustomCategory(product.categoria);
+    }
+    setPrecioRaw(product.precioUsd.toFixed(2));
+    setStockRaw(String(product.stock));
+    setMinStockRaw(String(product.stockMinimo));
+    setFormError('');
+    setConfirmDelete(false);
+    setFormOpen(true);
+  };
+
+  const parsedPrice = parseDecimalInput(precioRaw);
+
+  const handleSubmitForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = nombre.trim();
+    if (!trimmedName) {
+      setFormError('Escribe el nombre del producto.');
+      return;
+    }
+    const finalCat =
+      categoria === '__custom__' ? customCategory.trim() || 'Otros' : categoria;
+    const price = parseDecimalInput(precioRaw);
+    if (!Number.isFinite(price) || price < 0) {
+      setFormError('Ingresa un precio en USD válido (0 o mayor).');
+      return;
+    }
+    const stock = Math.max(0, Math.floor(Number.parseInt(stockRaw || '0', 10) || 0));
+    const stockMinimo = Math.max(0, Math.floor(Number.parseInt(minStockRaw || '0', 10) || 0));
+
+    const payload = {
+      nombre: trimmedName,
+      categoria: finalCat,
+      precioUsd: round2(price),
+      stock,
+      stockMinimo,
+    };
+
+    if (editingId) {
+      onUpdateProduct(editingId, payload);
+    } else {
+      onAddProduct(payload);
+    }
+    setFormOpen(false);
+  };
+
+  return (
+    <div className="view-section">
+      <div className="section-header">
+        <div>
+          <h2 className="section-title">Inventario</h2>
+          <p className="section-subtitle">
+            {stats.total} productos ·{' '}
+            {stats.outCount > 0 ? `${stats.outCount} agotados · ` : ''}
+            {stats.lowCount > 0 ? `${stats.lowCount} stock bajo` : 'Stock al día'}
+          </p>
+        </div>
+        <button
+          type="button"
+          id="btn-add-product"
+          className="btn btn-primary btn-sm"
+          onClick={openCreateForm}
+        >
+          <IconPlus size={17} />
+          <span>Nuevo</span>
+        </button>
+      </div>
+
+      {/* Reusable simple search bar */}
+      <SearchInput
+        id="inventory-search"
+        value={query}
+        onChange={setQuery}
+        placeholder="Buscar producto..."
+        ariaLabel="Buscar productos en inventario"
+      />
+
+      {/* Category & Stock Status Filter Chips */}
+      <div className="chips-scroll" role="group" aria-label="Filtrar inventario">
+        <button
+          type="button"
+          className={`filter-chip ${filterKey === '__all__' ? 'active' : ''}`}
+          onClick={() => setFilterKey('__all__')}
+        >
+          Todos ({stats.total})
+        </button>
+        <button
+          type="button"
+          id="filter-low-stock"
+          className={`filter-chip ${filterKey === '__alerts__' ? 'active' : ''}`}
+          onClick={() => setFilterKey('__alerts__')}
+        >
+          Bajo / Agotado ({stats.alertCount})
+        </button>
+        {productCategories.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            className={`filter-chip ${filterKey === cat ? 'active' : ''}`}
+            onClick={() => setFilterKey(cat)}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      {/* Product Cards */}
+      {filteredProducts.length === 0 ? (
+        <div className="empty-state">
+          <h3 className="empty-state-title">
+            {products.length === 0 ? 'Sin productos' : 'Sin resultados'}
+          </h3>
+          {products.length === 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={openCreateForm}
+              style={{ marginTop: 4 }}
+            >
+              <IconPlus size={18} />
+              <span>Nuevo producto</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="inventory-list" id="inventory-list">
+          {filteredProducts.map((product) => {
+            const isOut = product.stock === 0;
+            const isLow = product.stock > 0 && product.stock <= product.stockMinimo;
+            const statusClass = isOut ? 'status-out' : isLow ? 'status-low' : '';
+            const priceBs = usdToBs(product.precioUsd, bcvRate);
+
+            return (
+              <article
+                key={product.id}
+                className={`product-card ${statusClass}`}
+                id={`inv-card-${product.id}`}
+              >
+                <div className="product-card-head">
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="product-card-title">{product.nombre}</h3>
+                    <div className="product-card-cat" style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', marginTop: 4 }}>
+                      <span>{product.categoria}</span>
+                      <span className={`status-pill ${isOut ? 'out' : isLow ? 'low' : 'ok'}`}>
+                        {isOut
+                          ? 'Agotado'
+                          : isLow
+                            ? `Bajo (mín. ${product.stockMinimo})`
+                            : `OK (mín. ${product.stockMinimo})`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="product-card-price tabular">
+                    <div className="product-card-usd">{formatUsd(product.precioUsd)}</div>
+                    <div className="product-card-bs">{formatBs(priceBs)}</div>
+                  </div>
+                </div>
+
+                <div className="stock-controls-row">
+                  <div className="stock-quick-group">
+                    <label
+                      htmlFor={`stock-input-${product.id}`}
+                      style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 700 }}
+                    >
+                      Stock:
+                    </label>
+                    <input
+                      id={`stock-input-${product.id}`}
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      className="stock-direct-input tabular"
+                      value={product.stock}
+                      onChange={(e) => {
+                        const val = Number.parseInt(e.target.value, 10);
+                        onSetStock(product.id, Number.isFinite(val) ? Math.max(0, val) : 0);
+                      }}
+                      aria-label={`Stock de ${product.nombre}`}
+                    />
+                    <button
+                      type="button"
+                      id={`stock-plus1-${product.id}`}
+                      className="stock-quick-btn tabular"
+                      onClick={() => onAdjustStock(product.id, 1)}
+                    >
+                      +1
+                    </button>
+                    <button
+                      type="button"
+                      id={`stock-plus5-${product.id}`}
+                      className="stock-quick-btn tabular"
+                      onClick={() => onAdjustStock(product.id, 5)}
+                    >
+                      +5
+                    </button>
+                    <button
+                      type="button"
+                      id={`stock-plus10-${product.id}`}
+                      className="stock-quick-btn tabular"
+                      onClick={() => onAdjustStock(product.id, 10)}
+                    >
+                      +10
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    id={`edit-prod-${product.id}`}
+                    className="icon-btn"
+                    onClick={() => openEditForm(product)}
+                    aria-label={`Editar ${product.nombre}`}
+                  >
+                    <IconEdit size={17} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create / Edit Product Sheet */}
+      <BottomSheet
+        open={formOpen}
+        title={editingId ? 'Editar producto' : 'Nuevo producto'}
+        onClose={() => setFormOpen(false)}
+        id="product-form-sheet"
+      >
+        <form className="form-stack" onSubmit={handleSubmitForm}>
+          <div className="field-group">
+            <label className="field-label" htmlFor="prod-nombre">
+              Nombre del producto
+            </label>
+            <input
+              id="prod-nombre"
+              type="text"
+              className="field-input"
+              value={nombre}
+              onChange={(e) => {
+                setNombre(e.target.value);
+                setFormError('');
+              }}
+              placeholder="Ej. Cerveza Polar Pilsen"
+              maxLength={60}
+              autoFocus
+            />
+          </div>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="prod-categoria">
+              Categoría
+            </label>
+            <select
+              id="prod-categoria"
+              className="field-select"
+              value={categoria}
+              onChange={(e) => setCategoria(e.target.value)}
+            >
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+              <option value="__custom__">+ Nueva categoría...</option>
+            </select>
+          </div>
+
+          {categoria === '__custom__' && (
+            <div className="field-group">
+              <label className="field-label" htmlFor="prod-custom-cat">
+                Nombre de categoría
+              </label>
+              <input
+                id="prod-custom-cat"
+                type="text"
+                className="field-input"
+                value={customCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+                placeholder="Ej. Entradas, Botellas..."
+                maxLength={32}
+              />
+            </div>
+          )}
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="prod-precio">
+              Precio en USD ($)
+            </label>
+            <input
+              id="prod-precio"
+              type="text"
+              inputMode="decimal"
+              className="field-input tabular"
+              value={precioRaw}
+              onChange={(e) => {
+                setPrecioRaw(e.target.value);
+                setFormError('');
+              }}
+              placeholder="Ej. 2.50"
+            />
+            {Number.isFinite(parsedPrice) && parsedPrice >= 0 && (
+              <span className="field-hint tabular">
+                BCV: {formatBs(usdToBs(parsedPrice, bcvRate))}
+              </span>
+            )}
+          </div>
+
+          <div className="form-row-2">
+            <div className="field-group">
+              <label className="field-label" htmlFor="prod-stock">
+                Stock actual
+              </label>
+              <input
+                id="prod-stock"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                className="field-input tabular"
+                value={stockRaw}
+                onChange={(e) => setStockRaw(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="prod-stock-min">
+                Stock mínimo
+              </label>
+              <input
+                id="prod-stock-min"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                className="field-input tabular"
+                value={minStockRaw}
+                onChange={(e) => setMinStockRaw(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {formError && <div className="field-error">{formError}</div>}
+
+          <div className="form-row-2">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setFormOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button type="submit" id="btn-save-product" className="btn btn-primary">
+              {editingId ? 'Guardar cambios' : 'Crear producto'}
+            </button>
+          </div>
+
+          {editingId && (
+            <div style={{ paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  id="btn-delete-product"
+                  className="btn btn-danger btn-block"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <IconTrash size={17} />
+                  <span>Eliminar producto</span>
+                </button>
+              ) : (
+                <div className="form-row-2">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    No eliminar
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-confirm-delete-product"
+                    className="btn btn-danger-solid"
+                    onClick={() => {
+                      onDeleteProduct(editingId);
+                      setFormOpen(false);
+                    }}
+                  >
+                    Confirmar eliminar
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </form>
+      </BottomSheet>
+    </div>
+  );
+}

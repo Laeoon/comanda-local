@@ -1,0 +1,332 @@
+import type {
+  ClosedTab,
+  PaymentAllocation,
+  PaymentChannelConfig,
+  PaymentChannelId,
+  ShiftCashFund,
+} from '../types.ts';
+import { CANONICAL_PAYMENT_CHANNELS } from '../types.ts';
+import { bsToUsd, formatBs, formatRate, formatUsd, round2, usdToBs } from '../utils/format.ts';
+
+export interface ChannelClosureRow {
+  channelId: PaymentChannelId;
+  label: string;
+  nativeCurrency: 'USD' | 'BS';
+  enabled: boolean;
+  count: number;
+  totalUsd: number;
+  totalBs: number;
+}
+
+export interface ClosureSummary {
+  cashFund: ShiftCashFund;
+  channelRows: ChannelClosureRow[];
+  totalCobrado: {
+    usd: number;
+    bs: number;
+    count: number;
+  };
+  deuda: {
+    usd: number;
+    bs: number;
+    count: number;
+    tabs: ClosedTab[];
+  };
+  totalVentas: {
+    usd: number;
+    bs: number;
+    count: number;
+  };
+  propinas: {
+    usd: number;
+    bs: number;
+    count: number;
+  };
+  distinctRates: number[];
+  totalUnits: number;
+  avgTicketUsd: number;
+}
+
+export interface MixedBalanceResult {
+  allocatedUsd: number;
+  allocatedBs: number;
+  remainingUsd: number;
+  remainingBs: number;
+  isBalanced: boolean;
+  isOverpaid: boolean;
+}
+
+export function buildAllocationFromNativeAmount(
+  channel: PaymentChannelConfig,
+  nativeAmount: number,
+  bcvRate: number,
+): PaymentAllocation {
+  const safe = Math.max(0, round2(nativeAmount));
+  if (channel.nativeCurrency === 'USD') {
+    return {
+      channelId: channel.id,
+      amountUsd: safe,
+      amountBs: usdToBs(safe, bcvRate),
+      labelSnapshot: channel.label,
+    };
+  }
+  return {
+    channelId: channel.id,
+    amountUsd: bsToUsd(safe, bcvRate),
+    amountBs: safe,
+    labelSnapshot: channel.label,
+  };
+}
+
+export function evaluateMixedPaymentBalance(
+  allocations: ReadonlyArray<PaymentAllocation>,
+  targetUsd: number,
+  targetBs: number,
+  bcvRate: number,
+): MixedBalanceResult {
+  const validAllocations = allocations.filter((a) => a.amountUsd > 0 || a.amountBs > 0);
+  const allocatedUsd = round2(validAllocations.reduce((sum, a) => sum + a.amountUsd, 0));
+  const allocatedBs = round2(validAllocations.reduce((sum, a) => sum + a.amountBs, 0));
+  const remainingUsd = round2(targetUsd - allocatedUsd);
+  const remainingBs = round2(targetBs - allocatedBs);
+
+  // Allow tiny 1-cent USD / proportional Bs rounding tolerance when mixing USD and Bs inputs
+  const bsTolerance = Math.max(0.1, round2(0.015 * Math.max(1, bcvRate)));
+  const isBalanced =
+    validAllocations.length > 0 &&
+    Math.abs(remainingUsd) <= 0.01 &&
+    Math.abs(remainingBs) <= bsTolerance;
+  const isOverpaid = !isBalanced && (remainingUsd < -0.01 || remainingBs < -bsTolerance);
+
+  return {
+    allocatedUsd,
+    allocatedBs,
+    remainingUsd,
+    remainingBs,
+    isBalanced,
+    isOverpaid,
+  };
+}
+
+/**
+ * Normalizes a balanced set of payment allocations so the sum equals targetUsd and targetBs
+ * to the exact cent without leaving 1-cent rounding drift in the accounting table.
+ */
+export function normalizeBalancedAllocations(
+  allocations: ReadonlyArray<PaymentAllocation>,
+  targetUsd: number,
+  targetBs: number,
+): PaymentAllocation[] {
+  const nonZero = allocations
+    .filter((a) => a.amountUsd > 0 || a.amountBs > 0)
+    .map((a) => ({
+      ...a,
+      amountUsd: round2(a.amountUsd),
+      amountBs: round2(a.amountBs),
+    }));
+
+  if (nonZero.length === 0) return [];
+
+  if (nonZero.length === 1) {
+    return [
+      {
+        ...nonZero[0],
+        amountUsd: round2(targetUsd),
+        amountBs: round2(targetBs),
+      },
+    ];
+  }
+
+  const prefixUsd = round2(nonZero.slice(0, -1).reduce((s, a) => s + a.amountUsd, 0));
+  const prefixBs = round2(nonZero.slice(0, -1).reduce((s, a) => s + a.amountBs, 0));
+  const last = nonZero[nonZero.length - 1];
+  const adjustedUsd = Math.max(0, round2(targetUsd - prefixUsd));
+  const adjustedBs = Math.max(0, round2(targetBs - prefixBs));
+
+  return [
+    ...nonZero.slice(0, -1),
+    {
+      ...last,
+      amountUsd: adjustedUsd,
+      amountBs: adjustedBs,
+    },
+  ];
+}
+
+/**
+ * Computes the exact business cash closure summary:
+ * - Fondo Caja is strictly informational (excluded from Total Cobrado & Total Ventas)
+ * - 9 canonical payment channels sum into Total Cobrado
+ * - Unpaid debt tabs sum into Deuda
+ * - Total Ventas = Total Cobrado + Deuda
+ * - Propinas are completely separate and NEVER added to Total Cobrado or Total Ventas
+ */
+export function computeClosureSummary(
+  closedTabs: ReadonlyArray<ClosedTab>,
+  channels: ReadonlyArray<PaymentChannelConfig> = CANONICAL_PAYMENT_CHANNELS,
+  cashFund: ShiftCashFund = { usd: 11, bs: 1100 },
+): ClosureSummary {
+  const channelConfigMap = new Map(channels.map((ch) => [ch.id, ch]));
+
+  const rowMap = new Map<PaymentChannelId, ChannelClosureRow>();
+  for (const canonical of CANONICAL_PAYMENT_CHANNELS) {
+    const cfg = channelConfigMap.get(canonical.id) ?? canonical;
+    rowMap.set(canonical.id, {
+      channelId: canonical.id,
+      label: cfg.label,
+      nativeCurrency: canonical.nativeCurrency,
+      enabled: cfg.enabled,
+      count: 0,
+      totalUsd: 0,
+      totalBs: 0,
+    });
+  }
+
+  let paidCount = 0;
+  let debtUsd = 0;
+  let debtBs = 0;
+  const debtTabs: ClosedTab[] = [];
+
+  let tipUsd = 0;
+  let tipBs = 0;
+  let tipCount = 0;
+
+  let totalUnits = 0;
+  const rateSet = new Set<number>();
+
+  for (const tab of closedTabs) {
+    rateSet.add(tab.bcvRateSnapshot);
+    for (const item of tab.items) {
+      totalUnits += item.cantidad;
+    }
+
+    if (tab.tipUsd > 0 || tab.tipBs > 0) {
+      tipUsd = round2(tipUsd + tab.tipUsd);
+      tipBs = round2(tipBs + tab.tipBs);
+      tipCount += 1;
+    }
+
+    if (tab.status === 'debt') {
+      debtUsd = round2(debtUsd + tab.totalUsd);
+      debtBs = round2(debtBs + tab.totalBs);
+      debtTabs.push(tab);
+      continue;
+    }
+
+    paidCount += 1;
+    const touchedChannels = new Set<PaymentChannelId>();
+    for (const payment of tab.payments) {
+      const row = rowMap.get(payment.channelId);
+      if (!row) continue;
+      row.totalUsd = round2(row.totalUsd + payment.amountUsd);
+      row.totalBs = round2(row.totalBs + payment.amountBs);
+      touchedChannels.add(payment.channelId);
+    }
+    for (const chId of touchedChannels) {
+      const row = rowMap.get(chId);
+      if (row) row.count += 1;
+    }
+  }
+
+  const channelRows = CANONICAL_PAYMENT_CHANNELS.map((c) => rowMap.get(c.id)!);
+
+  const totalCobradoUsd = round2(channelRows.reduce((sum, r) => sum + r.totalUsd, 0));
+  const totalCobradoBs = round2(channelRows.reduce((sum, r) => sum + r.totalBs, 0));
+
+  const totalVentasUsd = round2(totalCobradoUsd + debtUsd);
+  const totalVentasBs = round2(totalCobradoBs + debtBs);
+  const totalVentasCount = paidCount + debtTabs.length;
+
+  const avgTicketUsd = totalVentasCount > 0 ? round2(totalVentasUsd / totalVentasCount) : 0;
+
+  return {
+    cashFund: {
+      usd: round2(Math.max(0, cashFund.usd)),
+      bs: round2(Math.max(0, cashFund.bs)),
+    },
+    channelRows,
+    totalCobrado: {
+      usd: totalCobradoUsd,
+      bs: totalCobradoBs,
+      count: paidCount,
+    },
+    deuda: {
+      usd: debtUsd,
+      bs: debtBs,
+      count: debtTabs.length,
+      tabs: debtTabs,
+    },
+    totalVentas: {
+      usd: totalVentasUsd,
+      bs: totalVentasBs,
+      count: totalVentasCount,
+    },
+    propinas: {
+      usd: tipUsd,
+      bs: tipBs,
+      count: tipCount,
+    },
+    distinctRates: Array.from(rateSet),
+    totalUnits,
+    avgTicketUsd,
+  };
+}
+
+export interface WhatsAppClosureOptions {
+  businessName: string;
+  periodLabel: string;
+  currentBcvRate: number;
+  summary: ClosureSummary;
+}
+
+export function formatWhatsAppClosureText({
+  businessName,
+  periodLabel,
+  currentBcvRate,
+  summary,
+}: WhatsAppClosureOptions): string {
+  const lines: string[] = [];
+  lines.push(`*CIERRE DE CAJA — ${businessName}*`);
+  lines.push(`Periodo: ${periodLabel}`);
+  lines.push(`Tasa BCV ref.: ${formatRate(currentBcvRate)} Bs/$`);
+  lines.push('');
+  lines.push(
+    `*Fondo Caja:* ${formatUsd(summary.cashFund.usd)} / ${formatBs(summary.cashFund.bs)}`,
+  );
+  lines.push('_(Fondo inicial aparte, no suma a ventas)_');
+  lines.push('');
+  lines.push('*Canales con movimiento:*');
+
+  const activeRows = summary.channelRows.filter((r) => r.totalUsd > 0 || r.totalBs > 0);
+  if (activeRows.length === 0) {
+    lines.push('• Sin cobros registrados');
+  } else {
+    for (const row of activeRows) {
+      lines.push(`• ${row.label}: ${formatUsd(row.totalUsd)} | ${formatBs(row.totalBs)}`);
+    }
+  }
+
+  lines.push('');
+  lines.push(
+    `*Total Cobrado:* ${formatUsd(summary.totalCobrado.usd)} | ${formatBs(summary.totalCobrado.bs)}`,
+  );
+  lines.push(
+    `*Deuda:* ${formatUsd(summary.deuda.usd)} | ${formatBs(summary.deuda.bs)}${
+      summary.deuda.count > 0 ? ` (${summary.deuda.count})` : ''
+    }`,
+  );
+  if (summary.deuda.tabs.length > 0) {
+    for (const debt of summary.deuda.tabs) {
+      lines.push(`  - ${debt.nombre}: ${formatUsd(debt.totalUsd)} (${formatBs(debt.totalBs)})`);
+    }
+  }
+  lines.push(
+    `*Total Ventas:* ${formatUsd(summary.totalVentas.usd)} | ${formatBs(summary.totalVentas.bs)}`,
+  );
+  lines.push('');
+  lines.push(
+    `*Propinas (aparte):* ${formatUsd(summary.propinas.usd)} | ${formatBs(summary.propinas.bs)}`,
+  );
+
+  return lines.join('\n');
+}

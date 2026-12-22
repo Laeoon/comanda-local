@@ -1,0 +1,690 @@
+import { useMemo, useState } from 'react';
+import { BottomSheet } from '../components/BottomSheet';
+import {
+  IconCheck,
+  IconChevronDown,
+  IconCopy,
+  IconDownload,
+  IconInfo,
+  IconTrash,
+} from '../components/Icons';
+import { PaymentCollector } from '../components/PaymentCollector';
+import {
+  computeClosureSummary,
+  formatWhatsAppClosureText,
+} from '../data/accounting.ts';
+import type {
+  ClosedTab,
+  PaymentAllocation,
+  PaymentChannelConfig,
+  PaymentChannelId,
+  ShiftCashFund,
+} from '../types.ts';
+import {
+  formatBs,
+  formatDayLabel,
+  formatRate,
+  formatTime,
+  formatUsd,
+  getChannelLabel,
+  getLocalDayKey,
+  parseDecimalInput,
+  round2,
+} from '../utils/format.ts';
+
+interface CajaViewProps {
+  businessName: string;
+  currentBcvRate: number;
+  closedTabs: ClosedTab[];
+  paymentChannels: PaymentChannelConfig[];
+  todayCashFund: ShiftCashFund;
+  onUpdateTodayCashFund: (dayKey: string, fund: ShiftCashFund) => void;
+  onSettleDebt: (
+    tabId: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+  ) => void;
+  onExportBackup: () => void;
+  onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
+  onClearToday: (dayKey: string) => void;
+  onClearAllHistory: () => void;
+}
+
+export function CajaView({
+  businessName,
+  currentBcvRate,
+  closedTabs,
+  paymentChannels,
+  todayCashFund,
+  onUpdateTodayCashFund,
+  onSettleDebt,
+  onExportBackup,
+  onNotify,
+  onClearToday,
+  onClearAllHistory,
+}: CajaViewProps) {
+  const [scope, setScope] = useState<'today' | 'all'>('today');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [clearSheetOpen, setClearSheetOpen] = useState(false);
+  const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
+
+  // Independent draft strings for Fondo Caja ($ and Bs never auto-convert into each other)
+  const [draftFundUsd, setDraftFundUsd] = useState<string | null>(null);
+  const [draftFundBs, setDraftFundBs] = useState<string | null>(null);
+
+  const todayKey = getLocalDayKey();
+
+  const fundUsdDisplay = draftFundUsd ?? String(todayCashFund.usd);
+  const fundBsDisplay = draftFundBs ?? String(todayCashFund.bs);
+
+  const visibleTabs = useMemo(() => {
+    const filtered =
+      scope === 'today' ? closedTabs.filter((t) => t.dayKey === todayKey) : closedTabs;
+    return [...filtered].sort(
+      (a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime(),
+    );
+  }, [closedTabs, scope, todayKey]);
+
+  const summary = useMemo(
+    () => computeClosureSummary(visibleTabs, paymentChannels, todayCashFund),
+    [visibleTabs, paymentChannels, todayCashFund],
+  );
+
+  // Display enabled channels PLUS any disabled channel that has movement in the selected period
+  const visibleChannelRows = useMemo(
+    () => summary.channelRows.filter((row) => row.enabled || row.totalUsd > 0 || row.totalBs > 0),
+    [summary.channelRows],
+  );
+
+  const handleFundUsdChange = (raw: string) => {
+    setDraftFundUsd(raw);
+    const parsed = parseDecimalInput(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      onUpdateTodayCashFund(todayKey, {
+        usd: round2(parsed),
+        bs: todayCashFund.bs,
+      });
+    } else if (raw.trim() === '') {
+      onUpdateTodayCashFund(todayKey, {
+        usd: 0,
+        bs: todayCashFund.bs,
+      });
+    }
+  };
+
+  const handleFundBsChange = (raw: string) => {
+    setDraftFundBs(raw);
+    const parsed = parseDecimalInput(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      onUpdateTodayCashFund(todayKey, {
+        usd: todayCashFund.usd,
+        bs: round2(parsed),
+      });
+    } else if (raw.trim() === '') {
+      onUpdateTodayCashFund(todayKey, {
+        usd: todayCashFund.usd,
+        bs: 0,
+      });
+    }
+  };
+
+  const handleCopyWhatsApp = async () => {
+    const text = formatWhatsAppClosureText({
+      businessName,
+      periodLabel:
+        scope === 'today' ? `Hoy (${formatDayLabel(todayKey)})` : 'Historial completo',
+      currentBcvRate,
+      summary,
+    });
+
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        onNotify('Cierre copiado para WhatsApp.', 'success');
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+      onNotify('Cierre copiado para WhatsApp.', 'success');
+    } catch {
+      onNotify('No se pudo copiar automáticamente.', 'warn');
+    }
+  };
+
+  return (
+    <div className="view-section">
+      <div className="section-header">
+        <h2 className="section-title">Caja</h2>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={onExportBackup}
+          aria-label="Exportar respaldo"
+        >
+          <IconDownload size={16} />
+          <span>Exportar</span>
+        </button>
+      </div>
+
+      {/* Period Toggle */}
+      <div className="segmented" role="tablist" aria-label="Periodo de caja">
+        <button
+          type="button"
+          role="tab"
+          id="caja-scope-today"
+          aria-selected={scope === 'today'}
+          className={`segmented-btn ${scope === 'today' ? 'active' : ''}`}
+          onClick={() => setScope('today')}
+        >
+          Hoy ({formatDayLabel(todayKey)})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="caja-scope-all"
+          aria-selected={scope === 'all'}
+          className={`segmented-btn ${scope === 'all' ? 'active' : ''}`}
+          onClick={() => setScope('all')}
+        >
+          Historial ({closedTabs.length})
+        </button>
+      </div>
+
+      {/* Collapsible accounting guide for managers */}
+      <details className="guide-details" id="caja-accounting-guide">
+        <summary className="guide-summary">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <IconInfo size={16} />
+            <span>¿Cómo se calcula este cuadro?</span>
+          </span>
+          <IconChevronDown size={16} />
+        </summary>
+        <div className="guide-content">
+          <span>
+            • <strong>Fondo Caja:</strong> efectivo inicial en gaveta ($ y Bs). No suma a ventas.
+          </span>
+          <span>
+            • <strong>Total Cobrado:</strong> suma de los 9 canales de pago.
+          </span>
+          <span>
+            • <strong>Total Ventas:</strong> Total Cobrado + Deuda.
+          </span>
+          <span>
+            • <strong>Propinas:</strong> se llevan aparte y no suman a ventas.
+          </span>
+          <span>
+            • <strong>Tasa BCV:</strong> cada cuenta conserva la tasa del momento en que cerró.
+          </span>
+        </div>
+      </details>
+
+      {/* EXACT BUSINESS CLOSURE CARD */}
+      <section className="closure-card" id="caja-closure-card" aria-label="Cuadro de cierre de caja">
+        {/* 1. Fondo Caja Editable Header (Independent $ and Bs fields) */}
+        <div className="fondo-caja-bar">
+          <div className="fondo-caja-head">
+            <div className="fondo-caja-title">
+              <span>Fondo Caja</span>
+            </div>
+            <span className="tabular" style={{ fontSize: '0.78rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+              {formatUsd(summary.cashFund.usd)} / {formatBs(summary.cashFund.bs)}
+            </span>
+          </div>
+
+          <div className="fondo-inputs-row">
+            <label className="fondo-input-box" htmlFor="fondo-caja-usd">
+              <span className="fondo-input-prefix">USD $</span>
+              <input
+                id="fondo-caja-usd"
+                type="text"
+                inputMode="decimal"
+                className="fondo-input-field"
+                value={fundUsdDisplay}
+                onChange={(e) => handleFundUsdChange(e.target.value)}
+                onBlur={() => setDraftFundUsd(null)}
+                aria-label="Fondo Caja en dólares"
+              />
+            </label>
+            <label className="fondo-input-box" htmlFor="fondo-caja-bs">
+              <span className="fondo-input-prefix">Bs</span>
+              <input
+                id="fondo-caja-bs"
+                type="text"
+                inputMode="decimal"
+                className="fondo-input-field"
+                value={fundBsDisplay}
+                onChange={(e) => handleFundBsChange(e.target.value)}
+                onBlur={() => setDraftFundBs(null)}
+                aria-label="Fondo Caja en bolívares"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* 2. Double-Column Table: Concepto | Totales $ | Total Bs. */}
+        <table className="closure-table" id="caja-closure-table">
+          <thead>
+            <tr>
+              <th>Concepto</th>
+              <th className="num-col">Totales $</th>
+              <th className="num-col">Total Bs.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleChannelRows.map((row) => {
+              const isZero = row.totalUsd === 0 && row.totalBs === 0;
+              return (
+                <tr
+                  key={row.channelId}
+                  id={`closure-row-${row.channelId}`}
+                  className={`${isZero ? 'is-zero' : ''} ${
+                    row.nativeCurrency === 'USD' ? 'channel-usd' : ''
+                  }`}
+                >
+                  <td className="concept-col">
+                    {row.label}
+                    {row.nativeCurrency === 'USD' && (
+                      <span className="channel-tag-mini">USD</span>
+                    )}
+                  </td>
+                  <td className="num-col closure-num">{formatUsd(row.totalUsd)}</td>
+                  <td className="num-col closure-num">{formatBs(row.totalBs)}</td>
+                </tr>
+              );
+            })}
+
+            {/* Total Cobrado */}
+            <tr className="row-cobrado" id="closure-row-total-cobrado">
+              <td className="concept-col">Total Cobrado</td>
+              <td className="num-col closure-num" id="caja-total-cobrado-usd">
+                {formatUsd(summary.totalCobrado.usd)}
+              </td>
+              <td className="num-col closure-num" id="caja-total-cobrado-bs">
+                {formatBs(summary.totalCobrado.bs)}
+              </td>
+            </tr>
+
+            {/* Deuda */}
+            <tr
+              className={`row-deuda ${summary.deuda.count > 0 ? 'has-debt' : ''}`}
+              id="closure-row-deuda"
+            >
+              <td className="concept-col">
+                Deuda {summary.deuda.count > 0 ? `(${summary.deuda.count})` : ''}
+              </td>
+              <td className="num-col closure-num" id="caja-deuda-usd">
+                {formatUsd(summary.deuda.usd)}
+              </td>
+              <td className="num-col closure-num" id="caja-deuda-bs">
+                {formatBs(summary.deuda.bs)}
+              </td>
+            </tr>
+
+            {/* Total Ventas = Total Cobrado + Deuda */}
+            <tr className="row-ventas" id="closure-row-total-ventas">
+              <td className="concept-col">Total Ventas</td>
+              <td className="num-col closure-num usd-val" id="caja-total-ventas-usd">
+                {formatUsd(summary.totalVentas.usd)}
+              </td>
+              <td className="num-col closure-num bs-val" id="caja-total-ventas-bs">
+                {formatBs(summary.totalVentas.bs)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      {/* 3. Propinas Block (Strictly separate below Total Ventas) */}
+      <section className="propinas-block" id="caja-propinas-block" aria-label="Propinas">
+        <div>
+          <div style={{ fontWeight: 800, fontSize: '0.94rem' }}>Propinas</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            Aparte ({summary.propinas.count})
+          </div>
+        </div>
+        <div className="propinas-values">
+          <strong id="caja-propinas-usd" style={{ fontSize: '1rem', color: 'var(--accent-strong)' }}>
+            {formatUsd(summary.propinas.usd)}
+          </strong>
+          <span id="caja-propinas-bs" style={{ fontSize: '0.86rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+            {formatBs(summary.propinas.bs)}
+          </span>
+        </div>
+      </section>
+
+      {/* Copy for WhatsApp Button */}
+      <button
+        type="button"
+        id="btn-copy-whatsapp"
+        className="btn btn-lagoon btn-block"
+        onClick={handleCopyWhatsApp}
+      >
+        <IconCopy size={18} />
+        <span>Copiar cierre para WhatsApp</span>
+      </button>
+
+      {/* Pending Debts Section (with Cobrar / Liquidar deuda button) */}
+      {summary.deuda.tabs.length > 0 && (
+        <section aria-label="Deudas pendientes">
+          <div className="section-header" style={{ marginBottom: 8 }}>
+            <h3 className="section-title" style={{ fontSize: '0.94rem', color: 'var(--accent-strong)' }}>
+              Deudas pendientes ({summary.deuda.tabs.length})
+            </h3>
+          </div>
+          <div className="order-lines" id="caja-debts-list">
+            {summary.deuda.tabs.map((debt) => (
+              <article key={debt.id} className="debt-card" id={`debt-card-${debt.id}`}>
+                <div className="debt-card-top">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.96rem' }}>{debt.nombre}</strong>
+                      <span className="status-pill debt">Deuda</span>
+                    </div>
+                    <div
+                      className="tabular"
+                      style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                    >
+                      {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)} · BCV Bs{' '}
+                      {formatRate(debt.bcvRateSnapshot)}
+                    </div>
+                    {debt.debtNote && (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                        {debt.debtNote}
+                      </div>
+                    )}
+                  </div>
+                  <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--accent-strong)' }}>
+                      {formatUsd(debt.totalUsd)}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--lagoon-strong)' }}>
+                      {formatBs(debt.totalBs)}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+                </div>
+
+                <button
+                  type="button"
+                  id={`btn-settle-debt-${debt.id}`}
+                  className="btn btn-sm btn-primary btn-block"
+                  onClick={() => setSettlingDebtTab(debt)}
+                >
+                  <IconCheck size={17} />
+                  <span>Cobrar / Liquidar deuda</span>
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Closed Tabs History List */}
+      <section aria-label="Cuentas cerradas">
+        <div className="section-header" style={{ marginBottom: 8 }}>
+          <h3 className="section-title" style={{ fontSize: '0.94rem' }}>
+            Cuentas cerradas ({visibleTabs.length})
+          </h3>
+          {visibleTabs.length > 0 && (
+            <button
+              type="button"
+              id="btn-open-clear-caja"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setClearSheetOpen(true)}
+              style={{ color: 'var(--danger-text)' }}
+            >
+              <IconTrash size={15} />
+              <span>Limpiar</span>
+            </button>
+          )}
+        </div>
+
+        {visibleTabs.length === 0 ? (
+          <div className="empty-state">
+            <h4 className="empty-state-title">
+              {scope === 'today' ? 'Sin cobros hoy' : 'Sin historial'}
+            </h4>
+          </div>
+        ) : (
+          <div className="order-lines" id="caja-closed-list">
+            {visibleTabs.map((tab) => {
+              const isExpanded = expandedId === tab.id;
+              const paymentSummaryLabel =
+                tab.status === 'debt'
+                  ? 'Deuda'
+                  : tab.payments.length > 1
+                    ? `Mixto (${tab.payments.length})`
+                    : tab.payments[0]
+                      ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
+                      : 'Cobrado';
+
+              return (
+                <article key={tab.id} className="closed-card" id={`closed-tab-${tab.id}`}>
+                  <button
+                    type="button"
+                    className="closed-card-trigger"
+                    onClick={() => setExpandedId(isExpanded ? null : tab.id)}
+                    aria-expanded={isExpanded}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.95rem' }}>{tab.nombre}</strong>
+                        <span
+                          className={`status-pill ${tab.status === 'debt' ? 'debt' : 'ok'}`}
+                        >
+                          {paymentSummaryLabel}
+                        </span>
+                        {tab.tipUsd > 0 && (
+                          <span className="status-pill neutral tabular">
+                            +{formatUsd(tab.tipUsd)} propina
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="tabular"
+                        style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}
+                      >
+                        {scope === 'all' ? `${formatDayLabel(tab.dayKey)} · ` : ''}
+                        {formatTime(tab.closedAt)} · BCV Bs {formatRate(tab.bcvRateSnapshot)}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexShrink: 0 }}>
+                      <div className="tabular" style={{ textAlign: 'right' }}>
+                        <div style={{ fontSize: '0.96rem', fontWeight: 800 }}>
+                          {formatUsd(tab.totalUsd)}
+                        </div>
+                        <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+                          {formatBs(tab.totalBs)}
+                        </div>
+                      </div>
+                      <IconChevronDown
+                        size={17}
+                        style={{
+                          color: 'var(--text-muted)',
+                          transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                          transition: 'transform 0.15s ease',
+                        }}
+                      />
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="closed-card-body tabular">
+                      {tab.items.map((item, idx) => (
+                        <div key={`${tab.id}_${item.productId}_${idx}`} className="closed-line">
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            <strong style={{ color: 'var(--text-primary)' }}>{item.cantidad}×</strong>{' '}
+                            {item.nombre}
+                          </span>
+                          <span style={{ textAlign: 'right', flexShrink: 0 }}>
+                            <strong>{formatUsd(item.subtotalUsd)}</strong>{' '}
+                            <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                              ({formatBs(item.subtotalBs)})
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+
+                      {tab.status === 'paid' && tab.payments.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 6,
+                            paddingTop: 8,
+                            borderTop: '1px dashed var(--border-default)',
+                            fontSize: '0.78rem',
+                            color: 'var(--text-secondary)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                          }}
+                        >
+                          <strong style={{ color: 'var(--lagoon-strong)' }}>Pagos:</strong>
+                          {tab.payments.map((p, idx) => (
+                            <div
+                              key={`${tab.id}_pay_${p.channelId}_${idx}`}
+                              style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
+                            >
+                              <span>
+                                {p.labelSnapshot ?? getChannelLabel(p.channelId, paymentChannels)}
+                              </span>
+                              <span>
+                                {formatUsd(p.amountUsd)} · {formatBs(p.amountBs)}
+                              </span>
+                            </div>
+                          ))}
+                          {tab.tipUsd > 0 && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                color: 'var(--accent-strong)',
+                              }}
+                            >
+                              <span>Propina</span>
+                              <span>
+                                {formatUsd(tab.tipUsd)} · {formatBs(tab.tipBs)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Settle Debt Bottom Sheet */}
+      <BottomSheet
+        open={Boolean(settlingDebtTab)}
+        title={`Liquidar deuda · ${settlingDebtTab?.nombre ?? ''}`}
+        onClose={() => setSettlingDebtTab(null)}
+        id="settle-debt-sheet"
+      >
+        {settlingDebtTab && (
+          <div className="form-stack">
+            <div className="card-elevated tabular" style={{ textAlign: 'center', padding: '14px 12px' }}>
+              <div className="checkout-label">Monto pendiente</div>
+              <div style={{ fontSize: '1.9rem', fontWeight: 900, lineHeight: 1.15, marginTop: 3 }}>
+                {formatUsd(settlingDebtTab.totalUsd)}
+              </div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--lagoon-strong)', marginTop: 2 }}>
+                {formatBs(settlingDebtTab.totalBs)}
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 6 }}>
+                Tasa BCV: <strong>Bs {formatRate(settlingDebtTab.bcvRateSnapshot)}</strong>
+              </div>
+            </div>
+
+            <PaymentCollector
+              key={settlingDebtTab.id}
+              channels={paymentChannels}
+              totalUsd={settlingDebtTab.totalUsd}
+              totalBs={settlingDebtTab.totalBs}
+              bcvRate={settlingDebtTab.bcvRateSnapshot}
+              allowDebt={false}
+              confirmPaidLabel="Liquidar deuda"
+              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId) => {
+                onSettleDebt(settlingDebtTab.id, payments, tipUsd, tipBs, tipChannelId);
+                setSettlingDebtTab(null);
+              }}
+            />
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Clear Shift / History Confirmation Sheet */}
+      <BottomSheet
+        open={clearSheetOpen}
+        title="Limpiar caja"
+        onClose={() => setClearSheetOpen(false)}
+        id="clear-caja-sheet"
+      >
+        <div className="form-stack">
+          <div className="banner warn">
+            <span>Esta acción no se puede deshacer.</span>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-block"
+            onClick={onExportBackup}
+          >
+            <IconDownload size={18} />
+            <span>Exportar respaldo</span>
+          </button>
+
+          {scope === 'today' ? (
+            <button
+              type="button"
+              id="btn-confirm-clear-today"
+              className="btn btn-danger btn-block"
+              onClick={() => {
+                onClearToday(todayKey);
+                setClearSheetOpen(false);
+              }}
+            >
+              <IconTrash size={17} />
+              <span>Borrar cobros de hoy ({visibleTabs.length})</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              id="btn-confirm-clear-all"
+              className="btn btn-danger-solid btn-block"
+              onClick={() => {
+                onClearAllHistory();
+                setClearSheetOpen(false);
+              }}
+            >
+              <IconTrash size={17} />
+              <span>Borrar historial ({closedTabs.length})</span>
+            </button>
+          )}
+        </div>
+      </BottomSheet>
+    </div>
+  );
+}

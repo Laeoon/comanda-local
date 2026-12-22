@@ -1,0 +1,716 @@
+import type {
+  AppState,
+  ClosedTab,
+  ClosedTabItem,
+  ClosedTabStatus,
+  OpenTab,
+  PaymentAllocation,
+  PaymentChannelConfig,
+  PaymentChannelId,
+  Product,
+  ShiftCashFund,
+  TabItem,
+  ThemeMode,
+} from '../types.ts';
+import {
+  CANONICAL_PAYMENT_CHANNELS,
+  createDefaultPaymentChannels,
+  DEFAULT_CASH_FUND,
+  SCHEMA_VERSION,
+} from '../types.ts';
+import { bsToUsd, getLocalDayKey, round2, usdToBs } from '../utils/format.ts';
+import { normalizeBalancedAllocations } from './accounting.ts';
+
+export const STORAGE_KEY = 'comanda_local_db';
+
+const VALID_CHANNEL_IDS = new Set<PaymentChannelId>(
+  CANONICAL_PAYMENT_CHANNELS.map((ch) => ch.id),
+);
+
+const VALID_THEMES = new Set<ThemeMode>(['caribe_dark', 'caribe_light']);
+
+export function createSeedState(): AppState {
+  const now = new Date().toISOString();
+  const todayKey = getLocalDayKey();
+
+  const products: Product[] = [
+    {
+      id: 'prod_polar_pilsen',
+      nombre: 'Cerveza Polar Pilsen',
+      categoria: 'Cervezas',
+      precioUsd: 1.5,
+      stock: 48,
+      stockMinimo: 12,
+      usageCount: 18,
+    },
+    {
+      id: 'prod_solera_azul',
+      nombre: 'Solera Azul',
+      categoria: 'Cervezas',
+      precioUsd: 2.0,
+      stock: 30,
+      stockMinimo: 10,
+      usageCount: 14,
+    },
+    {
+      id: 'prod_zulia',
+      nombre: 'Cerveza Zulia',
+      categoria: 'Cervezas',
+      precioUsd: 1.75,
+      stock: 18,
+      stockMinimo: 8,
+      usageCount: 9,
+    },
+    {
+      id: 'prod_tequenos',
+      nombre: 'Tequeños (x6)',
+      categoria: 'Comida',
+      precioUsd: 5.0,
+      stock: 14,
+      stockMinimo: 5,
+      usageCount: 16,
+    },
+    {
+      id: 'prod_hamburguesa',
+      nombre: 'Hamburguesa Clásica',
+      categoria: 'Comida',
+      precioUsd: 7.5,
+      stock: 10,
+      stockMinimo: 4,
+      usageCount: 11,
+    },
+    {
+      id: 'prod_papas_fritas',
+      nombre: 'Papas Fritas',
+      categoria: 'Comida',
+      precioUsd: 4.0,
+      stock: 16,
+      stockMinimo: 5,
+      usageCount: 8,
+    },
+    {
+      id: 'prod_parrilla_mixta',
+      nombre: 'Parrilla Mixta',
+      categoria: 'Comida',
+      precioUsd: 14.0,
+      stock: 4,
+      stockMinimo: 4,
+      usageCount: 5,
+    },
+    {
+      id: 'prod_mojito',
+      nombre: 'Mojito Clásico',
+      categoria: 'Cocteles',
+      precioUsd: 6.0,
+      stock: 12,
+      stockMinimo: 4,
+      usageCount: 12,
+    },
+    {
+      id: 'prod_cuba_libre',
+      nombre: 'Cuba Libre',
+      categoria: 'Cocteles',
+      precioUsd: 5.5,
+      stock: 15,
+      stockMinimo: 5,
+      usageCount: 10,
+    },
+    {
+      id: 'prod_ron_linaje',
+      nombre: 'Ron Santa Teresa (Trago)',
+      categoria: 'Licores',
+      precioUsd: 4.5,
+      stock: 3,
+      stockMinimo: 5,
+      usageCount: 7,
+    },
+    {
+      id: 'prod_whisky_12',
+      nombre: 'Whisky 12 Años (Trago)',
+      categoria: 'Licores',
+      precioUsd: 8.0,
+      stock: 0,
+      stockMinimo: 3,
+      usageCount: 4,
+    },
+    {
+      id: 'prod_refresco',
+      nombre: 'Refresco Lata',
+      categoria: 'Sin Alcohol',
+      precioUsd: 1.5,
+      stock: 24,
+      stockMinimo: 8,
+      usageCount: 13,
+    },
+    {
+      id: 'prod_agua',
+      nombre: 'Agua Mineral',
+      categoria: 'Sin Alcohol',
+      precioUsd: 1.0,
+      stock: 28,
+      stockMinimo: 8,
+      usageCount: 9,
+    },
+    {
+      id: 'prod_papelon',
+      nombre: 'Papelón con Limón',
+      categoria: 'Sin Alcohol',
+      precioUsd: 2.5,
+      stock: 10,
+      stockMinimo: 4,
+      usageCount: 6,
+    },
+  ];
+
+  const openTabs: OpenTab[] = [
+    {
+      id: 'tab_mesa_1',
+      nombre: 'Mesa 1',
+      createdAt: now,
+      updatedAt: now,
+      items: [
+        {
+          productId: 'prod_polar_pilsen',
+          nombre: 'Cerveza Polar Pilsen',
+          precioUsd: 1.5,
+          cantidad: 2,
+        },
+        {
+          productId: 'prod_tequenos',
+          nombre: 'Tequeños (x6)',
+          precioUsd: 5.0,
+          cantidad: 1,
+        },
+      ],
+    },
+    {
+      id: 'tab_barra',
+      nombre: 'Barra',
+      createdAt: now,
+      updatedAt: now,
+      items: [],
+    },
+  ];
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: now,
+    settings: {
+      bcvRate: 52.4,
+      bcvUpdatedAt: now,
+      businessName: 'Comanda Local',
+      theme: 'caribe_dark',
+      paymentChannels: createDefaultPaymentChannels(),
+      defaultCashFund: { ...DEFAULT_CASH_FUND },
+    },
+    products,
+    openTabs,
+    closedTabs: [],
+    cashFundsByDay: {
+      [todayKey]: { ...DEFAULT_CASH_FUND },
+    },
+    activeTabId: openTabs[0].id,
+  };
+}
+
+export function createEmptyState(
+  bcvRate = 52.4,
+  businessName = 'Comanda Local',
+  theme: ThemeMode = 'caribe_dark',
+): AppState {
+  const now = new Date().toISOString();
+  const todayKey = getLocalDayKey();
+  const initialTab: OpenTab = {
+    id: 'tab_mesa_1',
+    nombre: 'Mesa 1',
+    createdAt: now,
+    updatedAt: now,
+    items: [],
+  };
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: now,
+    settings: {
+      bcvRate: round2(bcvRate > 0 ? bcvRate : 52.4),
+      bcvUpdatedAt: now,
+      businessName: businessName.trim() || 'Comanda Local',
+      theme,
+      paymentChannels: createDefaultPaymentChannels(),
+      defaultCashFund: { ...DEFAULT_CASH_FUND },
+    },
+    products: [],
+    openTabs: [initialTab],
+    closedTabs: [],
+    cashFundsByDay: {
+      [todayKey]: { ...DEFAULT_CASH_FUND },
+    },
+    activeTabId: initialTab.id,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sanitizeNumber(value: unknown, fallback: number, min = 0): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, value);
+}
+
+function sanitizeProduct(raw: unknown, index: number): Product | null {
+  if (!isRecord(raw)) return null;
+  const nombre = typeof raw.nombre === 'string' ? raw.nombre.trim() : '';
+  if (!nombre) return null;
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `prod_imp_${index}`;
+  const categoria =
+    typeof raw.categoria === 'string' && raw.categoria.trim() ? raw.categoria.trim() : 'Otros';
+  return {
+    id,
+    nombre,
+    categoria,
+    precioUsd: round2(sanitizeNumber(raw.precioUsd, 0, 0)),
+    stock: Math.floor(sanitizeNumber(raw.stock, 0, 0)),
+    stockMinimo: Math.floor(sanitizeNumber(raw.stockMinimo, 0, 0)),
+    usageCount: Math.floor(sanitizeNumber(raw.usageCount, 0, 0)),
+  };
+}
+
+function sanitizeTabItem(raw: unknown): TabItem | null {
+  if (!isRecord(raw)) return null;
+  const productId = typeof raw.productId === 'string' ? raw.productId.trim() : '';
+  const nombre = typeof raw.nombre === 'string' ? raw.nombre.trim() : '';
+  const cantidad = Math.floor(sanitizeNumber(raw.cantidad, 0, 0));
+  if (!productId || !nombre || cantidad <= 0) return null;
+  return {
+    productId,
+    nombre,
+    precioUsd: round2(sanitizeNumber(raw.precioUsd, 0, 0)),
+    cantidad,
+  };
+}
+
+function sanitizeOpenTab(raw: unknown, index: number): OpenTab | null {
+  if (!isRecord(raw)) return null;
+  const nombre = typeof raw.nombre === 'string' ? raw.nombre.trim() : '';
+  if (!nombre) return null;
+  const now = new Date().toISOString();
+  const items = Array.isArray(raw.items)
+    ? raw.items.map(sanitizeTabItem).filter((item): item is TabItem => item !== null)
+    : [];
+  const draftItems = Array.isArray(raw.draftItems)
+    ? raw.draftItems.map(sanitizeTabItem).filter((item): item is TabItem => item !== null)
+    : [];
+
+  return {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `tab_imp_${index}`,
+    nombre,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
+    items,
+    ...(draftItems.length > 0 ? { draftItems } : {}),
+  };
+}
+
+function sanitizeClosedItem(raw: unknown): ClosedTabItem | null {
+  if (!isRecord(raw)) return null;
+  const productId = typeof raw.productId === 'string' ? raw.productId : 'unknown';
+  const nombre = typeof raw.nombre === 'string' ? raw.nombre.trim() : '';
+  const cantidad = Math.floor(sanitizeNumber(raw.cantidad, 0, 0));
+  if (!nombre || cantidad <= 0) return null;
+  const precioUnitarioUsd = round2(sanitizeNumber(raw.precioUnitarioUsd, 0, 0));
+  const subtotalUsd = round2(sanitizeNumber(raw.subtotalUsd, precioUnitarioUsd * cantidad, 0));
+  const subtotalBs = round2(sanitizeNumber(raw.subtotalBs, 0, 0));
+  return {
+    productId,
+    nombre,
+    cantidad,
+    precioUnitarioUsd,
+    subtotalUsd,
+    subtotalBs,
+  };
+}
+
+function sanitizePaymentChannels(raw: unknown): PaymentChannelConfig[] {
+  const defaults = createDefaultPaymentChannels();
+  if (!Array.isArray(raw)) return defaults;
+
+  const customMap = new Map<PaymentChannelId, { label: string; enabled: boolean }>();
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const id = entry.id;
+    if (typeof id !== 'string' || !VALID_CHANNEL_IDS.has(id as PaymentChannelId)) continue;
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    const enabled = typeof entry.enabled === 'boolean' ? entry.enabled : true;
+    customMap.set(id as PaymentChannelId, { label, enabled });
+  }
+
+  return defaults.map((def) => {
+    const custom = customMap.get(def.id);
+    if (!custom) return def;
+    return {
+      ...def,
+      label: custom.label || def.label,
+      enabled: custom.enabled,
+    };
+  });
+}
+
+function sanitizeCashFund(raw: unknown): ShiftCashFund {
+  if (!isRecord(raw)) return { ...DEFAULT_CASH_FUND };
+  return {
+    usd: round2(sanitizeNumber(raw.usd, DEFAULT_CASH_FUND.usd, 0)),
+    bs: round2(sanitizeNumber(raw.bs, DEFAULT_CASH_FUND.bs, 0)),
+  };
+}
+
+function sanitizeCashFundsByDay(raw: unknown): Record<string, ShiftCashFund> {
+  if (!isRecord(raw)) return {};
+  const result: Record<string, ShiftCashFund> = {};
+  for (const [dayKey, value] of Object.entries(raw)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) continue;
+    result[dayKey] = sanitizeCashFund(value);
+  }
+  return result;
+}
+
+function sanitizePaymentAllocation(raw: unknown): PaymentAllocation | null {
+  if (!isRecord(raw)) return null;
+  const channelId = raw.channelId;
+  if (typeof channelId !== 'string' || !VALID_CHANNEL_IDS.has(channelId as PaymentChannelId)) {
+    return null;
+  }
+  const amountUsd = round2(sanitizeNumber(raw.amountUsd, 0, 0));
+  const amountBs = round2(sanitizeNumber(raw.amountBs, 0, 0));
+  if (amountUsd <= 0 && amountBs <= 0) return null;
+  const labelSnapshot =
+    typeof raw.labelSnapshot === 'string' && raw.labelSnapshot.trim()
+      ? raw.labelSnapshot.trim()
+      : undefined;
+  return {
+    channelId: channelId as PaymentChannelId,
+    amountUsd,
+    amountBs,
+    labelSnapshot,
+  };
+}
+
+function migrateV1ClosedTabPayments(
+  raw: Record<string, unknown>,
+  totalUsd: number,
+  totalBs: number,
+  bcvRateSnapshot: number,
+): PaymentAllocation[] {
+  const legacyMethod = typeof raw.paymentMethod === 'string' ? raw.paymentMethod : 'efectivo_usd';
+
+  if (legacyMethod === 'efectivo_usd') {
+    return [
+      {
+        channelId: 'efectivo_usd',
+        amountUsd: totalUsd,
+        amountBs: totalBs,
+        labelSnapshot: 'Efectivo $',
+      },
+    ];
+  }
+
+  if (legacyMethod === 'pago_movil') {
+    return [
+      {
+        channelId: 'vzla_personal',
+        amountUsd: totalUsd,
+        amountBs: totalBs,
+        labelSnapshot: 'Pago Móvil Bs (v1)',
+      },
+    ];
+  }
+
+  if (legacyMethod === 'punto') {
+    return [
+      {
+        channelId: 'punto_banesco',
+        amountUsd: totalUsd,
+        amountBs: totalBs,
+        labelSnapshot: 'Punto (v1)',
+      },
+    ];
+  }
+
+  if (legacyMethod === 'mixto' && isRecord(raw.mixedDetail)) {
+    const efUsd = round2(sanitizeNumber(raw.mixedDetail.efectivoUsd, 0, 0));
+    const pmBs = round2(sanitizeNumber(raw.mixedDetail.pagoMovilBs, 0, 0));
+    const ptBs = round2(sanitizeNumber(raw.mixedDetail.puntoBs, 0, 0));
+
+    const parts: PaymentAllocation[] = [];
+    if (efUsd > 0) {
+      parts.push({
+        channelId: 'efectivo_usd',
+        amountUsd: efUsd,
+        amountBs: usdToBs(efUsd, bcvRateSnapshot),
+        labelSnapshot: 'Efectivo $',
+      });
+    }
+    if (pmBs > 0) {
+      parts.push({
+        channelId: 'vzla_personal',
+        amountUsd: bsToUsd(pmBs, bcvRateSnapshot),
+        amountBs: pmBs,
+        labelSnapshot: 'Pago Móvil Bs (v1)',
+      });
+    }
+    if (ptBs > 0) {
+      parts.push({
+        channelId: 'punto_banesco',
+        amountUsd: bsToUsd(ptBs, bcvRateSnapshot),
+        amountBs: ptBs,
+        labelSnapshot: 'Punto (v1)',
+      });
+    }
+
+    if (parts.length > 0) {
+      // Scale or normalize allocations cleanly so migrated sums never violate immutable totalUsd/totalBs
+      const rawUsdSum = round2(parts.reduce((s, p) => s + p.amountUsd, 0));
+      const rawBsSum = round2(parts.reduce((s, p) => s + p.amountBs, 0));
+      if (Math.abs(rawUsdSum - totalUsd) <= 0.05 && Math.abs(rawBsSum - totalBs) <= Math.max(1, bcvRateSnapshot * 0.05)) {
+        return normalizeBalancedAllocations(parts, totalUsd, totalBs);
+      }
+      if (rawUsdSum > 0) {
+        const scaled = parts.map((p) => {
+          const ratio = p.amountUsd / rawUsdSum;
+          return {
+            ...p,
+            amountUsd: round2(totalUsd * ratio),
+            amountBs: round2(totalBs * ratio),
+          };
+        });
+        return normalizeBalancedAllocations(scaled, totalUsd, totalBs);
+      }
+    }
+  }
+
+  return [
+    {
+      channelId: 'efectivo_bs',
+      amountUsd: totalUsd,
+      amountBs: totalBs,
+      labelSnapshot: 'Cobro migrado (v1)',
+    },
+  ];
+}
+
+function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): ClosedTab | null {
+  if (!isRecord(raw)) return null;
+  const nombre = typeof raw.nombre === 'string' ? raw.nombre.trim() : '';
+  if (!nombre) return null;
+
+  const closedAt = typeof raw.closedAt === 'string' ? raw.closedAt : new Date().toISOString();
+  const parsedDate = new Date(closedAt);
+  const fallbackDay = Number.isNaN(parsedDate.getTime())
+    ? getLocalDayKey()
+    : getLocalDayKey(parsedDate);
+  const dayKey =
+    typeof raw.dayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dayKey)
+      ? raw.dayKey
+      : fallbackDay;
+
+  // Preserve exact immutable snapshot values from prior closures
+  const bcvRateSnapshot = round2(sanitizeNumber(raw.bcvRateSnapshot, 1, 0.01));
+  const items = Array.isArray(raw.items)
+    ? raw.items.map(sanitizeClosedItem).filter((item): item is ClosedTabItem => item !== null)
+    : [];
+  const totalUsd = round2(sanitizeNumber(raw.totalUsd, 0, 0));
+  const totalBs = round2(sanitizeNumber(raw.totalBs, usdToBs(totalUsd, bcvRateSnapshot), 0));
+
+  if (sourceVersion === 1) {
+    return {
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `closed_v1_${index}`,
+      nombre,
+      closedAt,
+      dayKey,
+      bcvRateSnapshot,
+      status: 'paid',
+      payments: migrateV1ClosedTabPayments(raw, totalUsd, totalBs, bcvRateSnapshot),
+      tipUsd: 0,
+      tipBs: 0,
+      totalUsd,
+      totalBs,
+      items,
+    };
+  }
+
+  const status: ClosedTabStatus = raw.status === 'debt' ? 'debt' : 'paid';
+  const parsedPayments = Array.isArray(raw.payments)
+    ? raw.payments
+        .map(sanitizePaymentAllocation)
+        .filter((p): p is PaymentAllocation => p !== null)
+    : [];
+
+  const payments =
+    status === 'debt'
+      ? []
+      : parsedPayments.length > 0
+        ? parsedPayments
+        : [
+            {
+              channelId: 'efectivo_bs' as PaymentChannelId,
+              amountUsd: totalUsd,
+              amountBs: totalBs,
+            },
+          ];
+
+  const tipUsd = round2(sanitizeNumber(raw.tipUsd, 0, 0));
+  const tipBs = round2(
+    sanitizeNumber(raw.tipBs, tipUsd > 0 ? usdToBs(tipUsd, bcvRateSnapshot) : 0, 0),
+  );
+  const tipChannelId =
+    typeof raw.tipChannelId === 'string' && VALID_CHANNEL_IDS.has(raw.tipChannelId as PaymentChannelId)
+      ? (raw.tipChannelId as PaymentChannelId)
+      : undefined;
+
+  return {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `closed_imp_${index}`,
+    nombre,
+    closedAt,
+    dayKey,
+    bcvRateSnapshot,
+    status,
+    payments,
+    tipUsd,
+    tipBs,
+    tipChannelId,
+    debtNote: typeof raw.debtNote === 'string' && raw.debtNote.trim() ? raw.debtNote.trim() : undefined,
+    settledAt: typeof raw.settledAt === 'string' ? raw.settledAt : undefined,
+    totalUsd,
+    totalBs,
+    items,
+  };
+}
+
+export type ValidationResult =
+  | { ok: true; state: AppState; migratedFromVersion?: number }
+  | { ok: false; error: string };
+
+export function validateAndMigrateState(raw: unknown): ValidationResult {
+  if (!isRecord(raw)) {
+    return { ok: false, error: 'El archivo JSON no tiene un formato de objeto válido.' };
+  }
+
+  const version = raw.schemaVersion;
+  if (typeof version !== 'number' || (version !== 1 && version !== SCHEMA_VERSION)) {
+    return {
+      ok: false,
+      error: `Versión de esquema no compatible (${String(version)}). Se esperaba v1 o v${SCHEMA_VERSION}.`,
+    };
+  }
+
+  if (!isRecord(raw.settings) || !Array.isArray(raw.products)) {
+    return {
+      ok: false,
+      error: 'Faltan secciones obligatorias (settings o products) en el respaldo.',
+    };
+  }
+
+  const now = new Date().toISOString();
+  const bcvRate = round2(sanitizeNumber(raw.settings.bcvRate, 52.4, 0.01));
+  const bcvUpdatedAt =
+    typeof raw.settings.bcvUpdatedAt === 'string' ? raw.settings.bcvUpdatedAt : now;
+  const businessName =
+    typeof raw.settings.businessName === 'string' && raw.settings.businessName.trim()
+      ? raw.settings.businessName.trim()
+      : 'Comanda Local';
+
+  const theme: ThemeMode =
+    typeof raw.settings.theme === 'string' && VALID_THEMES.has(raw.settings.theme as ThemeMode)
+      ? (raw.settings.theme as ThemeMode)
+      : 'caribe_dark';
+
+  const paymentChannels =
+    version === 2
+      ? sanitizePaymentChannels(raw.settings.paymentChannels)
+      : createDefaultPaymentChannels();
+
+  const defaultCashFund =
+    version === 2 ? sanitizeCashFund(raw.settings.defaultCashFund) : { ...DEFAULT_CASH_FUND };
+
+  const cashFundsByDay = version === 2 ? sanitizeCashFundsByDay(raw.cashFundsByDay) : {};
+
+  const products = raw.products
+    .map((p, i) => sanitizeProduct(p, i))
+    .filter((p): p is Product => p !== null);
+
+  const openTabs = Array.isArray(raw.openTabs)
+    ? raw.openTabs
+        .map((t, i) => sanitizeOpenTab(t, i))
+        .filter((t): t is OpenTab => t !== null)
+    : [];
+
+  const closedTabs = Array.isArray(raw.closedTabs)
+    ? raw.closedTabs
+        .map((c, i) => sanitizeClosedTab(c, i, version))
+        .filter((c): c is ClosedTab => c !== null)
+    : [];
+
+  const activeTabId =
+    typeof raw.activeTabId === 'string' && openTabs.some((t) => t.id === raw.activeTabId)
+      ? raw.activeTabId
+      : openTabs[0]?.id ?? null;
+
+  return {
+    ok: true,
+    migratedFromVersion: version !== SCHEMA_VERSION ? version : undefined,
+    state: {
+      schemaVersion: SCHEMA_VERSION,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
+      settings: {
+        bcvRate,
+        bcvUpdatedAt,
+        businessName,
+        theme,
+        paymentChannels,
+        defaultCashFund,
+      },
+      products,
+      openTabs,
+      closedTabs,
+      cashFundsByDay,
+      activeTabId,
+    },
+  };
+}
+
+export function loadState(): AppState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const seed = createSeedState();
+      saveState(seed);
+      return seed;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    const result = validateAndMigrateState(parsed);
+    if (result.ok) {
+      if (result.migratedFromVersion) {
+        saveState(result.state);
+      }
+      return result.state;
+    }
+    const fallback = createSeedState();
+    saveState(fallback);
+    return fallback;
+  } catch {
+    return createSeedState();
+  }
+}
+
+export function saveState(state: AppState): boolean {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function serializeBackup(state: AppState): string {
+  return JSON.stringify(state, null, 2);
+}

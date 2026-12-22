@@ -1,0 +1,541 @@
+import { useMemo, useState } from 'react';
+import { BottomSheet } from '../components/BottomSheet';
+import { IconCheck, IconPlus } from '../components/Icons';
+import { PaymentCollector } from '../components/PaymentCollector';
+import type {
+  ClosedTab,
+  OpenTab,
+  PaymentAllocation,
+  PaymentChannelConfig,
+  PaymentChannelId,
+  Product,
+} from '../types.ts';
+import {
+  formatBs,
+  formatDayLabel,
+  formatRate,
+  formatTime,
+  formatUsd,
+  getChannelLabel,
+  getLocalDayKey,
+  normalizeText,
+  round2,
+  usdToBs,
+} from '../utils/format.ts';
+
+interface MesasViewProps {
+  products: Product[];
+  openTabs: OpenTab[];
+  closedTabs: ClosedTab[];
+  bcvRate: number;
+  paymentChannels: PaymentChannelConfig[];
+  onOpenTabInComanda: (tabId: string) => void;
+  onCreateTabAndOpen: (name: string) => void;
+  onSettleDebt: (
+    tabId: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+  ) => void;
+}
+
+type StatusFilter = 'all' | 'open' | 'debt' | 'paid';
+
+const QUICK_TAB_PRESETS = ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Barra', 'Terraza', 'Para llevar'];
+
+export function MesasView({
+  products,
+  openTabs,
+  closedTabs,
+  bcvRate,
+  paymentChannels,
+  onOpenTabInComanda,
+  onCreateTabAndOpen,
+  onSettleDebt,
+}: MesasViewProps) {
+  const [filter, setFilter] = useState<StatusFilter>('all');
+  const [newTabOpen, setNewTabOpen] = useState(false);
+  const [newTabName, setNewTabName] = useState('');
+  const [expandedPaidId, setExpandedPaidId] = useState<string | null>(null);
+  const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
+
+  const todayKey = getLocalDayKey();
+
+  const productMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) map.set(p.id, p);
+    return map;
+  }, [products]);
+
+  const openCards = useMemo(() => {
+    return openTabs.map((tab) => {
+      let totalUsd = 0;
+      let units = 0;
+      for (const item of tab.items) {
+        const live = productMap.get(item.productId);
+        const unitUsd = live ? live.precioUsd : item.precioUsd;
+        totalUsd = round2(totalUsd + round2(unitUsd * item.cantidad));
+        units += item.cantidad;
+      }
+      const draftUnits = (tab.draftItems ?? []).reduce((sum, i) => sum + i.cantidad, 0);
+      return {
+        tab,
+        units,
+        draftUnits,
+        totalUsd,
+        totalBs: usdToBs(totalUsd, bcvRate),
+      };
+    });
+  }, [openTabs, productMap, bcvRate]);
+
+  // All pending debts remain visible until settled; paid tabs show today's shift
+  const debtTabs = useMemo(
+    () =>
+      closedTabs
+        .filter((t) => t.status === 'debt')
+        .sort((a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime()),
+    [closedTabs],
+  );
+
+  const paidTodayTabs = useMemo(
+    () =>
+      closedTabs
+        .filter((t) => t.status === 'paid' && t.dayKey === todayKey)
+        .sort((a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime()),
+    [closedTabs, todayKey],
+  );
+
+  const totals = useMemo(() => {
+    const openUsd = round2(openCards.reduce((s, c) => s + c.totalUsd, 0));
+    const openBs = round2(openCards.reduce((s, c) => s + c.totalBs, 0));
+    const debtUsd = round2(debtTabs.reduce((s, t) => s + t.totalUsd, 0));
+    const debtBs = round2(debtTabs.reduce((s, t) => s + t.totalBs, 0));
+    const paidUsd = round2(paidTodayTabs.reduce((s, t) => s + t.totalUsd, 0));
+    const paidBs = round2(paidTodayTabs.reduce((s, t) => s + t.totalBs, 0));
+    return {
+      openUsd,
+      openBs,
+      debtUsd,
+      debtBs,
+      paidUsd,
+      paidBs,
+      grandUsd: round2(openUsd + debtUsd + paidUsd),
+      grandBs: round2(openBs + debtBs + paidBs),
+      totalCount: openCards.length + debtTabs.length + paidTodayTabs.length,
+    };
+  }, [openCards, debtTabs, paidTodayTabs]);
+
+  const handleOpenNewTab = () => {
+    const existingNames = new Set(openTabs.map((t) => normalizeText(t.nombre)));
+    let suggested = 'Mesa 1';
+    for (let i = 1; i <= 30; i += 1) {
+      const candidate = `Mesa ${i}`;
+      if (!existingNames.has(normalizeText(candidate))) {
+        suggested = candidate;
+        break;
+      }
+    }
+    setNewTabName(suggested);
+    setNewTabOpen(true);
+  };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newTabName.trim();
+    if (!cleaned) return;
+    onCreateTabAndOpen(cleaned);
+    setNewTabOpen(false);
+    setNewTabName('');
+  };
+
+  const showOpen = filter === 'all' || filter === 'open';
+  const showDebt = filter === 'all' || filter === 'debt';
+  const showPaid = filter === 'all' || filter === 'paid';
+
+  const visibleCount =
+    (showOpen ? openCards.length : 0) +
+    (showDebt ? debtTabs.length : 0) +
+    (showPaid ? paidTodayTabs.length : 0);
+
+  return (
+    <div className="view-section">
+      <div className="section-header">
+        <h2 className="section-title">Mesas</h2>
+        <button
+          type="button"
+          id="btn-mesas-new"
+          className="btn btn-primary btn-sm"
+          onClick={handleOpenNewTab}
+        >
+          <IconPlus size={17} />
+          <span>Nueva</span>
+        </button>
+      </div>
+
+      {/* Overview Summary in $ (with Bs reference) */}
+      <section className="overview-summary-card" id="mesas-overview-summary" aria-label="Resumen de mesas">
+        <div className="overview-hero-row">
+          <div>
+            <div className="checkout-label">Total del turno</div>
+            <div className="overview-hero-usd" id="overview-grand-usd">
+              {formatUsd(totals.grandUsd)}
+            </div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div className="overview-hero-bs">{formatBs(totals.grandBs)}</div>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+              {formatDayLabel(todayKey)}
+            </div>
+          </div>
+        </div>
+
+        <div className="overview-kpi-grid">
+          <div className="overview-kpi-box" id="overview-kpi-open">
+            <span className="overview-kpi-label">Abiertas</span>
+            <span className="overview-kpi-val" style={{ color: 'var(--lagoon-strong)' }}>
+              {formatUsd(totals.openUsd)}
+            </span>
+            <span className="overview-kpi-sub">{openCards.length} cuentas</span>
+          </div>
+
+          <div className="overview-kpi-box" id="overview-kpi-paid">
+            <span className="overview-kpi-label">Pagas</span>
+            <span className="overview-kpi-val">{formatUsd(totals.paidUsd)}</span>
+            <span className="overview-kpi-sub">{paidTodayTabs.length} hoy</span>
+          </div>
+
+          <div className="overview-kpi-box" id="overview-kpi-debt">
+            <span className="overview-kpi-label">Deuda</span>
+            <span
+              className="overview-kpi-val"
+              style={{ color: debtTabs.length > 0 ? 'var(--accent-strong)' : 'var(--text-primary)' }}
+            >
+              {formatUsd(totals.debtUsd)}
+            </span>
+            <span className="overview-kpi-sub">{debtTabs.length} pend.</span>
+          </div>
+        </div>
+      </section>
+
+      {/* Status Filters */}
+      <div className="chips-scroll" role="tablist" aria-label="Filtrar mesas por estado" style={{ paddingRight: 4 }}>
+        <button
+          type="button"
+          role="tab"
+          id="mesas-filter-all"
+          aria-selected={filter === 'all'}
+          className={`filter-chip ${filter === 'all' ? 'active' : ''}`}
+          onClick={() => setFilter('all')}
+        >
+          Todas ({totals.totalCount})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="mesas-filter-open"
+          aria-selected={filter === 'open'}
+          className={`filter-chip ${filter === 'open' ? 'active' : ''}`}
+          onClick={() => setFilter('open')}
+        >
+          Abiertas ({openCards.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="mesas-filter-debt"
+          aria-selected={filter === 'debt'}
+          className={`filter-chip ${filter === 'debt' ? 'active' : ''}`}
+          onClick={() => setFilter('debt')}
+        >
+          Deuda ({debtTabs.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="mesas-filter-paid"
+          aria-selected={filter === 'paid'}
+          className={`filter-chip ${filter === 'paid' ? 'active' : ''}`}
+          onClick={() => setFilter('paid')}
+        >
+          Pagas ({paidTodayTabs.length})
+        </button>
+      </div>
+
+      {/* Unified Overview List */}
+      {visibleCount === 0 ? (
+        <div className="empty-state">
+          <h3 className="empty-state-title">Sin cuentas en esta vista</h3>
+          {filter === 'all' || filter === 'open' ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleOpenNewTab}
+              style={{ marginTop: 4 }}
+            >
+              <IconPlus size={18} />
+              <span>Nueva cuenta</span>
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="order-lines" id="mesas-overview-list">
+          {/* Open Accounts */}
+          {showOpen &&
+            openCards.map(({ tab, units, draftUnits, totalUsd, totalBs }) => (
+              <button
+                key={tab.id}
+                type="button"
+                id={`mesa-card-open-${tab.id}`}
+                className="mesa-card is-open"
+                onClick={() => onOpenTabInComanda(tab.id)}
+              >
+                <div className="mesa-card-top">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.98rem' }}>{tab.nombre}</strong>
+                      <span className="status-pill ok">Abierta</span>
+                      {draftUnits > 0 && (
+                        <span className="status-pill debt tabular">+{draftUnits} ronda</span>
+                      )}
+                    </div>
+                    <div
+                      className="tabular"
+                      style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                    >
+                      {units} {units === 1 ? 'producto' : 'productos'} · Toca para abrir
+                    </div>
+                  </div>
+                  <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 900 }}>{formatUsd(totalUsd)}</div>
+                    <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+                      {formatBs(totalBs)}
+                    </div>
+                  </div>
+                </div>
+                {tab.items.length > 0 && (
+                  <div className="mesa-card-items">
+                    {tab.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+                  </div>
+                )}
+              </button>
+            ))}
+
+          {/* Debt Accounts */}
+          {showDebt &&
+            debtTabs.map((debt) => (
+              <article
+                key={debt.id}
+                id={`mesa-card-debt-${debt.id}`}
+                className="mesa-card is-debt"
+              >
+                <div className="mesa-card-top">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '0.98rem' }}>{debt.nombre}</strong>
+                      <span className="status-pill debt">Deuda</span>
+                    </div>
+                    <div
+                      className="tabular"
+                      style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                    >
+                      {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)}
+                      {debt.debtNote ? ` · ${debt.debtNote}` : ''}
+                    </div>
+                  </div>
+                  <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--accent-strong)' }}>
+                      {formatUsd(debt.totalUsd)}
+                    </div>
+                    <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+                      {formatBs(debt.totalBs)}
+                    </div>
+                  </div>
+                </div>
+                <div className="mesa-card-items">
+                  {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+                </div>
+                <button
+                  type="button"
+                  id={`mesa-settle-debt-${debt.id}`}
+                  className="btn btn-sm btn-primary btn-block"
+                  onClick={() => setSettlingDebtTab(debt)}
+                >
+                  <IconCheck size={16} />
+                  <span>Cobrar deuda</span>
+                </button>
+              </article>
+            ))}
+
+          {/* Paid Today Accounts */}
+          {showPaid &&
+            paidTodayTabs.map((tab) => {
+              const isExpanded = expandedPaidId === tab.id;
+              const channelSummary =
+                tab.payments.length > 1
+                  ? `Mixto (${tab.payments.length})`
+                  : tab.payments[0]
+                    ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
+                    : 'Paga';
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  id={`mesa-card-paid-${tab.id}`}
+                  className="mesa-card is-paid"
+                  onClick={() => setExpandedPaidId(isExpanded ? null : tab.id)}
+                >
+                  <div className="mesa-card-top">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.96rem' }}>{tab.nombre}</strong>
+                        <span className="status-pill neutral">Paga</span>
+                      </div>
+                      <div
+                        className="tabular"
+                        style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                      >
+                        {formatTime(tab.closedAt)} · {channelSummary}
+                      </div>
+                    </div>
+                    <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: '1rem', fontWeight: 800 }}>{formatUsd(tab.totalUsd)}</div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                        {formatBs(tab.totalBs)}
+                      </div>
+                    </div>
+                  </div>
+                  {isExpanded ? (
+                    <div
+                      className="tabular"
+                      style={{
+                        paddingTop: 6,
+                        borderTop: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        fontSize: '0.8rem',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {tab.items.map((item, idx) => (
+                        <div
+                          key={`${tab.id}_${item.productId}_${idx}`}
+                          style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
+                        >
+                          <span>
+                            <strong>{item.cantidad}×</strong> {item.nombre}
+                          </span>
+                          <span>{formatUsd(item.subtotalUsd)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mesa-card-items">
+                      {tab.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+        </div>
+      )}
+
+      {/* New Account Sheet (creates & opens straight in Comanda) */}
+      <BottomSheet
+        open={newTabOpen}
+        title="Nueva cuenta"
+        onClose={() => setNewTabOpen(false)}
+        id="mesas-new-tab-sheet"
+      >
+        <form className="form-stack" onSubmit={handleCreateSubmit}>
+          <div className="field-group">
+            <label className="field-label" htmlFor="mesas-new-tab-input">
+              Mesa o cliente
+            </label>
+            <input
+              id="mesas-new-tab-input"
+              type="text"
+              className="field-input"
+              value={newTabName}
+              onChange={(e) => setNewTabName(e.target.value)}
+              placeholder="Ej. Mesa 3, Barra..."
+              maxLength={32}
+              autoFocus
+            />
+          </div>
+
+          <div className="chips-scroll" style={{ paddingRight: 4 }}>
+            {QUICK_TAB_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`filter-chip ${newTabName === preset ? 'active' : ''}`}
+                onClick={() => setNewTabName(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <div className="form-row-2">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setNewTabOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              id="btn-mesas-confirm-new"
+              className="btn btn-primary"
+              disabled={!newTabName.trim()}
+            >
+              Abrir cuenta
+            </button>
+          </div>
+        </form>
+      </BottomSheet>
+
+      {/* Settle Debt Sheet directly from Mesas */}
+      <BottomSheet
+        open={Boolean(settlingDebtTab)}
+        title={`Cobrar deuda · ${settlingDebtTab?.nombre ?? ''}`}
+        onClose={() => setSettlingDebtTab(null)}
+        id="mesas-settle-debt-sheet"
+      >
+        {settlingDebtTab && (
+          <div className="form-stack">
+            <div className="card-elevated tabular" style={{ textAlign: 'center', padding: '14px 12px' }}>
+              <div className="checkout-label">Monto pendiente</div>
+              <div style={{ fontSize: '1.9rem', fontWeight: 900, lineHeight: 1.15, marginTop: 3 }}>
+                {formatUsd(settlingDebtTab.totalUsd)}
+              </div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--lagoon-strong)', marginTop: 2 }}>
+                {formatBs(settlingDebtTab.totalBs)}
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 6 }}>
+                Tasa BCV: <strong>Bs {formatRate(settlingDebtTab.bcvRateSnapshot)}</strong>
+              </div>
+            </div>
+
+            <PaymentCollector
+              key={settlingDebtTab.id}
+              channels={paymentChannels}
+              totalUsd={settlingDebtTab.totalUsd}
+              totalBs={settlingDebtTab.totalBs}
+              bcvRate={settlingDebtTab.bcvRateSnapshot}
+              allowDebt={false}
+              confirmPaidLabel="Liquidar deuda"
+              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId) => {
+                onSettleDebt(settlingDebtTab.id, payments, tipUsd, tipBs, tipChannelId);
+                setSettlingDebtTab(null);
+              }}
+            />
+          </div>
+        )}
+      </BottomSheet>
+    </div>
+  );
+}

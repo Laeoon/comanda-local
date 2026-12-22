@@ -1,0 +1,475 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  buildAllocationFromNativeAmount,
+  computeClosureSummary,
+  evaluateMixedPaymentBalance,
+  formatWhatsAppClosureText,
+  normalizeBalancedAllocations,
+} from '../src/data/accounting.ts';
+import { validateAndMigrateState } from '../src/data/storage.ts';
+import type { ClosedTab } from '../src/types.ts';
+import {
+  CANONICAL_PAYMENT_CHANNELS,
+  createDefaultPaymentChannels,
+  SCHEMA_VERSION,
+} from '../src/types.ts';
+
+describe('Schema migration v1 -> v2 (validateAndMigrateState)', () => {
+  it('migrates v1 state to v2 preserving inventory, open tabs, and immutable closed snapshots', () => {
+    const legacyV1 = {
+      schemaVersion: 1,
+      updatedAt: '2026-12-20T22:00:00.000Z',
+      settings: {
+        bcvRate: 60.0,
+        bcvUpdatedAt: '2026-12-20T20:00:00.000Z',
+        businessName: 'Tasca Caribe',
+      },
+      products: [
+        {
+          id: 'prod_polar',
+          nombre: 'Cerveza Polar Pilsen',
+          categoria: 'Cervezas',
+          precioUsd: 1.5,
+          stock: 42,
+          stockMinimo: 10,
+          usageCount: 25,
+        },
+      ],
+      openTabs: [
+        {
+          id: 'tab_1',
+          nombre: 'Mesa 4',
+          createdAt: '2026-12-20T21:00:00.000Z',
+          updatedAt: '2026-12-20T21:15:00.000Z',
+          items: [
+            {
+              productId: 'prod_polar',
+              nombre: 'Cerveza Polar Pilsen',
+              precioUsd: 1.5,
+              cantidad: 3,
+            },
+          ],
+        },
+      ],
+      closedTabs: [
+        {
+          id: 'sale_pm',
+          nombre: 'Mesa 1',
+          closedAt: '2026-12-19T23:10:00.000Z',
+          dayKey: '2026-12-19',
+          bcvRateSnapshot: 52.4,
+          paymentMethod: 'pago_movil',
+          totalUsd: 10.0,
+          totalBs: 524.0,
+          items: [
+            {
+              productId: 'prod_polar',
+              nombre: 'Cerveza Polar Pilsen',
+              cantidad: 2,
+              precioUnitarioUsd: 5.0,
+              subtotalUsd: 10.0,
+              subtotalBs: 524.0,
+            },
+          ],
+        },
+        {
+          id: 'sale_punto',
+          nombre: 'Barra',
+          closedAt: '2026-12-20T01:00:00.000Z',
+          dayKey: '2026-12-20',
+          bcvRateSnapshot: 52.4,
+          paymentMethod: 'punto',
+          totalUsd: 5.0,
+          totalBs: 262.0,
+          items: [
+            {
+              productId: 'prod_polar',
+              nombre: 'Cerveza Polar Pilsen',
+              cantidad: 1,
+              precioUnitarioUsd: 5.0,
+              subtotalUsd: 5.0,
+              subtotalBs: 262.0,
+            },
+          ],
+        },
+        {
+          id: 'sale_mix',
+          nombre: 'Terraza',
+          closedAt: '2026-12-20T02:00:00.000Z',
+          dayKey: '2026-12-20',
+          bcvRateSnapshot: 50.0,
+          paymentMethod: 'mixto',
+          mixedDetail: {
+            efectivoUsd: 4.0,
+            pagoMovilBs: 300.0,
+            puntoBs: 0,
+          },
+          totalUsd: 10.0,
+          totalBs: 500.0,
+          items: [
+            {
+              productId: 'prod_polar',
+              nombre: 'Cerveza Polar Pilsen',
+              cantidad: 2,
+              precioUnitarioUsd: 5.0,
+              subtotalUsd: 10.0,
+              subtotalBs: 500.0,
+            },
+          ],
+        },
+      ],
+      activeTabId: 'tab_1',
+    };
+
+    const result = validateAndMigrateState(legacyV1);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+
+    assert.equal(result.migratedFromVersion, 1);
+    assert.equal(result.state.schemaVersion, SCHEMA_VERSION);
+    assert.equal(result.state.settings.theme, 'caribe_dark');
+    assert.equal(result.state.settings.businessName, 'Tasca Caribe');
+    assert.equal(result.state.settings.bcvRate, 60.0);
+    assert.deepEqual(result.state.settings.defaultCashFund, { usd: 11, bs: 1100 });
+
+    // Exactly 9 official channels, zero Zelle/Binance
+    assert.equal(result.state.settings.paymentChannels.length, 9);
+    for (const ch of result.state.settings.paymentChannels) {
+      assert.equal(/zelle|binance/i.test(ch.label), false);
+      assert.equal(/zelle|binance/i.test(ch.id), false);
+    }
+
+    // Inventory & open tabs preserved
+    assert.equal(result.state.products.length, 1);
+    assert.equal(result.state.products[0].stock, 42);
+    assert.equal(result.state.openTabs.length, 1);
+    assert.equal(result.state.openTabs[0].nombre, 'Mesa 4');
+    assert.equal(result.state.activeTabId, 'tab_1');
+
+    // Closed tab snapshots strictly immutable (NOT recalculated at current 60.0 rate)
+    const [salePm, salePunto, saleMix] = result.state.closedTabs;
+    assert.equal(salePm.bcvRateSnapshot, 52.4);
+    assert.equal(salePm.totalUsd, 10.0);
+    assert.equal(salePm.totalBs, 524.0);
+    assert.equal(salePm.status, 'paid');
+    assert.equal(salePm.payments[0].channelId, 'vzla_personal');
+    assert.equal(salePm.items.length, 1);
+
+    assert.equal(salePunto.payments[0].channelId, 'punto_banesco');
+    assert.equal(salePunto.totalBs, 262.0);
+
+    // Mixed v1 sale split properly across Efectivo $ and Vzla Personal
+    assert.equal(saleMix.bcvRateSnapshot, 50.0);
+    assert.equal(saleMix.payments.length, 2);
+    assert.equal(saleMix.payments[0].channelId, 'efectivo_usd');
+    assert.equal(saleMix.payments[0].amountUsd, 4.0);
+    assert.equal(saleMix.payments[0].amountBs, 200.0);
+    assert.equal(saleMix.payments[1].channelId, 'vzla_personal');
+    assert.equal(saleMix.payments[1].amountUsd, 6.0);
+    assert.equal(saleMix.payments[1].amountBs, 300.0);
+  });
+
+  it('rejects incompatible schema versions cleanly', () => {
+    const res = validateAndMigrateState({ schemaVersion: 99, settings: {}, products: [] });
+    assert.equal(res.ok, false);
+  });
+});
+
+describe('Mixed payments between Efectivo $ (USD) and Bs channels', () => {
+  const channels = createDefaultPaymentChannels();
+  const efectivoUsd = channels.find((c) => c.id === 'efectivo_usd')!;
+  const puntoBanesco = channels.find((c) => c.id === 'punto_banesco')!;
+  const vzlaPersonal = channels.find((c) => c.id === 'vzla_personal')!;
+
+  it('validates balanced USD + Bs mixed payments accurately', () => {
+    const bcvRate = 52.4;
+    const targetUsd = 15.0;
+    const targetBs = 786.0;
+
+    // Customer pays $5 in Efectivo $ (= 262.00 Bs) and 524.00 Bs in Punto BANESCO (= $10)
+    const p1 = buildAllocationFromNativeAmount(efectivoUsd, 5, bcvRate);
+    const p2 = buildAllocationFromNativeAmount(puntoBanesco, 524, bcvRate);
+
+    assert.equal(p1.amountUsd, 5.0);
+    assert.equal(p1.amountBs, 262.0);
+    assert.equal(p2.amountUsd, 10.0);
+    assert.equal(p2.amountBs, 524.0);
+
+    const check = evaluateMixedPaymentBalance([p1, p2], targetUsd, targetBs, bcvRate);
+    assert.equal(check.isBalanced, true);
+    assert.equal(check.isOverpaid, false);
+    assert.equal(check.remainingUsd, 0);
+    assert.equal(check.remainingBs, 0);
+
+    const normalized = normalizeBalancedAllocations([p1, p2], targetUsd, targetBs);
+    assert.equal(normalized.reduce((s, a) => s + a.amountUsd, 0), 15.0);
+    assert.equal(normalized.reduce((s, a) => s + a.amountBs, 0), 786.0);
+  });
+
+  it('detects underpaid and overpaid mixed splits', () => {
+    const bcvRate = 50.0;
+    const under = evaluateMixedPaymentBalance(
+      [
+        buildAllocationFromNativeAmount(efectivoUsd, 4, bcvRate),
+        buildAllocationFromNativeAmount(vzlaPersonal, 200, bcvRate),
+      ],
+      10.0,
+      500.0,
+      bcvRate,
+    );
+    assert.equal(under.isBalanced, false);
+    assert.equal(under.isOverpaid, false);
+    assert.equal(under.remainingUsd, 2.0);
+    assert.equal(under.remainingBs, 100.0);
+
+    const over = evaluateMixedPaymentBalance(
+      [
+        buildAllocationFromNativeAmount(efectivoUsd, 8, bcvRate),
+        buildAllocationFromNativeAmount(vzlaPersonal, 200, bcvRate),
+      ],
+      10.0,
+      500.0,
+      bcvRate,
+    );
+    assert.equal(over.isBalanced, false);
+    assert.equal(over.isOverpaid, true);
+    assert.equal(over.remainingUsd, -2.0);
+  });
+});
+
+describe('Closure accounting rules (Fondo Caja, Deuda, Total Ventas, Propinas)', () => {
+  const sampleItems = [
+    {
+      productId: 'p1',
+      nombre: 'Tequeños (x6)',
+      cantidad: 2,
+      precioUnitarioUsd: 5.0,
+      subtotalUsd: 10.0,
+      subtotalBs: 524.0,
+    },
+  ];
+
+  it('computes Total Ventas = Total Cobrado + Deuda and strictly excludes Fondo Caja and Propinas', () => {
+    const tabs: ClosedTab[] = [
+      {
+        id: 'sale_1',
+        nombre: 'Mesa 1',
+        closedAt: '2026-12-21T20:00:00.000Z',
+        dayKey: '2026-12-21',
+        bcvRateSnapshot: 52.4,
+        status: 'paid',
+        payments: [
+          { channelId: 'efectivo_usd', amountUsd: 5.0, amountBs: 262.0 },
+          { channelId: 'punto_banesco', amountUsd: 5.0, amountBs: 262.0 },
+        ],
+        tipUsd: 2.0,
+        tipBs: 104.8,
+        totalUsd: 10.0,
+        totalBs: 524.0,
+        items: sampleItems,
+      },
+      {
+        id: 'sale_2',
+        nombre: 'Barra',
+        closedAt: '2026-12-21T21:00:00.000Z',
+        dayKey: '2026-12-21',
+        bcvRateSnapshot: 60.0,
+        status: 'paid',
+        payments: [{ channelId: 'bancamiga_juridico', amountUsd: 8.0, amountBs: 480.0 }],
+        tipUsd: 1.5,
+        tipBs: 90.0,
+        totalUsd: 8.0,
+        totalBs: 480.0,
+        items: [
+          {
+            productId: 'p2',
+            nombre: 'Hamburguesa',
+            cantidad: 1,
+            precioUnitarioUsd: 8.0,
+            subtotalUsd: 8.0,
+            subtotalBs: 480.0,
+          },
+        ],
+      },
+      {
+        id: 'debt_1',
+        nombre: 'Carlos (Fiado)',
+        closedAt: '2026-12-21T21:30:00.000Z',
+        dayKey: '2026-12-21',
+        bcvRateSnapshot: 60.0,
+        status: 'debt',
+        payments: [],
+        tipUsd: 0,
+        tipBs: 0,
+        debtNote: 'Paga mañana',
+        totalUsd: 12.0,
+        totalBs: 720.0,
+        items: [
+          {
+            productId: 'p3',
+            nombre: 'Mojito Clásico',
+            cantidad: 2,
+            precioUnitarioUsd: 6.0,
+            subtotalUsd: 12.0,
+            subtotalBs: 720.0,
+          },
+        ],
+      },
+    ];
+
+    const summary = computeClosureSummary(tabs, CANONICAL_PAYMENT_CHANNELS, {
+      usd: 11,
+      bs: 1100,
+    });
+
+    // Fondo Caja stored independently, NOT added to totals
+    assert.deepEqual(summary.cashFund, { usd: 11, bs: 1100 });
+
+    // Channel totals
+    const efUsd = summary.channelRows.find((r) => r.channelId === 'efectivo_usd')!;
+    const pBanesco = summary.channelRows.find((r) => r.channelId === 'punto_banesco')!;
+    const bJuridico = summary.channelRows.find((r) => r.channelId === 'bancamiga_juridico')!;
+    assert.equal(efUsd.totalUsd, 5.0);
+    assert.equal(efUsd.totalBs, 262.0);
+    assert.equal(pBanesco.totalUsd, 5.0);
+    assert.equal(pBanesco.totalBs, 262.0);
+    assert.equal(bJuridico.totalUsd, 8.0);
+    assert.equal(bJuridico.totalBs, 480.0);
+
+    // Total Cobrado = 5 + 5 + 8 = $18.00 | 262 + 262 + 480 = 1004.00 Bs (NO Fondo, NO Propinas, NO Deuda)
+    assert.equal(summary.totalCobrado.usd, 18.0);
+    assert.equal(summary.totalCobrado.bs, 1004.0);
+    assert.equal(summary.totalCobrado.count, 2);
+
+    // Deuda = $12.00 | 720.00 Bs
+    assert.equal(summary.deuda.usd, 12.0);
+    assert.equal(summary.deuda.bs, 720.0);
+    assert.equal(summary.deuda.count, 1);
+
+    // Total Ventas = Total Cobrado + Deuda = $30.00 | 1724.00 Bs (NO Fondo, NO Propinas)
+    assert.equal(summary.totalVentas.usd, 30.0);
+    assert.equal(summary.totalVentas.bs, 1724.0);
+
+    // Propinas strictly separate: $3.50 | 194.80 Bs
+    assert.equal(summary.propinas.usd, 3.5);
+    assert.equal(summary.propinas.bs, 194.8);
+    assert.equal(summary.propinas.count, 2);
+
+    // Changing Fondo Caja does not alter Total Cobrado or Total Ventas
+    const differentFund = computeClosureSummary(tabs, CANONICAL_PAYMENT_CHANNELS, {
+      usd: 100,
+      bs: 9500,
+    });
+    assert.equal(differentFund.totalCobrado.usd, summary.totalCobrado.usd);
+    assert.equal(differentFund.totalVentas.usd, summary.totalVentas.usd);
+    assert.equal(differentFund.totalVentas.bs, summary.totalVentas.bs);
+  });
+
+  it('moves settled debt from Deuda into Total Cobrado keeping Total Ventas invariant', () => {
+    const debtTab: ClosedTab = {
+      id: 'debt_99',
+      nombre: 'Mesa VIP',
+      closedAt: '2026-12-21T20:00:00.000Z',
+      dayKey: '2026-12-21',
+      bcvRateSnapshot: 55.0,
+      status: 'debt',
+      payments: [],
+      tipUsd: 0,
+      tipBs: 0,
+      totalUsd: 20.0,
+      totalBs: 1100.0,
+      items: sampleItems,
+    };
+
+    const before = computeClosureSummary([debtTab], CANONICAL_PAYMENT_CHANNELS, {
+      usd: 11,
+      bs: 1100,
+    });
+    assert.equal(before.totalCobrado.usd, 0);
+    assert.equal(before.deuda.usd, 20.0);
+    assert.equal(before.totalVentas.usd, 20.0);
+
+    // Settle debt with mixed payment ($10 Efectivo $ + 550 Bs Vzla Jurídico) + $3 tip
+    const settledTab: ClosedTab = {
+      ...debtTab,
+      status: 'paid',
+      payments: [
+        { channelId: 'efectivo_usd', amountUsd: 10.0, amountBs: 550.0 },
+        { channelId: 'vzla_juridico', amountUsd: 10.0, amountBs: 550.0 },
+      ],
+      tipUsd: 3.0,
+      tipBs: 165.0,
+      settledAt: '2026-12-21T22:00:00.000Z',
+    };
+
+    const after = computeClosureSummary([settledTab], CANONICAL_PAYMENT_CHANNELS, {
+      usd: 11,
+      bs: 1100,
+    });
+    assert.equal(after.deuda.usd, 0);
+    assert.equal(after.deuda.bs, 0);
+    assert.equal(after.totalCobrado.usd, 20.0);
+    assert.equal(after.totalCobrado.bs, 1100.0);
+    assert.equal(after.totalVentas.usd, before.totalVentas.usd);
+    assert.equal(after.totalVentas.bs, before.totalVentas.bs);
+    assert.equal(after.propinas.usd, 3.0);
+    assert.equal(after.propinas.bs, 165.0);
+  });
+
+  it('generates clean plain-text WhatsApp closure summary with Fondo Caja, active channels, Deuda, Total Ventas, and Propinas', () => {
+    const customChannels = createDefaultPaymentChannels().map((c) =>
+      c.id === 'punto_banesco' ? { ...c, label: 'POS Banesco Barra' } : c,
+    );
+
+    const tabs: ClosedTab[] = [
+      {
+        id: 'sale_wa',
+        nombre: 'Mesa 2',
+        closedAt: '2026-12-21T22:00:00.000Z',
+        dayKey: '2026-12-21',
+        bcvRateSnapshot: 52.4,
+        status: 'paid',
+        payments: [{ channelId: 'punto_banesco', amountUsd: 10.0, amountBs: 524.0 }],
+        tipUsd: 1.0,
+        tipBs: 52.4,
+        totalUsd: 10.0,
+        totalBs: 524.0,
+        items: sampleItems,
+      },
+      {
+        id: 'debt_wa',
+        nombre: 'Luis',
+        closedAt: '2026-12-21T22:15:00.000Z',
+        dayKey: '2026-12-21',
+        bcvRateSnapshot: 52.4,
+        status: 'debt',
+        payments: [],
+        tipUsd: 0,
+        tipBs: 0,
+        totalUsd: 5.0,
+        totalBs: 262.0,
+        items: sampleItems,
+      },
+    ];
+
+    const summary = computeClosureSummary(tabs, customChannels, { usd: 11, bs: 1100 });
+    const text = formatWhatsAppClosureText({
+      businessName: 'Bar Caribe 1978',
+      periodLabel: 'Hoy (21 dic)',
+      currentBcvRate: 52.4,
+      summary,
+    });
+
+    assert.match(text, /\*CIERRE DE CAJA — Bar Caribe 1978\*/);
+    assert.match(text, /\*Fondo Caja:\* \$11\.00 \/ 1,100\.00 Bs/);
+    assert.match(text, /POS Banesco Barra: \$10\.00 \| 524\.00 Bs/);
+    assert.doesNotMatch(text, /Efectivo Bs/); // Zero-movement channels omitted for concise WhatsApp text
+    assert.doesNotMatch(text, /Zelle|Binance/i);
+    assert.match(text, /\*Total Cobrado:\* \$10\.00 \| 524\.00 Bs/);
+    assert.match(text, /\*Deuda:\* \$5\.00 \| 262\.00 Bs \(1\)/);
+    assert.match(text, /- Luis: \$5\.00 \(262\.00 Bs\)/);
+    assert.match(text, /\*Total Ventas:\* \$15\.00 \| 786\.00 Bs/);
+    assert.match(text, /\*Propinas \(aparte\):\* \$1\.00 \| 52\.40 Bs/);
+  });
+});

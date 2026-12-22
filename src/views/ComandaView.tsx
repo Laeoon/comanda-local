@@ -1,0 +1,1390 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BottomSheet } from '../components/BottomSheet';
+import {
+  IconAlert,
+  IconCheck,
+  IconEdit,
+  IconGrid,
+  IconPlus,
+  IconSplit,
+  IconTrash,
+} from '../components/Icons';
+import { PaymentCollector } from '../components/PaymentCollector';
+import { SearchInput } from '../components/SearchInput';
+import type {
+  OpenTab,
+  PaymentAllocation,
+  PaymentChannelConfig,
+  PaymentChannelId,
+  Product,
+} from '../types.ts';
+import {
+  formatBs,
+  formatRate,
+  formatUsd,
+  normalizeText,
+  round2,
+  usdToBs,
+} from '../utils/format.ts';
+
+interface ComandaViewProps {
+  products: Product[];
+  openTabs: OpenTab[];
+  activeTabId: string | null;
+  bcvRate: number;
+  paymentChannels: PaymentChannelConfig[];
+  onGoToMesas: () => void;
+  onSelectTab: (tabId: string) => void;
+  onCreateTab: (name: string) => void;
+  onRenameTab: (tabId: string, newName: string) => void;
+  onDeleteTab: (tabId: string) => void;
+  onAddProductToDraft: (product: Product) => void;
+  onUpdateDraftQty: (tabId: string, productId: string, delta: number) => void;
+  onDiscardDraft: (tabId: string) => void;
+  onCommitDraftRound: (tabId: string) => void;
+  onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
+  onSplitTabItems: (
+    fromTabId: string,
+    moves: ReadonlyArray<{ productId: string; quantity: number }>,
+    target: { kind: 'existing'; tabId: string } | { kind: 'new'; name: string },
+  ) => void;
+  onCloseTabPaid: (
+    tabId: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+  ) => void;
+  onCloseTabAsDebt: (tabId: string, debtNote: string) => void;
+}
+
+interface PendingConfirmedEdit {
+  productId: string;
+  nombre: string;
+  currentQty: number;
+  initialNextQty: number;
+}
+
+const QUICK_TAB_PRESETS = ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Barra', 'Terraza', 'Para llevar'];
+
+export function ComandaView({
+  products,
+  openTabs,
+  activeTabId,
+  bcvRate,
+  paymentChannels,
+  onGoToMesas,
+  onSelectTab,
+  onCreateTab,
+  onRenameTab,
+  onDeleteTab,
+  onAddProductToDraft,
+  onUpdateDraftQty,
+  onDiscardDraft,
+  onCommitDraftRound,
+  onSetConfirmedItemQty,
+  onSplitTabItems,
+  onCloseTabPaid,
+  onCloseTabAsDebt,
+}: ComandaViewProps) {
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [rawQuery, setRawQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [quickCategory, setQuickCategory] = useState<string>('__top__');
+
+  // Modals / Bottom sheets
+  const [newTabOpen, setNewTabOpen] = useState(false);
+  const [newTabName, setNewTabName] = useState('');
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [editingConfirmed, setEditingConfirmed] = useState<PendingConfirmedEdit | null>(null);
+  const [splitSheetState, setSplitSheetState] = useState<{
+    open: boolean;
+    preselectProductId?: string;
+  }>({ open: false });
+
+  // Lightweight debounce (65ms) for smooth thumb typing
+  useEffect(() => {
+    const trimmed = rawQuery.trim();
+    const timer = window.setTimeout(
+      () => {
+        setDebouncedQuery(trimmed);
+      },
+      trimmed ? 65 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [rawQuery]);
+
+  const productMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [products]);
+
+  const activeTab = useMemo(
+    () => openTabs.find((t) => t.id === activeTabId) ?? openTabs[0] ?? null,
+    [openTabs, activeTabId],
+  );
+
+  // Quantity of each product across all open tabs (confirmed + staged rounds)
+  const reservedAcrossTabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tab of openTabs) {
+      for (const item of tab.items) {
+        counts.set(item.productId, (counts.get(item.productId) ?? 0) + item.cantidad);
+      }
+      for (const dItem of tab.draftItems ?? []) {
+        counts.set(dItem.productId, (counts.get(dItem.productId) ?? 0) + dItem.cantidad);
+      }
+    }
+    return counts;
+  }, [openTabs]);
+
+  // Accent-insensitive, case-insensitive partial match (max 5 suggestions)
+  const suggestions = useMemo(() => {
+    const q = normalizeText(debouncedQuery);
+    if (!q) return [];
+    return products
+      .filter((p) => normalizeText(p.nombre).includes(q))
+      .sort((a, b) => {
+        const aStarts = normalizeText(a.nombre).startsWith(q) ? 1 : 0;
+        const bStarts = normalizeText(b.nombre).startsWith(q) ? 1 : 0;
+        if (aStarts !== bStarts) return bStarts - aStarts;
+        return b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es');
+      })
+      .slice(0, 5);
+  }, [products, debouncedQuery]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.categoria) set.add(p.categoria);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [products]);
+
+  const quickProducts = useMemo(() => {
+    if (quickCategory === '__top__') {
+      return [...products]
+        .sort((a, b) => b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es'))
+        .slice(0, 6);
+    }
+    return products
+      .filter((p) => p.categoria === quickCategory)
+      .sort((a, b) => b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es'))
+      .slice(0, 8);
+  }, [products, quickCategory]);
+
+  // Draft round lines (staged before adding to confirmed account)
+  const draftLines = useMemo(() => {
+    if (!activeTab) return [];
+    const confirmedMap = new Map(activeTab.items.map((i) => [i.productId, i.cantidad]));
+    return (activeTab.draftItems ?? []).map((item) => {
+      const product = productMap.get(item.productId);
+      const unitUsd = product ? product.precioUsd : item.precioUsd;
+      const nombre = product ? product.nombre : item.nombre;
+      const subtotalUsd = round2(unitUsd * item.cantidad);
+      const subtotalBs = usdToBs(subtotalUsd, bcvRate);
+      const availableStock = product ? product.stock : 0;
+      const alreadyConfirmed = confirmedMap.get(item.productId) ?? 0;
+      const totalReserved = reservedAcrossTabs.get(item.productId) ?? item.cantidad;
+      const exceedsStock = product ? totalReserved > product.stock : false;
+      return {
+        ...item,
+        nombre,
+        unitUsd,
+        subtotalUsd,
+        subtotalBs,
+        availableStock,
+        alreadyConfirmed,
+        exceedsStock,
+      };
+    });
+  }, [activeTab, productMap, bcvRate, reservedAcrossTabs]);
+
+  const draftUnits = useMemo(
+    () => draftLines.reduce((sum, l) => sum + l.cantidad, 0),
+    [draftLines],
+  );
+  const draftTotalUsd = useMemo(
+    () => round2(draftLines.reduce((sum, l) => sum + l.subtotalUsd, 0)),
+    [draftLines],
+  );
+  const draftTotalBs = useMemo(() => usdToBs(draftTotalUsd, bcvRate), [draftTotalUsd, bcvRate]);
+
+  // Confirmed lines already in account
+  const confirmedLines = useMemo(() => {
+    if (!activeTab) return [];
+    return activeTab.items.map((item) => {
+      const product = productMap.get(item.productId);
+      const unitUsd = product ? product.precioUsd : item.precioUsd;
+      const nombre = product ? product.nombre : item.nombre;
+      const subtotalUsd = round2(unitUsd * item.cantidad);
+      const subtotalBs = usdToBs(subtotalUsd, bcvRate);
+      const availableStock = product ? product.stock : 0;
+      const totalReserved = reservedAcrossTabs.get(item.productId) ?? item.cantidad;
+      const exceedsOwnStock = product ? item.cantidad > product.stock : false;
+      const exceedsCombinedStock = product ? totalReserved > product.stock : false;
+      return {
+        ...item,
+        nombre,
+        unitUsd,
+        subtotalUsd,
+        subtotalBs,
+        availableStock,
+        totalReserved,
+        exceedsOwnStock,
+        exceedsCombinedStock,
+      };
+    });
+  }, [activeTab, productMap, bcvRate, reservedAcrossTabs]);
+
+  const tabTotalUsd = useMemo(
+    () => round2(confirmedLines.reduce((sum, line) => sum + line.subtotalUsd, 0)),
+    [confirmedLines],
+  );
+  const tabTotalBs = useMemo(() => usdToBs(tabTotalUsd, bcvRate), [tabTotalUsd, bcvRate]);
+
+  const stockWarningsCount = useMemo(() => {
+    const warnedIds = new Set<string>();
+    for (const l of confirmedLines) {
+      if (l.exceedsOwnStock || l.exceedsCombinedStock) warnedIds.add(l.productId);
+    }
+    for (const d of draftLines) {
+      if (d.exceedsStock) warnedIds.add(d.productId);
+    }
+    return warnedIds.size;
+  }, [confirmedLines, draftLines]);
+
+  const otherOpenTabs = useMemo(
+    () => openTabs.filter((t) => t.id !== activeTab?.id),
+    [openTabs, activeTab],
+  );
+
+  const showDropdown = debouncedQuery.length > 0 && searchFocused;
+
+  const handleSelectSuggestion = (product: Product) => {
+    onAddProductToDraft(product);
+    setRawQuery('');
+    setDebouncedQuery('');
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+  };
+
+  const handleOpenNewTab = () => {
+    const existingNames = new Set(openTabs.map((t) => normalizeText(t.nombre)));
+    let suggested = 'Mesa 1';
+    for (let i = 1; i <= 30; i += 1) {
+      const candidate = `Mesa ${i}`;
+      if (!existingNames.has(normalizeText(candidate))) {
+        suggested = candidate;
+        break;
+      }
+    }
+    setNewTabName(suggested);
+    setNewTabOpen(true);
+  };
+
+  const handleCreateTabSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newTabName.trim();
+    if (!cleaned) return;
+    onCreateTab(cleaned);
+    setNewTabOpen(false);
+    setNewTabName('');
+  };
+
+  const handleOpenRename = () => {
+    if (!activeTab) return;
+    setRenameValue(activeTab.nombre);
+    setRenameOpen(true);
+  };
+
+  const handleRenameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTab) return;
+    const cleaned = renameValue.trim();
+    if (!cleaned) return;
+    onRenameTab(activeTab.id, cleaned);
+    setRenameOpen(false);
+  };
+
+  return (
+    <>
+      {/* Sticky top bar: Back to Mesas + Open Tabs Strip + Lazy Autocomplete Search */}
+      <div className="comanda-sticky">
+        <div className="tabs-strip-row">
+          <button
+            type="button"
+            id="btn-back-mesas"
+            className="icon-btn"
+            style={{ width: 40, height: 40 }}
+            onClick={onGoToMesas}
+            aria-label="Ver todas las mesas"
+            title="Todas las mesas"
+          >
+            <IconGrid size={18} />
+          </button>
+
+          <div className="tabs-scroll" role="tablist" aria-label="Cuentas abiertas">
+            {openTabs.map((tab) => {
+              const confirmedCount = tab.items.reduce((sum, i) => sum + i.cantidad, 0);
+              const pendingCount = (tab.draftItems ?? []).reduce((sum, i) => sum + i.cantidad, 0);
+              const isActive = activeTab?.id === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`tab-pill-${tab.id}`}
+                  aria-selected={isActive}
+                  className={`tab-pill ${isActive ? 'active' : ''}`}
+                  onClick={() => onSelectTab(tab.id)}
+                >
+                  <span>{tab.nombre}</span>
+                  <span className="tab-pill-count tabular">{confirmedCount}</span>
+                  {pendingCount > 0 && (
+                    <span className="tab-pill-draft tabular">+{pendingCount}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            id="btn-new-tab"
+            className="tab-add-btn"
+            onClick={handleOpenNewTab}
+            aria-label="Nueva cuenta"
+          >
+            <IconPlus size={16} />
+            <span>Nueva</span>
+          </button>
+        </div>
+
+        {/* Fast Lazy Autocomplete Search Bar */}
+        <div
+          className="autocomplete-wrap"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && suggestions.length > 0 && showDropdown) {
+              e.preventDefault();
+              handleSelectSuggestion(suggestions[0]);
+            }
+            if (e.key === 'Escape') {
+              setRawQuery('');
+              setDebouncedQuery('');
+            }
+          }}
+        >
+          <SearchInput
+            id="comanda-search"
+            inputRef={searchInputRef}
+            value={rawQuery}
+            onChange={(val) => {
+              setRawQuery(val);
+              setSearchFocused(true);
+            }}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => {
+              window.setTimeout(() => setSearchFocused(false), 120);
+            }}
+            placeholder="Buscar para nueva ronda (+1)..."
+            ariaLabel="Buscar producto para nueva ronda"
+          />
+
+          {showDropdown && (
+            <div
+              className="autocomplete-dropdown"
+              id="comanda-autocomplete-list"
+              role="listbox"
+              aria-label="Sugerencias de productos"
+            >
+              {suggestions.length === 0 ? (
+                <div className="autocomplete-empty">
+                  Sin coincidencias para &ldquo;{debouncedQuery}&rdquo;
+                </div>
+              ) : (
+                suggestions.map((product) => {
+                  const isOut = product.stock === 0;
+                  const isLow = product.stock > 0 && product.stock <= product.stockMinimo;
+                  const priceBs = usdToBs(product.precioUsd, bcvRate);
+                  return (
+                    <button
+                      key={product.id}
+                      type="button"
+                      role="option"
+                      id={`suggest-${product.id}`}
+                      className="autocomplete-item"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleSelectSuggestion(product)}
+                    >
+                      <div className="autocomplete-item-main">
+                        <div className="autocomplete-item-name">{product.nombre}</div>
+                        <div className="autocomplete-item-meta">
+                          <span>{product.categoria}</span>
+                          <span
+                            className={`status-pill tabular ${isOut ? 'out' : isLow ? 'low' : 'ok'}`}
+                          >
+                            {isOut
+                              ? 'Agotado'
+                              : isLow
+                                ? `Stock bajo: ${product.stock}`
+                                : `Stock: ${product.stock}`}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="autocomplete-item-prices tabular">
+                        <div className="autocomplete-price-usd">
+                          {formatUsd(product.precioUsd)}
+                        </div>
+                        <div className="autocomplete-price-bs">{formatBs(priceBs)}</div>
+                      </div>
+                      <span className="autocomplete-plus" aria-hidden="true">
+                        +1
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="view-section">
+        {!activeTab ? (
+          <div className="empty-state">
+            <h2 className="empty-state-title">Sin cuentas abiertas</h2>
+            <p className="empty-state-text">Crea una o busca un producto.</p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleOpenNewTab}
+              style={{ marginTop: 6 }}
+            >
+              <IconPlus size={18} />
+              <span>Nueva cuenta</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="active-tab-bar">
+              <div className="active-tab-title-wrap">
+                <h2 className="active-tab-title">{activeTab.nombre}</h2>
+                <span className="status-pill neutral tabular">
+                  {confirmedLines.reduce((sum, l) => sum + l.cantidad, 0)} uds
+                </span>
+              </div>
+              <div className="active-tab-actions">
+                {confirmedLines.length > 0 && (
+                  <button
+                    type="button"
+                    id="btn-split-tab"
+                    className="btn btn-xs btn-secondary"
+                    style={{ minHeight: 40, padding: '0 10px' }}
+                    onClick={() => setSplitSheetState({ open: true })}
+                    aria-label="Separar cuenta"
+                    title="Separar cuenta"
+                  >
+                    <IconSplit size={16} />
+                    <span>Separar</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  id="btn-rename-tab"
+                  className="icon-btn"
+                  style={{ width: 40, height: 40 }}
+                  onClick={handleOpenRename}
+                  aria-label="Renombrar cuenta"
+                  title="Renombrar cuenta"
+                >
+                  <IconEdit size={17} />
+                </button>
+                <button
+                  type="button"
+                  id="btn-delete-tab"
+                  className="icon-btn"
+                  style={{ width: 40, height: 40, color: 'var(--danger-text)' }}
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  aria-label="Cancelar cuenta"
+                  title="Cancelar cuenta"
+                >
+                  <IconTrash size={17} />
+                </button>
+              </div>
+            </div>
+
+            {stockWarningsCount > 0 && (
+              <div className="banner danger">
+                <IconAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>
+                  {stockWarningsCount === 1
+                    ? '1 producto supera el stock disponible.'
+                    : `${stockWarningsCount} productos superan el stock disponible.`}
+                </span>
+              </div>
+            )}
+
+            {/* NUEVA RONDA (Draft Staging Guardrail) */}
+            {draftLines.length > 0 && (
+              <section
+                className="draft-round-card"
+                id="draft-round-card"
+                aria-label="Nueva ronda por confirmar"
+              >
+                <div className="draft-round-head">
+                  <div className="draft-round-title tabular">
+                    <span>Nueva ronda</span>
+                    <span className="status-pill debt">+{draftUnits}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span className="tabular" style={{ fontSize: '0.84rem', fontWeight: 800 }}>
+                      {formatUsd(draftTotalUsd)}{' '}
+                      <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
+                        ({formatBs(draftTotalBs)})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      id="btn-discard-round"
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => onDiscardDraft(activeTab.id)}
+                    >
+                      Descartar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="order-lines" style={{ gap: 6 }}>
+                  {draftLines.map((line) => (
+                    <div
+                      key={line.productId}
+                      id={`draft-line-${line.productId}`}
+                      className={`draft-line-row ${line.exceedsStock ? 'stock-warn' : ''}`}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: '0.9rem', fontWeight: 700 }}>{line.nombre}</div>
+                        <div
+                          className="tabular"
+                          style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}
+                        >
+                          {formatUsd(line.subtotalUsd)} · {formatBs(line.subtotalBs)}
+                          {line.alreadyConfirmed > 0
+                            ? ` · ya tiene ${line.alreadyConfirmed}`
+                            : ''}
+                        </div>
+                      </div>
+                      <div className="qty-stepper">
+                        <button
+                          type="button"
+                          id={`draft-minus-${line.productId}`}
+                          className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
+                          onClick={() => onUpdateDraftQty(activeTab.id, line.productId, -1)}
+                          aria-label={`Restar 1 ${line.nombre} de la ronda`}
+                        >
+                          −
+                        </button>
+                        <span className="qty-value tabular">{line.cantidad}</span>
+                        <button
+                          type="button"
+                          id={`draft-plus-${line.productId}`}
+                          className="qty-btn plus"
+                          onClick={() => onUpdateDraftQty(activeTab.id, line.productId, 1)}
+                          aria-label={`Sumar 1 ${line.nombre} a la ronda`}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  id="btn-commit-round"
+                  className="btn btn-primary btn-block"
+                  onClick={() => onCommitDraftRound(activeTab.id)}
+                >
+                  <IconCheck size={18} />
+                  <span>Confirmar ronda (+{draftUnits})</span>
+                </button>
+              </section>
+            )}
+
+            {/* EN CUENTA (Confirmed items — protected by confirmation prompt) */}
+            {confirmedLines.length === 0 && draftLines.length === 0 ? (
+              <div className="empty-state">
+                <h3 className="empty-state-title">Cuenta vacía</h3>
+                <p className="empty-state-text">Busca arriba o toca un producto.</p>
+              </div>
+            ) : confirmedLines.length > 0 ? (
+              <section aria-label="Productos en cuenta" className="form-stack" style={{ gap: 8 }}>
+                <div className="section-header">
+                  <span className="mono-kicker">En cuenta</span>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                    Toca − / + para corregir
+                  </span>
+                </div>
+                <div className="order-lines" id="active-order-lines">
+                  {confirmedLines.map((line) => {
+                    const hasStockIssue = line.exceedsOwnStock || line.exceedsCombinedStock;
+                    const unitBs = usdToBs(line.unitUsd, bcvRate);
+                    return (
+                      <div
+                        key={line.productId}
+                        className={`order-line ${hasStockIssue ? 'stock-warn' : ''}`}
+                        id={`order-line-${line.productId}`}
+                      >
+                        <div className="order-line-top">
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, minWidth: 0, flex: 1 }}>
+                            <span className="confirmed-qty-chip">{line.cantidad}×</span>
+                            <div className="order-line-info">
+                              <div className="order-line-name">{line.nombre}</div>
+                              <div className="order-line-unit tabular">
+                                {formatUsd(line.unitUsd)} · {formatBs(unitBs)} c/u
+                              </div>
+                            </div>
+                          </div>
+                          <div className="order-line-subtotal tabular">
+                            <div className="order-line-usd">{formatUsd(line.subtotalUsd)}</div>
+                            <div className="order-line-bs">{formatBs(line.subtotalBs)}</div>
+                          </div>
+                        </div>
+
+                        <div className="order-line-bottom">
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <div className="qty-stepper">
+                              <button
+                                type="button"
+                                id={`qty-minus-${line.productId}`}
+                                className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
+                                onClick={() =>
+                                  setEditingConfirmed({
+                                    productId: line.productId,
+                                    nombre: line.nombre,
+                                    currentQty: line.cantidad,
+                                    initialNextQty: Math.max(0, line.cantidad - 1),
+                                  })
+                                }
+                                aria-label={`Modificar ${line.nombre} en cuenta`}
+                              >
+                                −
+                              </button>
+                              <span className="qty-value tabular">{line.cantidad}</span>
+                              <button
+                                type="button"
+                                id={`qty-plus-${line.productId}`}
+                                className="qty-btn plus"
+                                onClick={() =>
+                                  setEditingConfirmed({
+                                    productId: line.productId,
+                                    nombre: line.nombre,
+                                    currentQty: line.cantidad,
+                                    initialNextQty: line.cantidad + 1,
+                                  })
+                                }
+                                aria-label={`Aumentar ${line.nombre} en cuenta`}
+                              >
+                                +
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              id={`qty-split-${line.productId}`}
+                              className="btn btn-xs btn-ghost"
+                              onClick={() =>
+                                setSplitSheetState({
+                                  open: true,
+                                  preselectProductId: line.productId,
+                                })
+                              }
+                            >
+                              Separar
+                            </button>
+                          </div>
+
+                          {hasStockIssue ? (
+                            <span className="stock-alert-inline tabular">
+                              <IconAlert size={14} />
+                              {line.availableStock === 0
+                                ? 'Sin stock'
+                                : line.exceedsOwnStock
+                                  ? `Supera stock (${line.availableStock} disp.)`
+                                  : `${line.totalReserved} en mesas / ${line.availableStock} disp.`}
+                            </span>
+                          ) : (
+                            <span className="status-pill neutral tabular">
+                              Stock: {line.availableStock}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+          </>
+        )}
+
+        {/* Quick Access Strip with horizontal scroll hint on categories */}
+        {products.length > 0 && (
+          <section className="quick-strip" aria-label="Productos frecuentes">
+            <div className="section-header" style={{ marginTop: 4 }}>
+              <span className="mono-kicker">Frecuentes</span>
+            </div>
+
+            <div className="chips-scroll-wrap" id="comanda-categories-carousel">
+              <div className="chips-scroll" role="group" aria-label="Categorías">
+                <button
+                  type="button"
+                  className={`filter-chip ${quickCategory === '__top__' ? 'active' : ''}`}
+                  onClick={() => setQuickCategory('__top__')}
+                >
+                  Más usados
+                </button>
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`filter-chip ${quickCategory === cat ? 'active' : ''}`}
+                    onClick={() => setQuickCategory(cat)}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <span className="chips-scroll-hint" aria-hidden="true">
+                ›
+              </span>
+            </div>
+
+            <div className="quick-products-grid">
+              {quickProducts.map((product) => {
+                const isOut = product.stock === 0;
+                const isLow = product.stock > 0 && product.stock <= product.stockMinimo;
+                const priceBs = usdToBs(product.precioUsd, bcvRate);
+                return (
+                  <button
+                    key={product.id}
+                    type="button"
+                    id={`quick-add-${product.id}`}
+                    className={`quick-product-btn ${isOut ? 'out-of-stock' : ''}`}
+                    onClick={() => onAddProductToDraft(product)}
+                  >
+                    <div className="quick-product-name">{product.nombre}</div>
+                    <div className="quick-product-foot tabular">
+                      <div>
+                        <div className="quick-product-usd">{formatUsd(product.precioUsd)}</div>
+                        <div className="quick-product-bs">{formatBs(priceBs)}</div>
+                      </div>
+                      {(isOut || isLow) && (
+                        <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
+                          {isOut ? '0' : `${product.stock}`}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* Sticky Thumb-Zone Checkout Bar */}
+      {activeTab && confirmedLines.length > 0 && (
+        <div className="checkout-bar" id="comanda-checkout-bar">
+          <div className="checkout-totals tabular">
+            <div className="checkout-label">Total · {activeTab.nombre}</div>
+            <div className="checkout-usd">{formatUsd(tabTotalUsd)}</div>
+            <div className="checkout-bs">{formatBs(tabTotalBs)}</div>
+          </div>
+          <button
+            type="button"
+            id="btn-open-checkout"
+            className="checkout-cta"
+            onClick={() => setCheckoutOpen(true)}
+          >
+            <IconCheck size={20} />
+            <span>Cobrar</span>
+          </button>
+        </div>
+      )}
+
+      {/* Guardrail Sheet: Modify Confirmed Item Quantity */}
+      <BottomSheet
+        open={Boolean(editingConfirmed && activeTab)}
+        title="Modificar en cuenta"
+        onClose={() => setEditingConfirmed(null)}
+        id="modify-confirmed-sheet"
+      >
+        {editingConfirmed && activeTab && (
+          <ModifyConfirmedForm
+            key={`${activeTab.id}-${editingConfirmed.productId}-${editingConfirmed.initialNextQty}`}
+            item={editingConfirmed}
+            onCancel={() => setEditingConfirmed(null)}
+            onSwitchToSplit={() => {
+              const prodId = editingConfirmed.productId;
+              setEditingConfirmed(null);
+              setSplitSheetState({ open: true, preselectProductId: prodId });
+            }}
+            onConfirmAdjust={(nextQty) => {
+              onSetConfirmedItemQty(activeTab.id, editingConfirmed.productId, nextQty);
+              setEditingConfirmed(null);
+            }}
+          />
+        )}
+      </BottomSheet>
+
+      {/* Multi-Item Split Account Sheet (move any combination of items from the tab) */}
+      <BottomSheet
+        open={Boolean(splitSheetState.open && activeTab && confirmedLines.length > 0)}
+        title={`Separar · ${activeTab?.nombre ?? ''}`}
+        onClose={() => setSplitSheetState({ open: false })}
+        id="split-tab-sheet"
+      >
+        {splitSheetState.open && activeTab && confirmedLines.length > 0 && (
+          <SplitTabForm
+            key={`${activeTab.id}-${splitSheetState.preselectProductId ?? 'all'}`}
+            lines={confirmedLines}
+            otherTabs={otherOpenTabs}
+            bcvRate={bcvRate}
+            preselectProductId={splitSheetState.preselectProductId}
+            onCancel={() => setSplitSheetState({ open: false })}
+            onConfirmSplit={(moves, target) => {
+              onSplitTabItems(activeTab.id, moves, target);
+              setSplitSheetState({ open: false });
+            }}
+          />
+        )}
+      </BottomSheet>
+
+      {/* New Tab Sheet */}
+      <BottomSheet
+        open={newTabOpen}
+        title="Nueva cuenta"
+        onClose={() => setNewTabOpen(false)}
+        id="new-tab-sheet"
+      >
+        <form className="form-stack" onSubmit={handleCreateTabSubmit}>
+          <div className="field-group">
+            <label className="field-label" htmlFor="new-tab-name-input">
+              Mesa o cliente
+            </label>
+            <input
+              id="new-tab-name-input"
+              type="text"
+              className="field-input"
+              value={newTabName}
+              onChange={(e) => setNewTabName(e.target.value)}
+              placeholder="Ej. Mesa 3, Barra..."
+              maxLength={32}
+              autoFocus
+            />
+          </div>
+
+          <div className="chips-scroll">
+            {QUICK_TAB_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`filter-chip ${newTabName === preset ? 'active' : ''}`}
+                onClick={() => setNewTabName(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <div className="form-row-2">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setNewTabOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              id="btn-confirm-new-tab"
+              className="btn btn-primary"
+              disabled={!newTabName.trim()}
+            >
+              Crear
+            </button>
+          </div>
+        </form>
+      </BottomSheet>
+
+      {/* Rename Tab Sheet */}
+      <BottomSheet
+        open={renameOpen}
+        title="Renombrar cuenta"
+        onClose={() => setRenameOpen(false)}
+        id="rename-tab-sheet"
+      >
+        <form className="form-stack" onSubmit={handleRenameSubmit}>
+          <div className="field-group">
+            <label className="field-label" htmlFor="rename-tab-input">
+              Nombre
+            </label>
+            <input
+              id="rename-tab-input"
+              type="text"
+              className="field-input"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              maxLength={32}
+              autoFocus
+            />
+          </div>
+          <div className="form-row-2">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setRenameOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              id="btn-confirm-rename-tab"
+              className="btn btn-primary"
+              disabled={!renameValue.trim()}
+            >
+              Guardar
+            </button>
+          </div>
+        </form>
+      </BottomSheet>
+
+      {/* Confirm Delete Open Tab Sheet */}
+      <BottomSheet
+        open={confirmDeleteOpen}
+        title="Cancelar cuenta"
+        onClose={() => setConfirmDeleteOpen(false)}
+        id="delete-tab-sheet"
+      >
+        <div className="form-stack">
+          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.94rem' }}>
+            ¿Seguro que deseas cancelar <strong>{activeTab?.nombre}</strong>?
+          </p>
+          <div className="form-row-2">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              Volver
+            </button>
+            <button
+              type="button"
+              id="btn-confirm-delete-tab"
+              className="btn btn-danger-solid"
+              onClick={() => {
+                if (activeTab) onDeleteTab(activeTab.id);
+                setConfirmDeleteOpen(false);
+              }}
+            >
+              Cancelar cuenta
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Checkout / Close Tab Sheet */}
+      <BottomSheet
+        open={checkoutOpen}
+        title={`Cobrar · ${activeTab?.nombre ?? ''}`}
+        onClose={() => setCheckoutOpen(false)}
+        id="checkout-sheet"
+      >
+        {checkoutOpen && activeTab && (
+          <div className="form-stack">
+            {draftLines.length > 0 && (
+              <div className="banner warn" style={{ flexDirection: 'column', gap: 8 }}>
+                <span>
+                  Hay <strong>{draftUnits} uds</strong> en nueva ronda sin confirmar.
+                </span>
+                <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    onClick={() => onCommitDraftRound(activeTab.id)}
+                  >
+                    Sumar a cuenta
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary"
+                    onClick={() => onDiscardDraft(activeTab.id)}
+                  >
+                    Descartar ronda
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="card-elevated tabular" style={{ textAlign: 'center', padding: '14px 12px' }}>
+              <div className="checkout-label">Total</div>
+              <div style={{ fontSize: '2rem', fontWeight: 900, lineHeight: 1.15, marginTop: 3 }}>
+                {formatUsd(tabTotalUsd)}
+              </div>
+              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--lagoon-strong)', marginTop: 2 }}>
+                {formatBs(tabTotalBs)}
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 7 }}>
+                Tasa BCV: <strong>Bs {formatRate(bcvRate)}</strong> ·{' '}
+                {confirmedLines.reduce((sum, l) => sum + l.cantidad, 0)} uds
+              </div>
+            </div>
+
+            {stockWarningsCount > 0 && (
+              <div className="banner warn">
+                <IconAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>Algunos productos superan el stock disponible.</span>
+              </div>
+            )}
+
+            <PaymentCollector
+              key={`${activeTab.id}-${tabTotalUsd}-${bcvRate}`}
+              channels={paymentChannels}
+              totalUsd={tabTotalUsd}
+              totalBs={tabTotalBs}
+              bcvRate={bcvRate}
+              allowDebt
+              confirmPaidLabel="Confirmar cobro"
+              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId) => {
+                onCloseTabPaid(activeTab.id, payments, tipUsd, tipBs, tipChannelId);
+                setCheckoutOpen(false);
+              }}
+              onConfirmDebt={(debtNote) => {
+                onCloseTabAsDebt(activeTab.id, debtNote);
+                setCheckoutOpen(false);
+              }}
+            />
+          </div>
+        )}
+      </BottomSheet>
+    </>
+  );
+}
+
+interface ModifyConfirmedFormProps {
+  item: PendingConfirmedEdit;
+  onCancel: () => void;
+  onSwitchToSplit: () => void;
+  onConfirmAdjust: (nextQty: number) => void;
+}
+
+function ModifyConfirmedForm({
+  item,
+  onCancel,
+  onSwitchToSplit,
+  onConfirmAdjust,
+}: ModifyConfirmedFormProps) {
+  const [nextQty, setNextQty] = useState(item.initialNextQty);
+  const delta = nextQty - item.currentQty;
+
+  return (
+    <div className="form-stack">
+      <div className="card-elevated">
+        <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>{item.nombre}</div>
+        <div className="tabular" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+          En cuenta actual: <strong>{item.currentQty} uds</strong>
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+        }}
+      >
+        <div className="qty-stepper">
+          <button
+            type="button"
+            id="modify-qty-minus"
+            className="qty-btn"
+            onClick={() => setNextQty((q) => Math.max(0, q - 1))}
+            aria-label="Restar 1"
+          >
+            −
+          </button>
+          <span className="qty-value tabular" id="modify-qty-value">
+            {nextQty}
+          </span>
+          <button
+            type="button"
+            id="modify-qty-plus"
+            className="qty-btn plus"
+            onClick={() => setNextQty((q) => q + 1)}
+            aria-label="Sumar 1"
+          >
+            +
+          </button>
+        </div>
+
+        <button
+          type="button"
+          id="modify-qty-zero"
+          className="btn btn-sm btn-danger"
+          onClick={() => setNextQty(0)}
+        >
+          Quitar todo (0)
+        </button>
+      </div>
+
+      <div className="banner warn">
+        <span>
+          {nextQty === 0
+            ? `¿Confirmas quitar ${item.nombre} de la cuenta?`
+            : delta === 0
+              ? 'Sin cambios todavía.'
+              : delta < 0
+                ? `¿Confirmas restar ${Math.abs(delta)} (${item.currentQty} → ${nextQty})?`
+                : `¿Confirmas sumar ${delta} (${item.currentQty} → ${nextQty})?`}
+        </span>
+      </div>
+
+      <div className="form-row-2">
+        <button type="button" className="btn btn-secondary" onClick={onCancel}>
+          Cancelar
+        </button>
+        <button
+          type="button"
+          id="btn-confirm-modify-qty"
+          className={`btn ${nextQty === 0 ? 'btn-danger-solid' : 'btn-primary'}`}
+          disabled={delta === 0}
+          onClick={() => onConfirmAdjust(nextQty)}
+        >
+          {nextQty === 0 ? 'Quitar' : 'Confirmar cambio'}
+        </button>
+      </div>
+
+      <button
+        type="button"
+        className="btn btn-sm btn-ghost btn-block"
+        onClick={onSwitchToSplit}
+      >
+        <IconSplit size={16} />
+        <span>Separar productos a otra cuenta</span>
+      </button>
+    </div>
+  );
+}
+
+interface SplitLineInfo {
+  productId: string;
+  nombre: string;
+  cantidad: number;
+  unitUsd: number;
+}
+
+interface SplitTabFormProps {
+  lines: ReadonlyArray<SplitLineInfo>;
+  otherTabs: OpenTab[];
+  bcvRate: number;
+  preselectProductId?: string;
+  onCancel: () => void;
+  onConfirmSplit: (
+    moves: ReadonlyArray<{ productId: string; quantity: number }>,
+    target: { kind: 'existing'; tabId: string } | { kind: 'new'; name: string },
+  ) => void;
+}
+
+function SplitTabForm({
+  lines,
+  otherTabs,
+  bcvRate,
+  preselectProductId,
+  onCancel,
+  onConfirmSplit,
+}: SplitTabFormProps) {
+  const [selectedMap, setSelectedMap] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
+    if (preselectProductId) {
+      const found = lines.find((l) => l.productId === preselectProductId);
+      if (found && found.cantidad > 0) {
+        initial[found.productId] = 1;
+      }
+    }
+    return initial;
+  });
+
+  const [destChoice, setDestChoice] = useState<string>(otherTabs[0]?.id ?? '__new__');
+  const [newSplitName, setNewSplitName] = useState('Cuenta separada');
+
+  const setItemMoveQty = (productId: string, maxQty: number, next: number) => {
+    const clamped = Math.max(0, Math.min(maxQty, next));
+    setSelectedMap((prev) => ({ ...prev, [productId]: clamped }));
+  };
+
+  const summary = useMemo(() => {
+    let units = 0;
+    let usd = 0;
+    const moves: Array<{ productId: string; quantity: number }> = [];
+    for (const line of lines) {
+      const q = selectedMap[line.productId] ?? 0;
+      if (q > 0) {
+        units += q;
+        usd = round2(usd + round2(line.unitUsd * q));
+        moves.push({ productId: line.productId, quantity: q });
+      }
+    }
+    return { units, usd, bs: usdToBs(usd, bcvRate), moves };
+  }, [lines, selectedMap, bcvRate]);
+
+  return (
+    <div className="form-stack">
+      <div className="field-group">
+        <span className="field-label">Elige qué productos y cantidades mover</span>
+        <div className="order-lines" style={{ gap: 7 }}>
+          {lines.map((line) => {
+            const qty = selectedMap[line.productId] ?? 0;
+            return (
+              <div
+                key={line.productId}
+                id={`split-row-${line.productId}`}
+                className={`split-item-row ${qty > 0 ? 'selected' : ''}`}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '0.9rem', fontWeight: 700 }}>{line.nombre}</div>
+                  <div className="tabular" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    En cuenta: {line.cantidad} · {formatUsd(line.unitUsd)} c/u
+                  </div>
+                </div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <div className="qty-stepper">
+                    <button
+                      type="button"
+                      id={`split-minus-${line.productId}`}
+                      className="qty-btn"
+                      style={{ width: 34, height: 34 }}
+                      onClick={() => setItemMoveQty(line.productId, line.cantidad, qty - 1)}
+                      aria-label={`Restar ${line.nombre} a mover`}
+                    >
+                      −
+                    </button>
+                    <span className="qty-value tabular" id={`split-val-${line.productId}`}>
+                      {qty}
+                    </span>
+                    <button
+                      type="button"
+                      id={`split-plus-${line.productId}`}
+                      className="qty-btn plus"
+                      style={{ width: 34, height: 34 }}
+                      onClick={() => setItemMoveQty(line.productId, line.cantidad, qty + 1)}
+                      aria-label={`Sumar ${line.nombre} a mover`}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    id={`split-all-${line.productId}`}
+                    className="btn btn-xs btn-ghost"
+                    onClick={() =>
+                      setItemMoveQty(
+                        line.productId,
+                        line.cantidad,
+                        qty === line.cantidad ? 0 : line.cantidad,
+                      )
+                    }
+                  >
+                    {qty === line.cantidad ? '0' : 'Todo'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Live summary of items being moved */}
+      <div className="card-elevated tabular" id="split-summary-box">
+        <div className="kv-row" style={{ paddingTop: 0 }}>
+          <span className="kv-label">Seleccionado ({summary.units} uds)</span>
+          <span className="kv-value">
+            {formatUsd(summary.usd)} · {formatBs(summary.bs)}
+          </span>
+        </div>
+      </div>
+
+      {/* Destination */}
+      <div className="field-group">
+        <span className="field-label">Mover a</span>
+        <div className="chips-scroll" style={{ paddingRight: 4 }}>
+          {otherTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              id={`split-dest-${t.id}`}
+              className={`filter-chip ${destChoice === t.id ? 'active' : ''}`}
+              onClick={() => setDestChoice(t.id)}
+            >
+              {t.nombre}
+            </button>
+          ))}
+          <button
+            type="button"
+            id="split-dest-new"
+            className={`filter-chip ${destChoice === '__new__' ? 'active' : ''}`}
+            onClick={() => setDestChoice('__new__')}
+          >
+            + Nueva cuenta
+          </button>
+        </div>
+      </div>
+
+      {destChoice === '__new__' && (
+        <div className="field-group">
+          <label className="field-label" htmlFor="split-new-name">
+            Nombre de la nueva cuenta
+          </label>
+          <input
+            id="split-new-name"
+            type="text"
+            className="field-input"
+            value={newSplitName}
+            onChange={(e) => setNewSplitName(e.target.value)}
+            maxLength={32}
+          />
+        </div>
+      )}
+
+      <div className="form-row-2">
+        <button type="button" className="btn btn-secondary" onClick={onCancel}>
+          Cancelar
+        </button>
+        <button
+          type="button"
+          id="btn-confirm-split"
+          className="btn btn-primary"
+          disabled={summary.units === 0 || (destChoice === '__new__' && !newSplitName.trim())}
+          onClick={() =>
+            onConfirmSplit(
+              summary.moves,
+              destChoice === '__new__'
+                ? { kind: 'new', name: newSplitName.trim() }
+                : { kind: 'existing', tabId: destChoice },
+            )
+          }
+        >
+          Mover {summary.units} uds
+        </button>
+      </div>
+    </div>
+  );
+}
