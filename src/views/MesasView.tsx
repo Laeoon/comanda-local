@@ -31,6 +31,7 @@ interface MesasViewProps {
   paymentChannels: PaymentChannelConfig[];
   onOpenTabInComanda: (tabId: string) => void;
   onCreateTabAndOpen: (name: string) => void;
+  onOpenDetailedSale: () => void;
   onSettleDebt: (
     tabId: string,
     payments: PaymentAllocation[],
@@ -40,9 +41,21 @@ interface MesasViewProps {
   ) => void;
 }
 
-type StatusFilter = 'all' | 'open' | 'debt' | 'paid';
+type StatusFilter = 'all' | 'open' | 'debt' | 'paid' | 'detailed';
 
-const QUICK_TAB_PRESETS = ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Barra', 'Terraza', 'Para llevar'];
+const QUICK_TAB_PRESETS = [
+  'Mesa 1',
+  'Mesa 2',
+  'Mesa 3',
+  'Mesa 4',
+  'Barra',
+  'Detallado',
+  'Para llevar',
+];
+
+function isDetailedRecord(record: { kind?: string; nombre: string }): boolean {
+  return record.kind === 'detallado' || normalizeText(record.nombre).startsWith('detallado');
+}
 
 export function MesasView({
   products,
@@ -52,6 +65,7 @@ export function MesasView({
   paymentChannels,
   onOpenTabInComanda,
   onCreateTabAndOpen,
+  onOpenDetailedSale,
   onSettleDebt,
 }: MesasViewProps) {
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -85,6 +99,7 @@ export function MesasView({
         draftUnits,
         totalUsd,
         totalBs: usdToBs(totalUsd, bcvRate),
+        isDetailed: isDetailedRecord(tab),
       };
     });
   }, [openTabs, productMap, bcvRate]);
@@ -105,6 +120,14 @@ export function MesasView({
         .sort((a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime()),
     [closedTabs, todayKey],
   );
+
+  const detailedCount = useMemo(() => {
+    return (
+      openCards.filter((c) => c.isDetailed).length +
+      debtTabs.filter((t) => isDetailedRecord(t)).length +
+      paidTodayTabs.filter((t) => isDetailedRecord(t)).length
+    );
+  }, [openCards, debtTabs, paidTodayTabs]);
 
   const totals = useMemo(() => {
     const openUsd = round2(openCards.reduce((s, c) => s + c.totalUsd, 0));
@@ -149,28 +172,62 @@ export function MesasView({
     setNewTabName('');
   };
 
-  const showOpen = filter === 'all' || filter === 'open';
-  const showDebt = filter === 'all' || filter === 'debt';
-  const showPaid = filter === 'all' || filter === 'paid';
+  const filteredOpenCards = useMemo(
+    () =>
+      filter === 'detailed'
+        ? openCards.filter((c) => c.isDetailed)
+        : filter === 'all' || filter === 'open'
+          ? openCards
+          : [],
+    [filter, openCards],
+  );
+
+  const filteredDebtTabs = useMemo(
+    () =>
+      filter === 'detailed'
+        ? debtTabs.filter((t) => isDetailedRecord(t))
+        : filter === 'all' || filter === 'debt'
+          ? debtTabs
+          : [],
+    [filter, debtTabs],
+  );
+
+  const filteredPaidTabs = useMemo(
+    () =>
+      filter === 'detailed'
+        ? paidTodayTabs.filter((t) => isDetailedRecord(t))
+        : filter === 'all' || filter === 'paid'
+          ? paidTodayTabs
+          : [],
+    [filter, paidTodayTabs],
+  );
 
   const visibleCount =
-    (showOpen ? openCards.length : 0) +
-    (showDebt ? debtTabs.length : 0) +
-    (showPaid ? paidTodayTabs.length : 0);
+    filteredOpenCards.length + filteredDebtTabs.length + filteredPaidTabs.length;
 
   return (
     <div className="view-section">
       <div className="section-header">
         <h2 className="section-title">Mesas</h2>
-        <button
-          type="button"
-          id="btn-mesas-new"
-          className="btn btn-primary btn-sm"
-          onClick={handleOpenNewTab}
-        >
-          <IconPlus size={17} />
-          <span>Nueva</span>
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            id="btn-mesas-detallado"
+            className="btn btn-lagoon btn-sm"
+            onClick={onOpenDetailedSale}
+          >
+            <span>Detallado</span>
+          </button>
+          <button
+            type="button"
+            id="btn-mesas-new"
+            className="btn btn-primary btn-sm"
+            onClick={handleOpenNewTab}
+          >
+            <IconPlus size={17} />
+            <span>Nueva</span>
+          </button>
+        </div>
       </div>
 
       {/* Overview Summary in $ (with Bs reference) */}
@@ -219,54 +276,78 @@ export function MesasView({
       </section>
 
       {/* Status Filters */}
-      <div className="chips-scroll" role="tablist" aria-label="Filtrar mesas por estado" style={{ paddingRight: 4 }}>
-        <button
-          type="button"
-          role="tab"
-          id="mesas-filter-all"
-          aria-selected={filter === 'all'}
-          className={`filter-chip ${filter === 'all' ? 'active' : ''}`}
-          onClick={() => setFilter('all')}
-        >
-          Todas ({totals.totalCount})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mesas-filter-open"
-          aria-selected={filter === 'open'}
-          className={`filter-chip ${filter === 'open' ? 'active' : ''}`}
-          onClick={() => setFilter('open')}
-        >
-          Abiertas ({openCards.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mesas-filter-debt"
-          aria-selected={filter === 'debt'}
-          className={`filter-chip ${filter === 'debt' ? 'active' : ''}`}
-          onClick={() => setFilter('debt')}
-        >
-          Deuda ({debtTabs.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mesas-filter-paid"
-          aria-selected={filter === 'paid'}
-          className={`filter-chip ${filter === 'paid' ? 'active' : ''}`}
-          onClick={() => setFilter('paid')}
-        >
-          Pagas ({paidTodayTabs.length})
-        </button>
+      <div className="chips-scroll-wrap">
+        <div className="chips-scroll" role="tablist" aria-label="Filtrar mesas por estado">
+          <button
+            type="button"
+            role="tab"
+            id="mesas-filter-all"
+            aria-selected={filter === 'all'}
+            className={`filter-chip ${filter === 'all' ? 'active' : ''}`}
+            onClick={() => setFilter('all')}
+          >
+            Todas ({totals.totalCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mesas-filter-open"
+            aria-selected={filter === 'open'}
+            className={`filter-chip ${filter === 'open' ? 'active' : ''}`}
+            onClick={() => setFilter('open')}
+          >
+            Abiertas ({openCards.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mesas-filter-debt"
+            aria-selected={filter === 'debt'}
+            className={`filter-chip ${filter === 'debt' ? 'active' : ''}`}
+            onClick={() => setFilter('debt')}
+          >
+            Deuda ({debtTabs.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mesas-filter-paid"
+            aria-selected={filter === 'paid'}
+            className={`filter-chip ${filter === 'paid' ? 'active' : ''}`}
+            onClick={() => setFilter('paid')}
+          >
+            Pagas ({paidTodayTabs.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mesas-filter-detailed"
+            aria-selected={filter === 'detailed'}
+            className={`filter-chip ${filter === 'detailed' ? 'active' : ''}`}
+            onClick={() => setFilter('detailed')}
+          >
+            Detallado ({detailedCount})
+          </button>
+        </div>
+        <span className="chips-scroll-hint" aria-hidden="true">
+          ›
+        </span>
       </div>
 
       {/* Unified Overview List */}
       {visibleCount === 0 ? (
         <div className="empty-state">
           <h3 className="empty-state-title">Sin cuentas en esta vista</h3>
-          {filter === 'all' || filter === 'open' ? (
+          {filter === 'detailed' ? (
+            <button
+              type="button"
+              className="btn btn-lagoon"
+              onClick={onOpenDetailedSale}
+              style={{ marginTop: 4 }}
+            >
+              <span>Cobrar detallado</span>
+            </button>
+          ) : filter === 'all' || filter === 'open' ? (
             <button
               type="button"
               className="btn btn-primary"
@@ -281,163 +362,166 @@ export function MesasView({
       ) : (
         <div className="mesas-cards-grid" id="mesas-overview-list">
           {/* Open Accounts */}
-          {showOpen &&
-            openCards.map(({ tab, units, draftUnits, totalUsd, totalBs }) => (
+          {filteredOpenCards.map(({ tab, units, draftUnits, totalUsd, totalBs, isDetailed }) => (
+            <button
+              key={tab.id}
+              type="button"
+              id={`mesa-card-open-${tab.id}`}
+              className="mesa-card is-open"
+              onClick={() => onOpenTabInComanda(tab.id)}
+            >
+              <div className="mesa-card-top">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '0.98rem' }}>{tab.nombre}</strong>
+                    <span className="status-pill ok">Abierta</span>
+                    {isDetailed && <span className="status-pill neutral">Detallado</span>}
+                    {draftUnits > 0 && (
+                      <span className="status-pill debt tabular">+{draftUnits} ronda</span>
+                    )}
+                  </div>
+                  <div
+                    className="tabular"
+                    style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                  >
+                    {units} {units === 1 ? 'producto' : 'productos'} · Toca para abrir
+                  </div>
+                </div>
+                <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 900 }}>{formatUsd(totalUsd)}</div>
+                  <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+                    {formatBs(totalBs)}
+                  </div>
+                </div>
+              </div>
+              {tab.items.length > 0 && (
+                <div className="mesa-card-items">
+                  {tab.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+                </div>
+              )}
+            </button>
+          ))}
+
+          {/* Debt Accounts */}
+          {filteredDebtTabs.map((debt) => (
+            <article
+              key={debt.id}
+              id={`mesa-card-debt-${debt.id}`}
+              className="mesa-card is-debt"
+            >
+              <div className="mesa-card-top">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '0.98rem' }}>{debt.nombre}</strong>
+                    <span className="status-pill debt">Deuda</span>
+                    {isDetailedRecord(debt) && (
+                      <span className="status-pill neutral">Detallado</span>
+                    )}
+                  </div>
+                  <div
+                    className="tabular"
+                    style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                  >
+                    {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)}
+                    {debt.debtNote ? ` · ${debt.debtNote}` : ''}
+                  </div>
+                </div>
+                <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--accent-strong)' }}>
+                    {formatUsd(debt.totalUsd)}
+                  </div>
+                  <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+                    {formatBs(debt.totalBs)}
+                  </div>
+                </div>
+              </div>
+              <div className="mesa-card-items">
+                {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+              </div>
+              <button
+                type="button"
+                id={`mesa-settle-debt-${debt.id}`}
+                className="btn btn-sm btn-primary btn-block"
+                onClick={() => setSettlingDebtTab(debt)}
+              >
+                <IconCheck size={16} />
+                <span>Cobrar deuda</span>
+              </button>
+            </article>
+          ))}
+
+          {/* Paid Today Accounts */}
+          {filteredPaidTabs.map((tab) => {
+            const isExpanded = expandedPaidId === tab.id;
+            const isDetailed = isDetailedRecord(tab);
+            const channelSummary =
+              tab.payments.length > 1
+                ? `Mixto (${tab.payments.length})`
+                : tab.payments[0]
+                  ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
+                  : 'Paga';
+            return (
               <button
                 key={tab.id}
                 type="button"
-                id={`mesa-card-open-${tab.id}`}
-                className="mesa-card is-open"
-                onClick={() => onOpenTabInComanda(tab.id)}
+                id={`mesa-card-paid-${tab.id}`}
+                className="mesa-card is-paid"
+                onClick={() => setExpandedPaidId(isExpanded ? null : tab.id)}
               >
                 <div className="mesa-card-top">
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '0.98rem' }}>{tab.nombre}</strong>
-                      <span className="status-pill ok">Abierta</span>
-                      {draftUnits > 0 && (
-                        <span className="status-pill debt tabular">+{draftUnits} ronda</span>
-                      )}
+                      <strong style={{ fontSize: '0.96rem' }}>{tab.nombre}</strong>
+                      <span className="status-pill neutral">Paga</span>
+                      {isDetailed && <span className="status-pill ok">Detallado</span>}
                     </div>
                     <div
                       className="tabular"
                       style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
                     >
-                      {units} {units === 1 ? 'producto' : 'productos'} · Toca para abrir
+                      {formatTime(tab.closedAt)} · {channelSummary}
                     </div>
                   </div>
                   <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 900 }}>{formatUsd(totalUsd)}</div>
-                    <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
-                      {formatBs(totalBs)}
+                    <div style={{ fontSize: '1rem', fontWeight: 800 }}>{formatUsd(tab.totalUsd)}</div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                      {formatBs(tab.totalBs)}
                     </div>
                   </div>
                 </div>
-                {tab.items.length > 0 && (
+                {isExpanded ? (
+                  <div
+                    className="tabular"
+                    style={{
+                      paddingTop: 6,
+                      borderTop: '1px solid var(--border-subtle)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      fontSize: '0.8rem',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {tab.items.map((item, idx) => (
+                      <div
+                        key={`${tab.id}_${item.productId}_${idx}`}
+                        style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
+                      >
+                        <span>
+                          <strong>{item.cantidad}×</strong> {item.nombre}
+                        </span>
+                        <span>{formatUsd(item.subtotalUsd)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
                   <div className="mesa-card-items">
                     {tab.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
                   </div>
                 )}
               </button>
-            ))}
-
-          {/* Debt Accounts */}
-          {showDebt &&
-            debtTabs.map((debt) => (
-              <article
-                key={debt.id}
-                id={`mesa-card-debt-${debt.id}`}
-                className="mesa-card is-debt"
-              >
-                <div className="mesa-card-top">
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '0.98rem' }}>{debt.nombre}</strong>
-                      <span className="status-pill debt">Deuda</span>
-                    </div>
-                    <div
-                      className="tabular"
-                      style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
-                    >
-                      {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)}
-                      {debt.debtNote ? ` · ${debt.debtNote}` : ''}
-                    </div>
-                  </div>
-                  <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--accent-strong)' }}>
-                      {formatUsd(debt.totalUsd)}
-                    </div>
-                    <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
-                      {formatBs(debt.totalBs)}
-                    </div>
-                  </div>
-                </div>
-                <div className="mesa-card-items">
-                  {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
-                </div>
-                <button
-                  type="button"
-                  id={`mesa-settle-debt-${debt.id}`}
-                  className="btn btn-sm btn-primary btn-block"
-                  onClick={() => setSettlingDebtTab(debt)}
-                >
-                  <IconCheck size={16} />
-                  <span>Cobrar deuda</span>
-                </button>
-              </article>
-            ))}
-
-          {/* Paid Today Accounts */}
-          {showPaid &&
-            paidTodayTabs.map((tab) => {
-              const isExpanded = expandedPaidId === tab.id;
-              const channelSummary =
-                tab.payments.length > 1
-                  ? `Mixto (${tab.payments.length})`
-                  : tab.payments[0]
-                    ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
-                    : 'Paga';
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  id={`mesa-card-paid-${tab.id}`}
-                  className="mesa-card is-paid"
-                  onClick={() => setExpandedPaidId(isExpanded ? null : tab.id)}
-                >
-                  <div className="mesa-card-top">
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: '0.96rem' }}>{tab.nombre}</strong>
-                        <span className="status-pill neutral">Paga</span>
-                      </div>
-                      <div
-                        className="tabular"
-                        style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
-                      >
-                        {formatTime(tab.closedAt)} · {channelSummary}
-                      </div>
-                    </div>
-                    <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: '1rem', fontWeight: 800 }}>{formatUsd(tab.totalUsd)}</div>
-                      <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
-                        {formatBs(tab.totalBs)}
-                      </div>
-                    </div>
-                  </div>
-                  {isExpanded ? (
-                    <div
-                      className="tabular"
-                      style={{
-                        paddingTop: 6,
-                        borderTop: '1px solid var(--border-subtle)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 4,
-                        fontSize: '0.8rem',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {tab.items.map((item, idx) => (
-                        <div
-                          key={`${tab.id}_${item.productId}_${idx}`}
-                          style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
-                        >
-                          <span>
-                            <strong>{item.cantidad}×</strong> {item.nombre}
-                          </span>
-                          <span>{formatUsd(item.subtotalUsd)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="mesa-card-items">
-                      {tab.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
-                    </div>
-                  )}
-                </button>
-              );
-            })}
+            );
+          })}
         </div>
       )}
 

@@ -53,9 +53,12 @@ export interface TabItem {
   cantidad: number;
 }
 
+export type OrderKind = 'mesa' | 'detallado';
+
 export interface OpenTab {
   id: string;
   nombre: string;
+  kind?: OrderKind;
   createdAt: string;
   updatedAt: string;
   items: TabItem[];
@@ -77,6 +80,7 @@ export type ClosedTabStatus = 'paid' | 'debt';
 export interface ClosedTab {
   id: string;
   nombre: string;
+  kind?: OrderKind;
   closedAt: string;
   dayKey: string;
   bcvRateSnapshot: number;

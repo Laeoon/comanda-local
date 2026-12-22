@@ -305,9 +305,12 @@ function sanitizeOpenTab(raw: unknown, index: number): OpenTab | null {
     ? raw.lastRoundItems.map(sanitizeTabItem).filter((item): item is TabItem => item !== null)
     : [];
 
+  const kind = raw.kind === 'detallado' ? 'detallado' : undefined;
+
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `tab_imp_${index}`,
     nombre,
+    ...(kind ? { kind } : {}),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
     items,
@@ -571,9 +574,12 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
       ? (raw.tipChannelId as PaymentChannelId)
       : undefined;
 
+  const kind = raw.kind === 'detallado' ? 'detallado' : undefined;
+
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `closed_imp_${index}`,
     nombre,
+    ...(kind ? { kind } : {}),
     closedAt,
     dayKey,
     bcvRateSnapshot,

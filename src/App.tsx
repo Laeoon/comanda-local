@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BcvRateSheet } from './components/BcvRateSheet';
+import { DetailedSaleSheet } from './components/DetailedSaleSheet';
 import {
   IconBox,
   IconCash,
@@ -24,12 +25,14 @@ import type {
   PaymentChannelId,
   Product,
   ShiftCashFund,
+  TabItem,
 } from './types.ts';
 import {
   formatRate,
   formatUsd,
   generateId,
   getLocalDayKey,
+  normalizeText,
   round2,
   usdToBs,
 } from './utils/format.ts';
@@ -54,6 +57,7 @@ export default function App() {
   const [state, setState] = useState<AppState>(() => loadState());
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
   const [bcvSheetOpen, setBcvSheetOpen] = useState(false);
+  const [detailedSheetOpen, setDetailedSheetOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -198,9 +202,11 @@ export default function App() {
 
   const handleCreateTab = (name: string) => {
     const now = new Date().toISOString();
+    const isDetallado = normalizeText(name).startsWith('detallado');
     const newTab: OpenTab = {
       id: generateId('tab'),
       nombre: name,
+      ...(isDetallado ? { kind: 'detallado' as const } : {}),
       createdAt: now,
       updatedAt: now,
       items: [],
@@ -654,11 +660,17 @@ export default function App() {
       const totalUsd = round2(closedItems.reduce((sum, i) => sum + i.subtotalUsd, 0));
       const totalBs = usdToBs(totalUsd, rateSnapshot);
 
+      const inheritedKind =
+        tab.kind === 'detallado' || normalizeText(tab.nombre).startsWith('detallado')
+          ? ('detallado' as const)
+          : undefined;
+
       const closedRecord: ClosedTab =
         payload.status === 'debt'
           ? {
               id: generateId('debt'),
               nombre: tab.nombre,
+              ...(inheritedKind ? { kind: inheritedKind } : {}),
               closedAt: nowIso,
               dayKey,
               bcvRateSnapshot: rateSnapshot,
@@ -674,6 +686,7 @@ export default function App() {
           : {
               id: generateId('sale'),
               nombre: tab.nombre,
+              ...(inheritedKind ? { kind: inheritedKind } : {}),
               closedAt: nowIso,
               dayKey,
               bcvRateSnapshot: rateSnapshot,
@@ -740,6 +753,93 @@ export default function App() {
 
   const handleCloseTabAsDebt = (tabId: string, debtNote: string) => {
     closeTabInternal(tabId, { status: 'debt', debtNote });
+  };
+
+  // Immediate walk-up sale ("Detallado"): deducts stock and records paid sale right away
+  const handleQuickDetailedSale = (
+    items: TabItem[],
+    note: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+  ) => {
+    if (items.length === 0) return;
+    const prevProducts = state.products;
+    const prevClosedTabs = state.closedTabs;
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dayKey = getLocalDayKey(now);
+    const rateSnapshot = state.settings.bcvRate;
+    const productMap = new Map(state.products.map((p) => [p.id, p]));
+
+    const closedItems = items.map((item) => {
+      const liveProduct = productMap.get(item.productId);
+      const unitUsd = liveProduct ? liveProduct.precioUsd : item.precioUsd;
+      const nombre = liveProduct ? liveProduct.nombre : item.nombre;
+      const subtotalUsd = round2(unitUsd * item.cantidad);
+      const subtotalBs = usdToBs(subtotalUsd, rateSnapshot);
+      return {
+        productId: item.productId,
+        nombre,
+        cantidad: item.cantidad,
+        precioUnitarioUsd: unitUsd,
+        subtotalUsd,
+        subtotalBs,
+      };
+    });
+
+    const totalUsd = round2(closedItems.reduce((sum, i) => sum + i.subtotalUsd, 0));
+    const totalBs = usdToBs(totalUsd, rateSnapshot);
+    const label = note ? `Detallado · ${note}` : 'Detallado';
+
+    const closedRecord: ClosedTab = {
+      id: generateId('det'),
+      nombre: label,
+      kind: 'detallado',
+      closedAt: nowIso,
+      dayKey,
+      bcvRateSnapshot: rateSnapshot,
+      status: 'paid',
+      payments,
+      tipUsd: round2(tipUsd),
+      tipBs: round2(tipBs),
+      tipChannelId,
+      totalUsd,
+      totalBs,
+      items: closedItems,
+    };
+
+    const soldQty = new Map<string, number>();
+    for (const item of items) {
+      soldQty.set(item.productId, (soldQty.get(item.productId) ?? 0) + item.cantidad);
+    }
+
+    setState((prev) => ({
+      ...prev,
+      updatedAt: nowIso,
+      products: prev.products.map((p) => {
+        const sold = soldQty.get(p.id);
+        if (!sold) return p;
+        return {
+          ...p,
+          stock: Math.max(0, p.stock - sold),
+          usageCount: p.usageCount + sold,
+        };
+      }),
+      closedTabs: [closedRecord, ...prev.closedTabs],
+    }));
+
+    showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success', () => {
+      setState((prev) => ({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        products: prevProducts,
+        closedTabs: prevClosedTabs,
+      }));
+      showToast('Cobro detallado deshecho.', 'neutral');
+    });
   };
 
   // Settle an existing debt from Caja (moves amount from Deuda -> Total Cobrado)
@@ -959,6 +1059,7 @@ export default function App() {
             paymentChannels={state.settings.paymentChannels}
             onOpenTabInComanda={handleOpenTabInComanda}
             onCreateTabAndOpen={handleCreateTabAndOpen}
+            onOpenDetailedSale={() => setDetailedSheetOpen(true)}
             onSettleDebt={handleSettleDebt}
           />
         )}
@@ -971,6 +1072,7 @@ export default function App() {
             bcvRate={state.settings.bcvRate}
             paymentChannels={state.settings.paymentChannels}
             onGoToMesas={() => setActiveNav('mesas')}
+            onOpenDetailedSale={() => setDetailedSheetOpen(true)}
             onSelectTab={handleSelectTab}
             onCreateTab={handleCreateTab}
             onRenameTab={handleRenameTab}
@@ -1118,6 +1220,16 @@ export default function App() {
         updatedAt={state.settings.bcvUpdatedAt}
         onClose={() => setBcvSheetOpen(false)}
         onSaveRate={handleSaveBcvRate}
+      />
+
+      {/* Quick Detailed Sale Sheet ("Detallado") */}
+      <DetailedSaleSheet
+        open={detailedSheetOpen}
+        products={state.products}
+        bcvRate={state.settings.bcvRate}
+        paymentChannels={state.settings.paymentChannels}
+        onClose={() => setDetailedSheetOpen(false)}
+        onConfirmDetailedSale={handleQuickDetailedSale}
       />
 
       {/* Live Feedback Toast (bottom floating pill with optional Undo — never blocks top tabs) */}

@@ -35,6 +35,7 @@ interface ComandaViewProps {
   bcvRate: number;
   paymentChannels: PaymentChannelConfig[];
   onGoToMesas: () => void;
+  onOpenDetailedSale: () => void;
   onSelectTab: (tabId: string) => void;
   onCreateTab: (name: string) => void;
   onRenameTab: (tabId: string, newName: string) => void;
@@ -67,7 +68,15 @@ interface PendingConfirmedEdit {
   initialNextQty: number;
 }
 
-const QUICK_TAB_PRESETS = ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Barra', 'Terraza', 'Para llevar'];
+const QUICK_TAB_PRESETS = [
+  'Mesa 1',
+  'Mesa 2',
+  'Mesa 3',
+  'Mesa 4',
+  'Barra',
+  'Detallado',
+  'Para llevar',
+];
 
 export function ComandaView({
   products,
@@ -76,6 +85,7 @@ export function ComandaView({
   bcvRate,
   paymentChannels,
   onGoToMesas,
+  onOpenDetailedSale,
   onSelectTab,
   onCreateTab,
   onRenameTab,
@@ -375,6 +385,16 @@ export function ComandaView({
               );
             })}
           </div>
+          <button
+            type="button"
+            id="btn-comanda-detallado"
+            className="tab-add-btn"
+            style={{ borderStyle: 'solid' }}
+            onClick={onOpenDetailedSale}
+            aria-label="Cobro detallado"
+          >
+            <span>Detallado</span>
+          </button>
           <button
             type="button"
             id="btn-new-tab"

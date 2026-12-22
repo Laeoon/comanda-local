@@ -2066,7 +2066,7 @@ button:focus-visible {
   bottom: calc(var(--nav-h) + var(--safe-bottom) + 12px);
   left: 50%;
   transform: translateX(-50%);
-  width: auto;
+  width: max-content;
   max-width: calc(min(100vw, var(--app-max-w)) - 24px);
   z-index: 78;
   padding: 8px 14px;

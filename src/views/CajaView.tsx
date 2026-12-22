@@ -490,6 +490,9 @@ export function CajaView({
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                         <strong style={{ fontSize: '0.95rem' }}>{tab.nombre}</strong>
+                        {tab.kind === 'detallado' && (
+                          <span className="status-pill neutral">Detallado</span>
+                        )}
                         <span
                           className={`status-pill ${tab.status === 'debt' ? 'debt' : 'ok'}`}
                         >
