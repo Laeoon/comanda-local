@@ -20,7 +20,34 @@
     <title>Comanda Local — Cuentas, Inventario y Caja</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="boot-fallback" style="font-family:system-ui,sans-serif;color:#e8f1ee;padding:28px 20px;text-align:center"><p style="font-size:1.1rem;margin:0 0 6px">Comanda Local</p><p id="boot-msg" style="opacity:.75;margin:0">Cargando…</p></div></div>
+    <script>
+      (function () {
+        var errs = [];
+        function show(m) {
+          errs.push(String(m));
+          var el = document.getElementById('boot-msg');
+          if (el) el.textContent = 'Error al abrir: ' + errs.join(' | ');
+        }
+        window.addEventListener('error', function (e) { show(e.message || 'error de carga'); });
+        window.addEventListener('unhandledrejection', function (e) { show((e.reason && e.reason.message) || e.reason); });
+        setTimeout(function () {
+          var el = document.getElementById('boot-msg');
+          if (!el) return;
+          if (!errs.length) el.textContent = 'Está tardando más de lo normal…';
+          var b = document.createElement('button');
+          b.textContent = 'Limpiar y reintentar';
+          b.style.cssText = 'margin-top:16px;padding:12px 18px;border-radius:10px;border:0;font-size:1rem';
+          b.onclick = function () {
+            var jobs = [];
+            if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (r) { return Promise.all(r.map(function (x) { return x.unregister(); })); }));
+            if (window.caches) jobs.push(caches.keys().then(function (k) { return Promise.all(k.map(function (x) { return caches.delete(x); })); }));
+            Promise.all(jobs).then(function () { location.reload(); }, function () { location.reload(); });
+          };
+          el.parentNode.appendChild(b);
+        }, 8000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
