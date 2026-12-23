@@ -40,6 +40,22 @@ export interface CloudDataBundle {
   ready: boolean;
 }
 
+const EMPTY_CLOUD_BUNDLE: CloudDataBundle = {
+  settings: null,
+  adminPin: '',
+  products: [],
+  stockItems: [],
+  openTabs: [],
+  closedTabs: [],
+  cashFundsByDay: {},
+  wasteLogs: [],
+  internalConsumption: [],
+  bossInbox: [],
+  teamUsers: [],
+  teamEmailsByUid: {},
+  ready: false,
+};
+
 export function useCloudSync() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -49,21 +65,7 @@ export function useCloudSync() {
   const [loadedUid, setLoadedUid] = useState<string | null>(null);
   const profileLoading = Boolean(firebaseUser && loadedUid !== firebaseUser.uid);
 
-  const [cloud, setCloud] = useState<CloudDataBundle>({
-    settings: null,
-    adminPin: '',
-    products: [],
-    stockItems: [],
-    openTabs: [],
-    closedTabs: [],
-    cashFundsByDay: {},
-    wasteLogs: [],
-    internalConsumption: [],
-    bossInbox: [],
-    teamUsers: [],
-    teamEmailsByUid: {},
-    ready: false,
-  });
+  const [cloud, setCloud] = useState<CloudDataBundle>(EMPTY_CLOUD_BUNDLE);
 
   const prevPendingCountRef = useRef<number | null>(null);
   const prevReadyCountRef = useRef<number | null>(null);
@@ -79,7 +81,9 @@ export function useCloudSync() {
       if (!user) {
         setUserProfile(null);
         setLoadedUid(null);
-        setCloud((prev) => ({ ...prev, ready: false, adminPin: '' }));
+        prevPendingCountRef.current = null;
+        prevReadyCountRef.current = null;
+        setCloud(EMPTY_CLOUD_BUNDLE);
       }
     });
     return () => {
@@ -101,9 +105,15 @@ export function useCloudSync() {
         setUserProfile(initialProfile);
         setLoadedUid(targetUid);
         setAuthError('');
-        unsubProfile = subscribeOwnProfile(targetUid, (next) => {
-          if (active) setUserProfile(next);
-        });
+        unsubProfile = subscribeOwnProfile(
+          targetUid,
+          (next) => {
+            if (active) setUserProfile(next);
+          },
+          (err) => {
+            console.warn('[Comanda Sync] profile:', err.message);
+          },
+        );
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -126,101 +136,150 @@ export function useCloudSync() {
       (userProfile.onShift || userProfile.isOwner || userProfile.isAdmin),
   );
 
+  const profileUid = userProfile?.uid ?? '';
+  const isBossOrAdmin = Boolean(userProfile?.isOwner || userProfile?.isAdmin);
+  const canReadClosedTabs = Boolean(
+    isBossOrAdmin ||
+      userProfile?.stations.mesero ||
+      userProfile?.stations.cajeroSoft ||
+      userProfile?.stations.cajeroFull,
+  );
+  const canReadCashFunds = Boolean(isBossOrAdmin || userProfile?.stations.cajeroFull);
+
   // 3. Subscribe to live business collections ONLY when authorized (aligned with firestore.rules)
   useEffect(() => {
-    if (!isAuthorizedInCloud || !userProfile) return;
+    if (!isAuthorizedInCloud || !profileUid) return;
+
+    const onSnapErr = (label: string) => (err: Error) => {
+      console.warn(`[Comanda Sync] ${label}:`, err.message);
+    };
 
     const unsubs: Array<() => void> = [];
-    const isBossOrAdmin = userProfile.isOwner || userProfile.isAdmin;
-    const canReadClosedTabs =
-      isBossOrAdmin ||
-      userProfile.stations.mesero ||
-      userProfile.stations.cajeroSoft ||
-      userProfile.stations.cajeroFull;
 
     unsubs.push(
-      subscribeSettings((settings) => {
-        setCloud((prev) => ({ ...prev, settings, ready: true }));
-      }),
+      subscribeSettings(
+        (settings) => {
+          setCloud((prev) => ({ ...prev, settings, ready: true }));
+        },
+        onSnapErr('settings'),
+      ),
     );
     unsubs.push(
-      subscribeCollection<Product>('products', (products) => {
-        setCloud((prev) => ({ ...prev, products }));
-      }),
+      subscribeCollection<Product>(
+        'products',
+        (products) => {
+          setCloud((prev) => ({ ...prev, products }));
+        },
+        onSnapErr('products'),
+      ),
     );
     unsubs.push(
-      subscribeCollection<StockItem>('stockItems', (stockItems) => {
-        setCloud((prev) => ({ ...prev, stockItems }));
-      }),
+      subscribeCollection<StockItem>(
+        'stockItems',
+        (stockItems) => {
+          setCloud((prev) => ({ ...prev, stockItems }));
+        },
+        onSnapErr('stockItems'),
+      ),
     );
     unsubs.push(
-      subscribeCollection<OpenTab>('openTabs', (openTabs) => {
-        // Play soft chime when new pending or ready orders arrive in real time
-        let pending = 0;
-        let ready = 0;
-        for (const t of openTabs) {
-          for (const item of t.items) {
-            if ((item.prepStatus ?? 'pending') === 'pending') pending += 1;
-            if (item.prepStatus === 'ready') ready += 1;
+      subscribeCollection<OpenTab>(
+        'openTabs',
+        (openTabs) => {
+          // Play soft chime when new pending or ready orders arrive in real time
+          let pending = 0;
+          let ready = 0;
+          for (const t of openTabs) {
+            for (const item of t.items) {
+              if ((item.prepStatus ?? 'pending') === 'pending') pending += 1;
+              if (item.prepStatus === 'ready') ready += 1;
+            }
           }
-        }
-        if (prevPendingCountRef.current !== null && pending > prevPendingCountRef.current) {
-          playSoftChime('order');
-        } else if (prevReadyCountRef.current !== null && ready > prevReadyCountRef.current) {
-          playSoftChime('ready');
-        }
-        prevPendingCountRef.current = pending;
-        prevReadyCountRef.current = ready;
+          if (prevPendingCountRef.current !== null && pending > prevPendingCountRef.current) {
+            playSoftChime('order');
+          } else if (prevReadyCountRef.current !== null && ready > prevReadyCountRef.current) {
+            playSoftChime('ready');
+          }
+          prevPendingCountRef.current = pending;
+          prevReadyCountRef.current = ready;
 
-        setCloud((prev) => ({ ...prev, openTabs }));
-      }),
+          setCloud((prev) => ({ ...prev, openTabs }));
+        },
+        onSnapErr('openTabs'),
+      ),
     );
     if (canReadClosedTabs) {
       unsubs.push(
-        subscribeCollection<ClosedTab>('closedTabs', (closedTabs) => {
-          setCloud((prev) => ({ ...prev, closedTabs }));
-        }),
+        subscribeCollection<ClosedTab>(
+          'closedTabs',
+          (closedTabs) => {
+            setCloud((prev) => ({ ...prev, closedTabs }));
+          },
+          onSnapErr('closedTabs'),
+        ),
       );
     }
-    if (isBossOrAdmin || userProfile.stations.cajeroFull) {
+    if (canReadCashFunds) {
       unsubs.push(
-        subscribeCashFunds((cashFundsByDay) => {
-          setCloud((prev) => ({ ...prev, cashFundsByDay }));
-        }),
+        subscribeCashFunds(
+          (cashFundsByDay) => {
+            setCloud((prev) => ({ ...prev, cashFundsByDay }));
+          },
+          onSnapErr('cashFunds'),
+        ),
       );
     }
     unsubs.push(
-      subscribeCollection<WasteLog>('wasteLogs', (wasteLogs) => {
-        setCloud((prev) => ({ ...prev, wasteLogs }));
-      }),
+      subscribeCollection<WasteLog>(
+        'wasteLogs',
+        (wasteLogs) => {
+          setCloud((prev) => ({ ...prev, wasteLogs }));
+        },
+        onSnapErr('wasteLogs'),
+      ),
     );
     unsubs.push(
-      subscribeCollection<InternalConsumption>('internalConsumption', (internalConsumption) => {
-        setCloud((prev) => ({ ...prev, internalConsumption }));
-      }),
+      subscribeCollection<InternalConsumption>(
+        'internalConsumption',
+        (internalConsumption) => {
+          setCloud((prev) => ({ ...prev, internalConsumption }));
+        },
+        onSnapErr('internalConsumption'),
+      ),
     );
     if (isBossOrAdmin) {
       unsubs.push(
-        subscribeAdminSecurity((adminPin) => {
-          setCloud((prev) => ({ ...prev, adminPin }));
-        }),
+        subscribeAdminSecurity(
+          (adminPin) => {
+            setCloud((prev) => ({ ...prev, adminPin }));
+          },
+          onSnapErr('adminSecurity'),
+        ),
       );
       unsubs.push(
-        subscribeCollection<BossInboxItem>('bossInbox', (bossInbox) => {
-          setCloud((prev) => ({ ...prev, bossInbox }));
-        }),
+        subscribeCollection<BossInboxItem>(
+          'bossInbox',
+          (bossInbox) => {
+            setCloud((prev) => ({ ...prev, bossInbox }));
+          },
+          onSnapErr('bossInbox'),
+        ),
       );
       unsubs.push(
-        subscribeUsersTeam((teamUsers, teamEmailsByUid) => {
-          setCloud((prev) => ({ ...prev, teamUsers, teamEmailsByUid }));
-        }),
+        subscribeUsersTeam(
+          (teamUsers, teamEmailsByUid) => {
+            setCloud((prev) => ({ ...prev, teamUsers, teamEmailsByUid }));
+          },
+          onSnapErr('team'),
+        ),
       );
     }
 
     return () => {
       for (const u of unsubs) u();
+      setCloud(EMPTY_CLOUD_BUNDLE);
     };
-  }, [isAuthorizedInCloud, userProfile]);
+  }, [isAuthorizedInCloud, profileUid, isBossOrAdmin, canReadClosedTabs, canReadCashFunds]);
 
   const handleSignInGoogle = async () => {
     setAuthBusy(true);

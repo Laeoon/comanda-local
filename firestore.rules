@@ -15,10 +15,11 @@ rules_version = '2';
 //     businessName (string 1..100), theme ('caribe_dark'|'caribe_light'),
 //     paymentChannels (list 1..20), defaultCashFund (map {usd, bs}),
 //     shiftCutoffHour (int 0..23), defaultDeliveryFeeUsd (optional number 0..1000).
-// - settings/adminSecurity (Boss/Admin ONLY): adminPin (string 0..10), updatedAt (string <= 40).
+// - settings/adminSecurity (Boss/Admin read, Owner write): adminPin (string 0..10), updatedAt (string <= 40).
+//     NOTE: On Spark free tier (no Cloud Functions), adminPin is a shared-device UI lock only.
 // - products/{productId}: id (string == productId, immutable), nombre (string 1..120),
 //     categoria (string 1..60), precioUsd (number 0..100000), stock (number 0..1000000),
-//     stockMinimo (number 0..100000), usageCount (number 0..10000000),
+//     stockMinimo (number 0..100000), usageCount (int 0..10000000),
 //     optional: available (bool), station ('barra'|'cocina'|'otro'), isQuickBeer (bool),
 //     isService (bool), removableIngredients (list <= 20), extras (list <= 20),
 //     mixerChoices (list <= 20), recipe (list <= 30).
@@ -39,14 +40,14 @@ rules_version = '2';
 //     totalUsd (number 0..1000000, immutable), totalBs (number 0..1000000000, immutable),
 //     items (list <= 120, immutable), optional: kind, serviceType, deliveryFeeUsd,
 //     tipChannelId (string <= 40), debtNote (string <= 300), settledAt (string <= 40),
-//     closedByUid (string <= 128, immutable), closedByName (string <= 120, immutable).
+//     closedByUid (string <= 128), closedByName (string <= 120).
 // - paymentReceipts/{receiptId}: id (string == receiptId, immutable), dayKey (YYYY-MM-DD),
 //     tabName (string 1..100), channelId (string <= 40), channelLabel (string 1..80),
 //     amountBs (number >= 0), amountUsd (number >= 0), reference (optional string <= 60),
 //     dataUrl (raster image base64 data URI <= 260000), uploadedByUid (string == auth.uid),
 //     uploadedByName (string 1..120), createdAt (string <= 40).
-// - cashFunds/{dayKey}: dayKey (YYYY-MM-DD), usd (number 0..1000000), bs (number 0..1000000000),
-//     closedAt (optional string <= 40), closedByName (optional string <= 120).
+// - cashFunds/{dayKey}: keyed by dayKey (YYYY-MM-DD), usd (number 0..1000000),
+//     bs (number 0..1000000000), closedAt (optional string <= 40), closedByName (optional string <= 120).
 // - wasteLogs/{logId}: id (string == logId), dayKey (YYYY-MM-DD),
 //     area ('barra'|'cocina'|'empaques'), source ('cuenta'|'interno'),
 //     tabName (optional string <= 100), itemName (string 1..120), quantity (number > 0),
@@ -68,27 +69,37 @@ rules_version = '2';
 // Access Matrix:
 // - users/{userId}: get: self or Boss/Admin; list: Boss/Admin;
 //     create: self (pending, zero privileges) or bootstrapped Owner;
-//     update: non-revoked self (displayName/photoURL/updatedAt only) or Boss/Admin (non-owner roles/shift);
+//     update: non-revoked self (displayName/photoURL/updatedAt only), Owner self-update,
+//     Owner editing others (status/onShift/isAdmin/stations/updatedAt only),
+//     or delegated Admin editing non-owner/non-admin staff (status/onShift/stations/updatedAt only);
 //     delete: denied (revoke via status='revoked').
 // - users_private/{userId}: get: self or Boss/Admin; list: Boss/Admin;
 //     create/update: non-revoked self (verified token email match); delete: denied.
-// - settings/business: get: active on-shift staff; list/delete: denied;
+// - settings/business: get: active staff (including off-shift Boss/Admin/bootstrapped Owner); list/delete: denied;
 //     create: Boss/Admin; update: Boss/Admin, or active CajaFull (bcvRate/bcvUpdatedAt only).
-// - settings/adminSecurity: get/create/update: Boss/Admin ONLY; list/delete: denied.
+// - settings/adminSecurity: get: Boss/Admin; create/update: bootstrapped Owner ONLY; list/delete: denied.
+//     NOTE: shared-device UI lock on Spark free tier (no Cloud Functions).
 // - products/{productId}: get/list: active staff; create/delete: Boss/Admin;
-//     update: Boss/Admin (full), Cocinero (available/stock on cocina), Bartender (available/stock on barra/otro),
-//     Charger (decrement stock, increment usageCount), other active staff (increment usageCount only).
+//     update: Boss/Admin (full), Cocinero (available/stock on cocina, no deleteField on available),
+//     Bartender (available/stock on barra/otro, no deleteField on available),
+//     CajaFull (available bool only), Charger (decrement stock <= 500/write, usageCount int delta <= 100),
+//     other active staff (usageCount int delta 1..100 only).
 // - stockItems/{itemId}: get/list: active staff; create/update/delete: Boss/Admin or matching station role.
 // - openTabs/{tabId}: get/list: active staff; create/delete: active Mesero/Charger/Boss/Admin;
 //     update: Mesero/Charger/Boss/Admin (immutable id/createdAt/createdByUid/createdByName),
-//     or Kitchen/Bar (items/updatedAt only).
+//     or Kitchen/Bar (items/updatedAt only — Spark-tier insider-trust trade-off without per-item subcollections/Cloud Functions).
 // - closedTabs/{tabId}: get/list: active Mesero/Charger/Boss/Admin;
-//     create: active Charger (closedByUid == auth.uid, or Boss/Admin for backup import) with non-empty payments if paid;
-//     update: active Charger (debt -> paid allowlisted settlement with settledAt & payments) or Boss/Admin backup restore;
-//     delete: Boss/Admin or CajaFull.
+//     create: active Charger (closedByUid == auth.uid, or Boss/Admin);
+//     paid requires full payment coverage across all 1..9 entries (or totalUsd == 0 && totalBs == 0 && payments == []);
+//     non-Boss/Admin paid forbids settledAt/debtNote; debt forbids payments/tips/tipChannelId/settledAt;
+//     update: active Charger (debt -> paid allowlisted settlement with non-decreasing tips, settledAt & full valid payments)
+//     or Boss/Admin (immutable id/nombre/closedAt/dayKey/bcvRateSnapshot/totalUsd/totalBs/items/closedByUid/closedByName + consistent status/payments/tips);
+//     delete: Boss/Admin ONLY.
+//     NOTE: Spark-tier Firestore rules cannot iterate variable-length lists up to 120 items; leading item checks + all 9 payment entries are validated.
 // - paymentReceipts/{receiptId}: get: Boss/Admin, CajaFull, or uploader; list: Boss/Admin or CajaFull;
 //     create: active Charger (uploadedByUid == auth.uid, raster base64 image); update: denied; delete: Boss/Admin.
-// - cashFunds/{dayKey}: get/list/create/update: Boss/Admin or active CajaFull; delete: Boss/Admin.
+// - cashFunds/{dayKey}: get/list: Boss/Admin or active CajaFull;
+//     create/update: Boss/Admin (full) or active CajaFull (only when closedAt and closedByName are absent); delete: Boss/Admin.
 // - wasteLogs/{logId}: get/list: active staff; create: active staff (reportedByUid == auth.uid);
 //     update: denied; delete: Boss/Admin.
 // - internalConsumption/{recordId}: get/list: active staff; create: active staff (recordedByUid == auth.uid);
@@ -200,7 +211,7 @@ service cloud.firestore {
     function isValidDayKey(val) {
       return val is string
         && val.size() == 10
-        && val.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+        && val.matches("^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
     }
 
     function isOptionalString(data, field, maxLen) {
@@ -229,7 +240,7 @@ service cloud.firestore {
     function isValidUrl(url) {
       return url is string
         && url.size() <= 2048
-        && (url.matches("^https://.*") || url.matches("^http://.*"));
+        && url.matches("^https://.*");
     }
 
     function isValidStations(s) {
@@ -280,14 +291,84 @@ service cloud.firestore {
         && isNonEmptyString(data.updatedAt, 40);
     }
 
+    function isValidDefaultCashFund(f) {
+      return f is map
+        && f.keys().hasAll(['usd', 'bs'])
+        && f.keys().hasOnly(['usd', 'bs'])
+        && f.usd is number && f.usd >= 0 && f.usd <= 1000000
+        && f.bs is number && f.bs >= 0 && f.bs <= 1000000000;
+    }
+
     function isValidCashFundMap(f) {
       return f is map
         && f.keys().hasAll(['usd', 'bs'])
         && f.keys().hasOnly(['usd', 'bs', 'closedAt', 'closedByName'])
         && f.usd is number && f.usd >= 0 && f.usd <= 1000000
         && f.bs is number && f.bs >= 0 && f.bs <= 1000000000
-        && isOptionalString(f, 'closedAt', 40)
-        && isOptionalString(f, 'closedByName', 120);
+        && (!('closedAt' in f) || isNonEmptyString(f.closedAt, 40))
+        && (!('closedByName' in f) || isNonEmptyString(f.closedByName, 120));
+    }
+
+    function isValidChannelId(ch) {
+      return ch == 'efectivo_usd'
+        || ch == 'efectivo_bs'
+        || ch == 'punto_banesco'
+        || ch == 'punto_bancamiga'
+        || ch == 'banesco_personal'
+        || ch == 'provincial_personal'
+        || ch == 'vzla_personal'
+        || ch == 'vzla_juridico'
+        || ch == 'bancamiga_juridico';
+    }
+
+    function isValidPaymentEntry(p) {
+      return p is map
+        && p.keys().hasAll(['channelId', 'amountUsd', 'amountBs'])
+        && p.keys().hasOnly([
+          'channelId', 'amountUsd', 'amountBs', 'labelSnapshot', 'reference', 'receiptId'
+        ])
+        && isValidChannelId(p.channelId)
+        && p.amountUsd is number && p.amountUsd >= 0 && p.amountUsd <= 1000000
+        && p.amountBs is number && p.amountBs >= 0 && p.amountBs <= 1000000000
+        && (p.amountUsd > 0 || p.amountBs > 0)
+        && isOptionalString(p, 'labelSnapshot', 80)
+        && isOptionalString(p, 'reference', 60)
+        && isOptionalString(p, 'receiptId', 80);
+    }
+
+    function isValidPaymentAt(payments, idx) {
+      return payments.size() <= idx || isValidPaymentEntry(payments[idx]);
+    }
+
+    function payUsdAt(payments, idx) {
+      return payments.size() > idx ? payments[idx].amountUsd : 0;
+    }
+
+    function payBsAt(payments, idx) {
+      return payments.size() > idx ? payments[idx].amountBs : 0;
+    }
+
+    function hasValidPaidPayments(data) {
+      return (data.totalUsd == 0 && data.totalBs == 0 && data.payments.size() == 0)
+        || (data.payments.size() >= 1
+          && data.payments.size() <= 9
+          && isValidPaymentAt(data.payments, 0)
+          && isValidPaymentAt(data.payments, 1)
+          && isValidPaymentAt(data.payments, 2)
+          && isValidPaymentAt(data.payments, 3)
+          && isValidPaymentAt(data.payments, 4)
+          && isValidPaymentAt(data.payments, 5)
+          && isValidPaymentAt(data.payments, 6)
+          && isValidPaymentAt(data.payments, 7)
+          && isValidPaymentAt(data.payments, 8)
+          && (payUsdAt(data.payments, 0) + payUsdAt(data.payments, 1) + payUsdAt(data.payments, 2)
+            + payUsdAt(data.payments, 3) + payUsdAt(data.payments, 4) + payUsdAt(data.payments, 5)
+            + payUsdAt(data.payments, 6) + payUsdAt(data.payments, 7) + payUsdAt(data.payments, 8))
+            >= data.totalUsd - 0.05
+          && (payBsAt(data.payments, 0) + payBsAt(data.payments, 1) + payBsAt(data.payments, 2)
+            + payBsAt(data.payments, 3) + payBsAt(data.payments, 4) + payBsAt(data.payments, 5)
+            + payBsAt(data.payments, 6) + payBsAt(data.payments, 7) + payBsAt(data.payments, 8))
+            >= data.totalBs - (data.totalBs * 0.01 + 1));
     }
 
     function isValidSettings(data) {
@@ -306,7 +387,14 @@ service cloud.firestore {
         && (data.theme == 'caribe_dark' || data.theme == 'caribe_light')
         && data.paymentChannels is list
         && data.paymentChannels.size() >= 1 && data.paymentChannels.size() <= 20
-        && isValidCashFundMap(data.defaultCashFund)
+        && data.paymentChannels[0] is map
+        && data.paymentChannels[0].keys().hasAll(['id', 'label', 'nativeCurrency', 'enabled'])
+        && data.paymentChannels[0].keys().hasOnly(['id', 'label', 'nativeCurrency', 'enabled'])
+        && isValidChannelId(data.paymentChannels[0].id)
+        && isNonEmptyString(data.paymentChannels[0].label, 80)
+        && (data.paymentChannels[0].nativeCurrency == 'USD' || data.paymentChannels[0].nativeCurrency == 'BS')
+        && data.paymentChannels[0].enabled is bool
+        && isValidDefaultCashFund(data.defaultCashFund)
         && data.shiftCutoffHour is int && data.shiftCutoffHour >= 0 && data.shiftCutoffHour <= 23
         && isOptionalNumberRange(data, 'defaultDeliveryFeeUsd', 0, 1000);
     }
@@ -334,7 +422,7 @@ service cloud.firestore {
         && data.precioUsd is number && data.precioUsd >= 0 && data.precioUsd <= 100000
         && data.stock is number && data.stock >= 0 && data.stock <= 1000000
         && data.stockMinimo is number && data.stockMinimo >= 0 && data.stockMinimo <= 100000
-        && data.usageCount is number && data.usageCount >= 0 && data.usageCount <= 10000000
+        && data.usageCount is int && data.usageCount >= 0 && data.usageCount <= 10000000
         && isOptionalBool(data, 'available')
         && (!('station' in data) || data.station == 'barra' || data.station == 'cocina' || data.station == 'otro')
         && isOptionalBool(data, 'isQuickBeer')
@@ -382,6 +470,13 @@ service cloud.firestore {
         && isNonEmptyString(data.createdAt, 40)
         && isNonEmptyString(data.updatedAt, 40)
         && data.items is list && data.items.size() <= 120
+        && (data.items.size() == 0
+          || (data.items[0] is map
+            && data.items[0].keys().hasAll(['productId', 'nombre', 'precioUsd', 'cantidad'])
+            && isNonEmptyString(data.items[0].productId, 80)
+            && isNonEmptyString(data.items[0].nombre, 120)
+            && data.items[0].precioUsd is number && data.items[0].precioUsd >= 0 && data.items[0].precioUsd <= 100000
+            && data.items[0].cantidad is number && data.items[0].cantidad > 0 && data.items[0].cantidad <= 10000))
         && isOptionalListMax(data, 'draftItems', 50)
         && isOptionalListMax(data, 'lastRoundItems', 50);
     }
@@ -406,17 +501,23 @@ service cloud.firestore {
         && isValidDayKey(data.dayKey)
         && data.bcvRateSnapshot is number && data.bcvRateSnapshot > 0 && data.bcvRateSnapshot <= 1000000
         && (data.status == 'paid' || data.status == 'debt')
-        && data.payments is list && data.payments.size() <= 12
+        && data.payments is list && data.payments.size() <= 9
         && data.tipUsd is number && data.tipUsd >= 0 && data.tipUsd <= 100000
         && data.tipBs is number && data.tipBs >= 0 && data.tipBs <= 100000000
-        && isOptionalString(data, 'tipChannelId', 40)
+        && (!('tipChannelId' in data) || isValidChannelId(data.tipChannelId))
         && isOptionalString(data, 'debtNote', 300)
         && isOptionalString(data, 'settledAt', 40)
         && isOptionalString(data, 'closedByUid', 128)
         && isOptionalString(data, 'closedByName', 120)
         && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 1000000
         && data.totalBs is number && data.totalBs >= 0 && data.totalBs <= 1000000000
-        && data.items is list && data.items.size() <= 120;
+        && data.items is list && data.items.size() <= 120
+        && (data.items.size() == 0
+          || (data.items[0] is map
+            && data.items[0].keys().hasAll(['productId', 'nombre', 'cantidad', 'precioUnitarioUsd', 'subtotalUsd', 'subtotalBs'])
+            && isNonEmptyString(data.items[0].nombre, 120)
+            && data.items[0].cantidad is number && data.items[0].cantidad > 0 && data.items[0].cantidad <= 10000
+            && data.items[0].subtotalUsd is number && data.items[0].subtotalUsd >= 0 && data.items[0].subtotalUsd <= 1000000));
     }
 
     function isValidPaymentReceipt(data) {
@@ -432,14 +533,15 @@ service cloud.firestore {
         && isNonEmptyString(data.id, 80)
         && isValidDayKey(data.dayKey)
         && isNonEmptyString(data.tabName, 100)
-        && isNonEmptyString(data.channelId, 40)
+        && isValidChannelId(data.channelId)
         && isNonEmptyString(data.channelLabel, 80)
         && data.amountBs is number && data.amountBs >= 0 && data.amountBs <= 1000000000
         && data.amountUsd is number && data.amountUsd >= 0 && data.amountUsd <= 1000000
+        && (data.amountUsd > 0 || data.amountBs > 0)
         && isOptionalString(data, 'reference', 60)
         && data.dataUrl is string
         && data.dataUrl.size() >= 30 && data.dataUrl.size() <= 260000
-        && data.dataUrl.matches("^data:image/(jpeg|jpg|png|webp);base64,.*")
+        && data.dataUrl.matches("^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$")
         && isNonEmptyString(data.uploadedByUid, 128)
         && isNonEmptyString(data.uploadedByName, 120)
         && isNonEmptyString(data.createdAt, 40);
@@ -542,9 +644,18 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['uid', 'createdAt'])
         && (
           (isBootstrappedOwner() && isOwner(userId))
+          || (isBootstrappedOwner()
+            && !isOwner(userId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'onShift', 'isAdmin', 'stations', 'updatedAt'
+            ]))
           || (isBossOrAdmin()
-            && areImmutableFieldsUnchanged(['isOwner'])
-            && (resource.data.isOwner == false || isBootstrappedOwner()))
+            && !isBootstrappedOwner()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'onShift', 'stations', 'updatedAt'
+            ])
+            && resource.data.isOwner == false
+            && resource.data.isAdmin == false)
           || (isOwner(userId)
             && resource.data.status != 'revoked'
             && areImmutableFieldsUnchanged([
@@ -559,6 +670,7 @@ service cloud.firestore {
       allow get: if isOwner(userId) || isBossOrAdmin();
       allow list: if isBossOrAdmin();
       allow create: if isOwner(userId)
+        && (!callerHasProfile() || callerProfile().status != 'revoked')
         && isValidUserPrivate(request.resource.data)
         && request.resource.data.uid == userId
         && request.auth.token.get('email_verified', false) == true
@@ -576,10 +688,15 @@ service cloud.firestore {
       allow get: if (settingId == 'business' && isActiveStaff())
         || (settingId == 'adminSecurity' && isBossOrAdmin());
       allow list: if false;
-      allow create: if isBossOrAdmin()
-        && (
-          (settingId == 'business' && isValidSettings(request.resource.data))
-          || (settingId == 'adminSecurity' && isValidAdminSecurity(request.resource.data))
+      allow create: if (
+          settingId == 'business'
+          && isBossOrAdmin()
+          && isValidSettings(request.resource.data)
+        )
+        || (
+          settingId == 'adminSecurity'
+          && isBootstrappedOwner()
+          && isValidAdminSecurity(request.resource.data)
         );
       allow update: if (
           settingId == 'business'
@@ -594,7 +711,7 @@ service cloud.firestore {
         )
         || (
           settingId == 'adminSecurity'
-          && isBossOrAdmin()
+          && isBootstrappedOwner()
           && isValidAdminSecurity(request.resource.data)
         );
       allow delete: if false;
@@ -613,22 +730,35 @@ service cloud.firestore {
             && resource.data.get('station', 'otro') == 'cocina'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'available', 'stock'
-            ]))
+            ])
+            && (!('available' in request.resource.data.diff(resource.data).affectedKeys())
+              || ('available' in request.resource.data && request.resource.data.available is bool)))
           || (isActiveBartender()
             && (resource.data.get('station', 'otro') == 'barra'
               || resource.data.get('station', 'otro') == 'otro')
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'available', 'stock'
-            ]))
+            ])
+            && (!('available' in request.resource.data.diff(resource.data).affectedKeys())
+              || ('available' in request.resource.data && request.resource.data.available is bool)))
+          || (isActiveCajaFull()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'available'
+            ])
+            && 'available' in request.resource.data
+            && request.resource.data.available is bool)
           || (isActiveCharger()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'stock', 'usageCount'
             ])
             && request.resource.data.stock <= resource.data.stock
-            && request.resource.data.usageCount >= resource.data.usageCount)
+            && resource.data.stock - request.resource.data.stock <= 500
+            && request.resource.data.usageCount >= resource.data.usageCount
+            && request.resource.data.usageCount <= resource.data.usageCount + 100)
           || (isActiveStaff()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usageCount'])
-            && request.resource.data.usageCount >= resource.data.usageCount)
+            && request.resource.data.usageCount > resource.data.usageCount
+            && request.resource.data.usageCount <= resource.data.usageCount + 100)
         );
       allow delete: if isBossOrAdmin();
     }
@@ -641,7 +771,7 @@ service cloud.firestore {
       allow update: if isValidStockItem(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'area'])
         && canManageStockArea(resource.data.area);
-      allow delete: if canManageStockArea(resource.data.area);
+      allow delete: if resource != null && canManageStockArea(resource.data.area);
     }
 
     match /openTabs/{tabId} {
@@ -668,9 +798,18 @@ service cloud.firestore {
         && isValidClosedTab(request.resource.data)
         && request.resource.data.id == tabId
         && (isBossOrAdmin() || request.resource.data.get('closedByUid', '') == request.auth.uid)
-        && (request.resource.data.status != 'paid'
-          || request.resource.data.totalUsd == 0
-          || request.resource.data.payments.size() >= 1);
+        && (
+          (request.resource.data.status == 'debt'
+            && request.resource.data.payments.size() == 0
+            && request.resource.data.tipUsd == 0
+            && request.resource.data.tipBs == 0
+            && !('tipChannelId' in request.resource.data)
+            && !('settledAt' in request.resource.data))
+          || (request.resource.data.status == 'paid'
+            && hasValidPaidPayments(request.resource.data)
+            && (isBossOrAdmin()
+              || (!('settledAt' in request.resource.data) && !('debtNote' in request.resource.data))))
+        );
       allow update: if isValidClosedTab(request.resource.data)
         && (
           (isActiveCharger()
@@ -681,10 +820,24 @@ service cloud.firestore {
             ])
             && 'settledAt' in request.resource.data
             && request.resource.data.settledAt.size() >= 1
-            && (request.resource.data.totalUsd == 0 || request.resource.data.payments.size() >= 1))
-          || (isBossOrAdmin() && areImmutableFieldsUnchanged(['id']))
+            && request.resource.data.tipUsd >= resource.data.tipUsd
+            && request.resource.data.tipBs >= resource.data.tipBs
+            && hasValidPaidPayments(request.resource.data))
+          || (isBossOrAdmin()
+            && areImmutableFieldsUnchanged([
+              'id', 'nombre', 'closedAt', 'dayKey', 'bcvRateSnapshot',
+              'totalUsd', 'totalBs', 'items', 'closedByUid', 'closedByName'
+            ])
+            && ((request.resource.data.status == 'paid'
+                && hasValidPaidPayments(request.resource.data))
+              || (request.resource.data.status == 'debt'
+                && request.resource.data.payments.size() == 0
+                && request.resource.data.tipUsd == 0
+                && request.resource.data.tipBs == 0
+                && !('tipChannelId' in request.resource.data)
+                && !('settledAt' in request.resource.data))))
         );
-      allow delete: if isBossOrAdmin() || isActiveCajaFull();
+      allow delete: if isBossOrAdmin();
     }
 
     match /paymentReceipts/{receiptId} {
@@ -702,9 +855,24 @@ service cloud.firestore {
 
     match /cashFunds/{dayKey} {
       allow get, list: if isBossOrAdmin() || isActiveCajaFull();
-      allow create, update: if (isBossOrAdmin() || isActiveCajaFull())
-        && isValidDayKey(dayKey)
-        && isValidCashFundMap(request.resource.data);
+      allow create: if isValidDayKey(dayKey)
+        && isValidCashFundMap(request.resource.data)
+        && (
+          isBossOrAdmin()
+          || (isActiveCajaFull()
+            && !('closedAt' in request.resource.data)
+            && !('closedByName' in request.resource.data))
+        );
+      allow update: if isValidDayKey(dayKey)
+        && isValidCashFundMap(request.resource.data)
+        && (
+          isBossOrAdmin()
+          || (isActiveCajaFull()
+            && !('closedAt' in resource.data)
+            && !('closedAt' in request.resource.data)
+            && !('closedByName' in resource.data)
+            && !('closedByName' in request.resource.data))
+        );
       allow delete: if isBossOrAdmin();
     }
 

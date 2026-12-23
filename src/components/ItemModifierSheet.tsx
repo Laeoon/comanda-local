@@ -12,9 +12,20 @@ export interface ModifiedOrderSelection {
   note: string;
 }
 
+export interface InitialModifierSelection {
+  quantity?: number;
+  removed?: string[];
+  extras?: SelectedExtra[];
+  mixerLabel?: string;
+  note?: string;
+}
+
 interface ItemModifierSheetProps {
   product: Product | null;
   bcvRate: number;
+  initialSelection?: InitialModifierSelection;
+  confirmVerb?: string;
+  selectionKey?: string;
   onClose: () => void;
   onConfirm: (product: Product, selection: ModifiedOrderSelection) => void;
 }
@@ -22,6 +33,9 @@ interface ItemModifierSheetProps {
 export function ItemModifierSheet({
   product,
   bcvRate,
+  initialSelection,
+  confirmVerb = 'Agregar a cuenta',
+  selectionKey,
   onClose,
   onConfirm,
 }: ItemModifierSheetProps) {
@@ -34,9 +48,11 @@ export function ItemModifierSheet({
     >
       {product && (
         <ItemModifierBody
-          key={product.id}
+          key={selectionKey ?? product.id}
           product={product}
           bcvRate={bcvRate}
+          initialSelection={initialSelection}
+          confirmVerb={confirmVerb}
           onClose={onClose}
           onConfirm={onConfirm}
         />
@@ -48,21 +64,31 @@ export function ItemModifierSheet({
 function ItemModifierBody({
   product,
   bcvRate,
+  initialSelection,
+  confirmVerb,
   onClose,
   onConfirm,
 }: {
   product: Product;
   bcvRate: number;
+  initialSelection?: InitialModifierSelection;
+  confirmVerb: string;
   onClose: () => void;
   onConfirm: (product: Product, selection: ModifiedOrderSelection) => void;
 }) {
-  const [qty, setQty] = useState(1);
-  const [removed, setRemoved] = useState<string[]>([]);
-  const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>([]);
-  const [selectedMixerId, setSelectedMixerId] = useState<string>(
-    product.mixerChoices?.[0]?.id ?? '',
+  const [qty, setQty] = useState(() => Math.max(1, initialSelection?.quantity ?? 1));
+  const [removed, setRemoved] = useState<string[]>(() => initialSelection?.removed ?? []);
+  const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(() =>
+    (initialSelection?.extras ?? []).map((e) => e.id),
   );
-  const [note, setNote] = useState('');
+  const [selectedMixerId, setSelectedMixerId] = useState<string>(() => {
+    if (initialSelection?.mixerLabel) {
+      const match = product.mixerChoices?.find((m) => m.label === initialSelection.mixerLabel);
+      if (match) return match.id;
+    }
+    return product.mixerChoices?.[0]?.id ?? '';
+  });
+  const [note, setNote] = useState(() => initialSelection?.note ?? '');
 
   const selectedExtras = useMemo(
     () => (product.extras ?? []).filter((e) => selectedExtraIds.includes(e.id)),
@@ -236,7 +262,7 @@ function ItemModifierBody({
           }}
         >
           <IconCheck size={19} />
-          <span>Agregar a ronda · {formatUsd(totalUsd)}</span>
+          <span>{confirmVerb} · {formatUsd(totalUsd)}</span>
         </button>
       </div>
     </div>

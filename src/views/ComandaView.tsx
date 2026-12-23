@@ -13,6 +13,7 @@ import {
 } from '../components/Icons';
 import {
   ItemModifierSheet,
+  type InitialModifierSelection,
   type ModifiedOrderSelection,
 } from '../components/ItemModifierSheet';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
@@ -46,6 +47,9 @@ interface ComandaViewProps {
   bcvRate: number;
   paymentChannels: PaymentChannelConfig[];
   canCharge?: boolean;
+  canToggleProducts?: boolean;
+  offProductsCount?: number;
+  onOpenAvailability?: () => void;
   defaultDeliveryFeeUsd?: number;
   onGoToMesas: () => void;
   onOpenDetailedSale: () => void;
@@ -56,6 +60,15 @@ interface ComandaViewProps {
   onDeleteTab: (tabId: string) => void;
   onAddProductToDraft: (product: Product) => void;
   onAddModifiedProductToDraft?: (product: Product, selection: ModifiedOrderSelection) => void;
+  onAddProductDirect?: (product: Product) => void;
+  onAddModifiedProductDirect?: (product: Product, selection: ModifiedOrderSelection) => void;
+  onUpdateLineModifiers?: (
+    tabId: string,
+    lineKey: string,
+    product: Product,
+    selection: ModifiedOrderSelection,
+  ) => void;
+  onQuickDecrementProduct?: (tabId: string, productId: string) => void;
   onUpdateTabService?: (tabId: string, serviceType: TabServiceType, deliveryFeeUsd?: number) => void;
   onUpdateDraftQty: (tabId: string, productId: string, delta: number) => void;
   onDiscardDraft: (tabId: string) => void;
@@ -78,11 +91,23 @@ interface ComandaViewProps {
   onCloseTabAsDebt: (tabId: string, debtNote: string) => void;
 }
 
-interface PendingConfirmedEdit {
-  productId: string;
-  nombre: string;
-  currentQty: number;
-  initialNextQty: number;
+type ModifyingTarget =
+  | { mode: 'add'; product: Product }
+  | {
+      mode: 'edit';
+      tabId: string;
+      lineKey: string;
+      product: Product;
+      initialSelection: InitialModifierSelection;
+    };
+
+function productHasModifiers(product: Product | undefined): boolean {
+  if (!product) return false;
+  return Boolean(
+    (product.removableIngredients && product.removableIngredients.length > 0) ||
+      (product.mixerChoices && product.mixerChoices.length > 0) ||
+      (product.extras && product.extras.length > 0),
+  );
 }
 
 const QUICK_TAB_PRESETS = [
@@ -103,6 +128,9 @@ export function ComandaView({
   bcvRate,
   paymentChannels,
   canCharge = true,
+  canToggleProducts = false,
+  offProductsCount = 0,
+  onOpenAvailability,
   defaultDeliveryFeeUsd = 2,
   onGoToMesas,
   onOpenDetailedSale,
@@ -113,6 +141,10 @@ export function ComandaView({
   onDeleteTab,
   onAddProductToDraft,
   onAddModifiedProductToDraft,
+  onAddProductDirect,
+  onAddModifiedProductDirect,
+  onUpdateLineModifiers,
+  onQuickDecrementProduct,
   onUpdateTabService,
   onUpdateDraftQty,
   onDiscardDraft,
@@ -129,7 +161,7 @@ export function ComandaView({
   const [searchFocused, setSearchFocused] = useState(false);
   const [quickCategory, setQuickCategory] = useState<string>('__top__');
   const [draftTrayExpanded, setDraftTrayExpanded] = useState(true);
-  const [modifyingProduct, setModifyingProduct] = useState<Product | null>(null);
+  const [modifyingTarget, setModifyingTarget] = useState<ModifyingTarget | null>(null);
 
   // Modals / Bottom sheets
   const [newTabOpen, setNewTabOpen] = useState(false);
@@ -138,7 +170,6 @@ export function ComandaView({
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [editingConfirmed, setEditingConfirmed] = useState<PendingConfirmedEdit | null>(null);
   const [splitSheetState, setSplitSheetState] = useState<{
     open: boolean;
     preselectProductId?: string;
@@ -214,16 +245,25 @@ export function ComandaView({
   }, [products]);
 
   const quickProducts = useMemo(() => {
-    if (quickCategory === '__top__') {
-      return [...products]
-        .sort((a, b) => b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es'))
-        .slice(0, 8);
-    }
-    return products
-      .filter((p) => p.categoria === quickCategory)
-      .sort((a, b) => b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es'))
-      .slice(0, 12);
+    const sorted = [...products]
+      .filter((p) => quickCategory === '__top__' || p.categoria === quickCategory)
+      .sort((a, b) => {
+        const aOff = a.available === false ? 1 : 0;
+        const bOff = b.available === false ? 1 : 0;
+        if (aOff !== bOff) return aOff - bOff;
+        return b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es');
+      });
+    return quickCategory === '__top__' ? sorted.slice(0, 16) : sorted;
   }, [products, quickCategory]);
+
+  const activeTabQtyByProduct = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!activeTab) return map;
+    for (const item of activeTab.items) {
+      map.set(item.productId, (map.get(item.productId) ?? 0) + item.cantidad);
+    }
+    return map;
+  }, [activeTab]);
 
   // Draft round lines (staged before adding to confirmed account)
   const draftLines = useMemo(() => {
@@ -315,14 +355,8 @@ export function ComandaView({
       onNotify(`${product.nombre} no está disponible.`, 'warn');
       return;
     }
-    const needsModifiers = Boolean(
-      onAddModifiedProductToDraft &&
-        ((product.removableIngredients && product.removableIngredients.length > 0) ||
-          (product.mixerChoices && product.mixerChoices.length > 0) ||
-          (product.extras && product.extras.length > 0)),
-    );
-    if (needsModifiers) {
-      setModifyingProduct(product);
+    if (onAddProductDirect) {
+      onAddProductDirect(product);
       return;
     }
     onAddProductToDraft(product);
@@ -490,8 +524,8 @@ export function ComandaView({
             onBlur={() => {
               window.setTimeout(() => setSearchFocused(false), 120);
             }}
-            placeholder="Buscar para nueva ronda (+1)..."
-            ariaLabel="Buscar producto para nueva ronda"
+            placeholder="Buscar producto (+1 directo)..."
+            ariaLabel="Buscar producto para agregar"
           />
 
           {showDropdown && (
@@ -507,8 +541,10 @@ export function ComandaView({
                 </div>
               ) : (
                 suggestions.map((product) => {
-                  const isOut = product.stock === 0;
-                  const isLow = product.stock > 0 && product.stock <= product.stockMinimo;
+                  const isUnavailable = product.available === false;
+                  const isOut = product.stock === 0 || isUnavailable;
+                  const isLow =
+                    !isUnavailable && product.stock > 0 && product.stock <= product.stockMinimo;
                   const priceBs = usdToBs(product.precioUsd, bcvRate);
                   return (
                     <button
@@ -527,11 +563,13 @@ export function ComandaView({
                           <span
                             className={`status-pill tabular ${isOut ? 'out' : isLow ? 'low' : 'ok'}`}
                           >
-                            {isOut
-                              ? 'Agotado'
-                              : isLow
-                                ? `Stock bajo: ${product.stock}`
-                                : `Stock: ${product.stock}`}
+                            {isUnavailable
+                              ? 'OFF'
+                              : isOut
+                                ? 'Agotado'
+                                : isLow
+                                  ? `Stock bajo: ${product.stock}`
+                                  : `Stock: ${product.stock}`}
                           </span>
                         </div>
                       </div>
@@ -981,14 +1019,13 @@ export function ComandaView({
                                     id={`qty-minus-${line.lineKey}`}
                                     className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
                                     onClick={() =>
-                                      setEditingConfirmed({
-                                        productId: targetKey,
-                                        nombre: line.nombre,
-                                        currentQty: line.cantidad,
-                                        initialNextQty: Math.max(0, line.cantidad - 1),
-                                      })
+                                      onSetConfirmedItemQty(
+                                        activeTab.id,
+                                        targetKey,
+                                        Math.max(0, line.cantidad - 1),
+                                      )
                                     }
-                                    aria-label={`Modificar ${line.nombre} en cuenta`}
+                                    aria-label={`Restar 1 ${line.nombre} de la cuenta`}
                                   >
                                     −
                                   </button>
@@ -998,18 +1035,47 @@ export function ComandaView({
                                     id={`qty-plus-${line.lineKey}`}
                                     className="qty-btn plus"
                                     onClick={() =>
-                                      setEditingConfirmed({
-                                        productId: targetKey,
-                                        nombre: line.nombre,
-                                        currentQty: line.cantidad,
-                                        initialNextQty: line.cantidad + 1,
-                                      })
+                                      onSetConfirmedItemQty(
+                                        activeTab.id,
+                                        targetKey,
+                                        line.cantidad + 1,
+                                      )
                                     }
-                                    aria-label={`Aumentar ${line.nombre} en cuenta`}
+                                    aria-label={`Sumar 1 ${line.nombre} en la cuenta`}
                                   >
                                     +
                                   </button>
                                 </div>
+                                {(() => {
+                                  const prod = productMap.get(line.productId);
+                                  const showOptionsLabel =
+                                    productHasModifiers(prod) || modParts.length > 0;
+                                  if (!prod || !onUpdateLineModifiers) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      id={`line-options-${line.lineKey}`}
+                                      className="btn btn-xs btn-secondary"
+                                      onClick={() =>
+                                        setModifyingTarget({
+                                          mode: 'edit',
+                                          tabId: activeTab.id,
+                                          lineKey: targetKey,
+                                          product: prod,
+                                          initialSelection: {
+                                            quantity: line.cantidad,
+                                            removed: line.removed,
+                                            extras: line.extras,
+                                            mixerLabel: line.mixerLabel,
+                                            note: line.note,
+                                          },
+                                        })
+                                      }
+                                    >
+                                      {showOptionsLabel ? 'Opciones' : 'Nota'}
+                                    </button>
+                                  );
+                                })()}
                                 <button
                                   type="button"
                                   id={`qty-split-${line.productId}`}
@@ -1075,12 +1141,27 @@ export function ComandaView({
             )}
           </div>
 
-          {/* Catalog / Frecuentes Column (Below on Mobile, Full Left POS Grid on Desktop) */}
+          {/* Catalog Column (Below on Mobile, Full Left POS Grid on Desktop) */}
           {products.length > 0 && (
             <div className="comanda-catalog-col">
-              <section className="quick-strip" aria-label="Productos frecuentes">
-                <div className="section-header">
-                  <span className="mono-kicker">Frecuentes</span>
+              <section className="quick-strip" aria-label="Menú rápido">
+                <div className="section-header" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <span className="mono-kicker">Menú</span>
+                  {canToggleProducts && onOpenAvailability && (
+                    <button
+                      type="button"
+                      id="btn-comanda-availability"
+                      className="btn btn-xs btn-secondary"
+                      onClick={onOpenAvailability}
+                    >
+                      <span>Disponibilidad</span>
+                      {offProductsCount > 0 && (
+                        <span className="status-pill out tabular" style={{ marginLeft: 4 }}>
+                          {offProductsCount} OFF
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
 
                 <div className="chips-scroll-wrap" id="comanda-categories-carousel">
@@ -1112,31 +1193,77 @@ export function ComandaView({
                   {quickProducts.map((product) => {
                     const isUnavailable = product.available === false;
                     const isOut = product.stock === 0 || isUnavailable;
-                    const isLow = !isUnavailable && product.stock > 0 && product.stock <= product.stockMinimo;
+                    const isLow =
+                      !isUnavailable && product.stock > 0 && product.stock <= product.stockMinimo;
                     const priceBs = usdToBs(product.precioUsd, bcvRate);
+                    const inTabQty = activeTabQtyByProduct.get(product.id) ?? 0;
+                    const hasMods = productHasModifiers(product);
+                    const showMinusBtn = inTabQty > 0 && Boolean(activeTab && onQuickDecrementProduct);
+                    const showOptBtn =
+                      !isUnavailable &&
+                      hasMods &&
+                      Boolean(onAddModifiedProductDirect || onAddModifiedProductToDraft);
+
                     return (
-                      <button
+                      <div
                         key={product.id}
-                        type="button"
-                        id={`quick-add-${product.id}`}
-                        className={`quick-product-btn ${isOut ? 'out-of-stock' : ''}`}
-                        onClick={() => handlePickProduct(product)}
+                        className={`quick-product-card ${isOut ? 'out-of-stock' : ''} ${
+                          inTabQty > 0 ? 'in-tab' : ''
+                        }`}
                       >
-                        <div className="quick-product-name">{product.nombre}</div>
-                        <div className="quick-product-foot tabular">
-                          <div>
-                            <div className="quick-product-usd">{formatUsd(product.precioUsd)}</div>
-                            <div className="quick-product-bs">{formatBs(priceBs)}</div>
+                        <button
+                          type="button"
+                          id={`quick-add-${product.id}`}
+                          className="quick-product-main"
+                          onClick={() => handlePickProduct(product)}
+                        >
+                          <div className="quick-product-head-row">
+                            <div className="quick-product-name">{product.nombre}</div>
+                            {inTabQty > 0 && (
+                              <span className="quick-product-qty-badge tabular">×{inTabQty}</span>
+                            )}
                           </div>
-                          {isUnavailable ? (
-                            <span className="status-pill out">OFF</span>
-                          ) : (isOut || isLow) ? (
-                            <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
-                              {isOut ? '0' : `${product.stock}`}
-                            </span>
-                          ) : null}
-                        </div>
-                      </button>
+                          <div className="quick-product-foot tabular">
+                            <div>
+                              <div className="quick-product-usd">{formatUsd(product.precioUsd)}</div>
+                              <div className="quick-product-bs">{formatBs(priceBs)}</div>
+                            </div>
+                            {isUnavailable ? (
+                              <span className="status-pill out">OFF</span>
+                            ) : isOut || isLow ? (
+                              <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
+                                {isOut ? '0' : `${product.stock}`}
+                              </span>
+                            ) : null}
+                          </div>
+                        </button>
+                        {(showMinusBtn || showOptBtn) && (
+                          <div className="quick-product-card-actions">
+                            {showMinusBtn && activeTab && onQuickDecrementProduct && (
+                              <button
+                                type="button"
+                                id={`quick-minus-${product.id}`}
+                                className="quick-card-act-btn minus"
+                                onClick={() => onQuickDecrementProduct(activeTab.id, product.id)}
+                                aria-label={`Restar 1 ${product.nombre}`}
+                              >
+                                −1
+                              </button>
+                            )}
+                            {showOptBtn && (
+                              <button
+                                type="button"
+                                id={`quick-opt-${product.id}`}
+                                className="quick-card-act-btn"
+                                onClick={() => setModifyingTarget({ mode: 'add', product })}
+                                aria-label={`Opciones para ${product.nombre}`}
+                              >
+                                + Opc.
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -1145,31 +1272,6 @@ export function ComandaView({
           )}
         </div>
       </div>
-
-      {/* Guardrail Sheet: Modify Confirmed Item Quantity */}
-      <BottomSheet
-        open={Boolean(editingConfirmed && activeTab)}
-        title="Modificar en cuenta"
-        onClose={() => setEditingConfirmed(null)}
-        id="modify-confirmed-sheet"
-      >
-        {editingConfirmed && activeTab && (
-          <ModifyConfirmedForm
-            key={`${activeTab.id}-${editingConfirmed.productId}-${editingConfirmed.initialNextQty}`}
-            item={editingConfirmed}
-            onCancel={() => setEditingConfirmed(null)}
-            onSwitchToSplit={() => {
-              const prodId = editingConfirmed.productId;
-              setEditingConfirmed(null);
-              setSplitSheetState({ open: true, preselectProductId: prodId });
-            }}
-            onConfirmAdjust={(nextQty) => {
-              onSetConfirmedItemQty(activeTab.id, editingConfirmed.productId, nextQty);
-              setEditingConfirmed(null);
-            }}
-          />
-        )}
-      </BottomSheet>
 
       {/* Multi-Item Split Account Sheet */}
       <BottomSheet
@@ -1409,120 +1511,36 @@ export function ComandaView({
       </BottomSheet>
 
       <ItemModifierSheet
-        product={modifyingProduct}
+        product={modifyingTarget?.product ?? null}
         bcvRate={bcvRate}
-        onClose={() => setModifyingProduct(null)}
+        selectionKey={
+          modifyingTarget?.mode === 'edit'
+            ? `edit-${modifyingTarget.tabId}-${modifyingTarget.lineKey}`
+            : modifyingTarget
+              ? `add-${modifyingTarget.product.id}`
+              : undefined
+        }
+        initialSelection={
+          modifyingTarget?.mode === 'edit' ? modifyingTarget.initialSelection : undefined
+        }
+        confirmVerb={modifyingTarget?.mode === 'edit' ? 'Guardar cambios' : 'Agregar a cuenta'}
+        onClose={() => setModifyingTarget(null)}
         onConfirm={(prod, selection) => {
-          onAddModifiedProductToDraft?.(prod, selection);
+          if (modifyingTarget?.mode === 'edit') {
+            onUpdateLineModifiers?.(
+              modifyingTarget.tabId,
+              modifyingTarget.lineKey,
+              prod,
+              selection,
+            );
+          } else if (onAddModifiedProductDirect) {
+            onAddModifiedProductDirect(prod, selection);
+          } else {
+            onAddModifiedProductToDraft?.(prod, selection);
+          }
         }}
       />
     </>
-  );
-}
-
-interface ModifyConfirmedFormProps {
-  item: PendingConfirmedEdit;
-  onCancel: () => void;
-  onSwitchToSplit: () => void;
-  onConfirmAdjust: (nextQty: number) => void;
-}
-
-function ModifyConfirmedForm({
-  item,
-  onCancel,
-  onSwitchToSplit,
-  onConfirmAdjust,
-}: ModifyConfirmedFormProps) {
-  const [nextQty, setNextQty] = useState(item.initialNextQty);
-  const delta = nextQty - item.currentQty;
-
-  return (
-    <div className="form-stack">
-      <div className="card-elevated">
-        <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>{item.nombre}</div>
-        <div className="tabular" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-          En cuenta actual: <strong>{item.currentQty} uds</strong>
-        </div>
-      </div>
-
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-        }}
-      >
-        <div className="qty-stepper">
-          <button
-            type="button"
-            id="modify-qty-minus"
-            className="qty-btn"
-            onClick={() => setNextQty((q) => Math.max(0, q - 1))}
-            aria-label="Restar 1"
-          >
-            −
-          </button>
-          <span className="qty-value tabular" id="modify-qty-value">
-            {nextQty}
-          </span>
-          <button
-            type="button"
-            id="modify-qty-plus"
-            className="qty-btn plus"
-            onClick={() => setNextQty((q) => q + 1)}
-            aria-label="Sumar 1"
-          >
-            +
-          </button>
-        </div>
-
-        <button
-          type="button"
-          id="modify-qty-zero"
-          className="btn btn-sm btn-danger"
-          onClick={() => setNextQty(0)}
-        >
-          Quitar todo (0)
-        </button>
-      </div>
-
-      <div className="banner warn">
-        <span>
-          {nextQty === 0
-            ? `¿Confirmas quitar ${item.nombre} de la cuenta?`
-            : delta === 0
-              ? 'Sin cambios todavía.'
-              : delta < 0
-                ? `¿Confirmas restar ${Math.abs(delta)} (${item.currentQty} → ${nextQty})?`
-                : `¿Confirmas sumar ${delta} (${item.currentQty} → ${nextQty})?`}
-        </span>
-      </div>
-
-      <div className="form-row-2">
-        <button type="button" className="btn btn-secondary" onClick={onCancel}>
-          Cancelar
-        </button>
-        <button
-          type="button"
-          id="btn-confirm-modify-qty"
-          className={`btn ${nextQty === 0 ? 'btn-danger-solid' : 'btn-primary'}`}
-          disabled={delta === 0}
-          onClick={() => onConfirmAdjust(nextQty)}
-        >
-          {nextQty === 0 ? 'Quitar' : 'Confirmar cambio'}
-        </button>
-      </div>
-
-      <button
-        type="button"
-        className="btn btn-sm btn-ghost btn-block"
-        onClick={onSwitchToSplit}
-      >
-        <IconSplit size={16} />
-        <span>Separar productos a otra cuenta</span>
-      </button>
-    </div>
   );
 }
 

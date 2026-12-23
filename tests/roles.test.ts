@@ -30,6 +30,7 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     assert.equal(p.canCharge, true);
     assert.equal(p.canCajaFull, true);
     assert.equal(p.canManageTeam, false);
+    assert.equal(p.canToggleProducts, true);
     assert.equal(p.canViewBossInbox, true);
   });
 
@@ -46,6 +47,7 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     assert.equal(p.canManageKitchenStock, false);
     assert.equal(p.canManageBarStock, false);
     assert.equal(p.canManageEmpaques, false);
+    assert.equal(p.canToggleProducts, false);
     assert.equal(p.canManageTeam, false);
   });
 
@@ -57,7 +59,18 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     assert.equal(p.canMesero, true);
     assert.equal(p.canCharge, true);
     assert.equal(p.canCajaFull, false);
+    assert.equal(p.canToggleProducts, false);
     assert.equal(p.canViewBossInbox, false);
+  });
+
+  it('allows Cajero Full to toggle product availability without team management', () => {
+    const profile = makeProfile({
+      stations: { ...DEFAULT_USER_STATIONS, cajeroFull: true },
+    });
+    const p = getEffectivePermissions(profile);
+    assert.equal(p.canCajaFull, true);
+    assert.equal(p.canToggleProducts, true);
+    assert.equal(p.canManageTeam, false);
   });
 
   it('scopes Cocinero to kitchen queue, kitchen stock, and empaques only', () => {
@@ -68,6 +81,7 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     assert.equal(p.canCocinero, true);
     assert.equal(p.canManageKitchenStock, true);
     assert.equal(p.canManageEmpaques, true);
+    assert.equal(p.canToggleProducts, true);
     assert.equal(p.canBartender, false);
     assert.equal(p.canManageBarStock, false);
     assert.equal(p.canMesero, false);
@@ -82,6 +96,7 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     assert.equal(p.canBartender, true);
     assert.equal(p.canManageBarStock, true);
     assert.equal(p.canManageEmpaques, true);
+    assert.equal(p.canToggleProducts, true);
     assert.equal(p.canCocinero, false);
     assert.equal(p.canManageKitchenStock, false);
     assert.equal(p.canMesero, false);
@@ -98,6 +113,7 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     assert.equal(p.canCharge, true);
     assert.equal(p.canManageBarStock, true);
     assert.equal(p.canManageEmpaques, true);
+    assert.equal(p.canToggleProducts, true);
     assert.equal(p.canCajaFull, false);
     assert.equal(p.canCocinero, false);
     assert.equal(p.canManageTeam, false);
@@ -114,11 +130,13 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     assert.equal(locked.canManageTeam, false);
     assert.equal(locked.canCajaFull, false);
     assert.equal(locked.canBartender, true);
+    assert.equal(locked.canToggleProducts, true);
 
     const unlocked = getEffectivePermissions(delegatedAdmin, 'actual', true);
     assert.equal(unlocked.isAdmin, true);
     assert.equal(unlocked.canManageTeam, true);
     assert.equal(unlocked.canCajaFull, true);
+    assert.equal(unlocked.canToggleProducts, true);
     assert.equal(unlocked.canViewBossInbox, true);
   });
 
@@ -127,19 +145,26 @@ describe('getEffectivePermissions — multi-role combinable hats & simulator', (
     const cocineroPreview = getEffectivePermissions(owner, 'cocinero', true);
     assert.equal(cocineroPreview.canCocinero, true);
     assert.equal(cocineroPreview.canManageKitchenStock, true);
+    assert.equal(cocineroPreview.canToggleProducts, true);
     assert.equal(cocineroPreview.canMesero, false);
     assert.equal(cocineroPreview.canCajaFull, false);
     assert.equal(cocineroPreview.canViewBossInbox, false);
+
+    const cajeroPreview = getEffectivePermissions(owner, 'cajero', true);
+    assert.equal(cajeroPreview.canCajaFull, true);
+    assert.equal(cajeroPreview.canToggleProducts, true);
 
     const meseroSoftPreview = getEffectivePermissions(owner, 'mesero_soft', true);
     assert.equal(meseroSoftPreview.canMesero, true);
     assert.equal(meseroSoftPreview.canCharge, true);
     assert.equal(meseroSoftPreview.canCajaFull, false);
+    assert.equal(meseroSoftPreview.canToggleProducts, false);
 
     // Non-admin cannot spoof cajero preview
     const waiter = makeProfile({ stations: { ...DEFAULT_USER_STATIONS, mesero: true } });
     const spoofed = getEffectivePermissions(waiter, 'cajero', true);
     assert.equal(spoofed.canCharge, false);
     assert.equal(spoofed.canCajaFull, false);
+    assert.equal(spoofed.canToggleProducts, false);
   });
 });

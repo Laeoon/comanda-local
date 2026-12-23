@@ -692,4 +692,106 @@ describe('updateClosedTabPayments', () => {
   });
 });
 
+describe('validateAndMigrateState preserves v3 Cocina & modifier metadata', () => {
+  it('keeps station, available, removableIngredients, extras, mixerChoices, prepStatus, and serviceType', () => {
+    const rawState = {
+      schemaVersion: SCHEMA_VERSION,
+      updatedAt: '2026-12-23T12:00:00.000Z',
+      settings: {
+        bcvRate: 52.4,
+        bcvUpdatedAt: '2026-12-23T12:00:00.000Z',
+        businessName: 'Comanda Local',
+        theme: 'caribe_dark',
+        paymentChannels: createDefaultPaymentChannels(),
+        defaultCashFund: { usd: 11, bs: 1100 },
+        shiftCutoffHour: 6,
+      },
+      products: [
+        {
+          id: 'p_burger',
+          nombre: 'Hamburguesa Premium',
+          categoria: 'Hamburguesas',
+          precioUsd: 9.5,
+          stock: 10,
+          stockMinimo: 2,
+          usageCount: 3,
+          available: false,
+          station: 'cocina',
+          removableIngredients: ['cebolla', 'tomate'],
+          extras: [{ id: 'ex_bacon', label: 'Tocineta', priceUsd: 2 }],
+        },
+        {
+          id: 'p_ron',
+          nombre: 'Servicio Ron Gran Reserva',
+          categoria: 'Servicios',
+          precioUsd: 28,
+          stock: 4,
+          stockMinimo: 1,
+          usageCount: 1,
+          station: 'barra',
+          isService: true,
+          mixerChoices: [
+            {
+              id: 'mix_coca',
+              label: 'Coca-Cola 1L',
+              deductions: [{ productId: 'p_coca_1l', qty: 1 }],
+            },
+          ],
+        },
+      ],
+      openTabs: [
+        {
+          id: 'tab_1',
+          nombre: 'Mesa 1',
+          serviceType: 'delivery',
+          deliveryFeeUsd: 2,
+          createdAt: '2026-12-23T12:00:00.000Z',
+          updatedAt: '2026-12-23T12:00:00.000Z',
+          items: [
+            {
+              lineId: 'line_1',
+              productId: 'p_burger',
+              nombre: 'Hamburguesa Premium',
+              precioUsd: 11.5,
+              cantidad: 1,
+              removed: ['cebolla'],
+              extras: [{ id: 'ex_bacon', label: 'Tocineta', priceUsd: 2 }],
+              note: 'Sin salsas',
+              station: 'cocina',
+              prepStatus: 'preparing',
+              orderedAt: '2026-12-23T12:01:00.000Z',
+            },
+          ],
+        },
+      ],
+      closedTabs: [],
+      cashFundsByDay: {},
+      activeTabId: 'tab_1',
+    };
+
+    const res = validateAndMigrateState(rawState);
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+
+    const burger = res.state.products.find((p) => p.id === 'p_burger');
+    assert.equal(burger?.station, 'cocina');
+    assert.equal(burger?.available, false);
+    assert.deepEqual(burger?.removableIngredients, ['cebolla', 'tomate']);
+    assert.deepEqual(burger?.extras, [{ id: 'ex_bacon', label: 'Tocineta', priceUsd: 2 }]);
+
+    const ron = res.state.products.find((p) => p.id === 'p_ron');
+    assert.equal(ron?.isService, true);
+    assert.equal(ron?.mixerChoices?.[0]?.label, 'Coca-Cola 1L');
+
+    const tab = res.state.openTabs[0];
+    assert.equal(tab.serviceType, 'delivery');
+    assert.equal(tab.deliveryFeeUsd, 2);
+    assert.equal(tab.items[0].station, 'cocina');
+    assert.equal(tab.items[0].prepStatus, 'preparing');
+    assert.deepEqual(tab.items[0].removed, ['cebolla']);
+    assert.equal(tab.items[0].note, 'Sin salsas');
+  });
+});
+
+
 

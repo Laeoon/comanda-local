@@ -17,6 +17,7 @@ import {
 interface InventarioViewProps {
   products: Product[];
   bcvRate: number;
+  canEditCatalog?: boolean;
   onAddProduct: (data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProduct: (id: string, data: Omit<Product, 'id' | 'usageCount'>) => void;
   onDeleteProduct: (id: string) => void;
@@ -30,6 +31,7 @@ interface InventarioViewProps {
 export function InventarioView({
   products,
   bcvRate,
+  canEditCatalog = true,
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
@@ -181,15 +183,17 @@ export function InventarioView({
             {stats.lowCount > 0 ? `${stats.lowCount} stock bajo` : 'Stock al día'}
           </p>
         </div>
-        <button
-          type="button"
-          id="btn-add-product"
-          className="btn btn-primary btn-sm"
-          onClick={openCreateForm}
-        >
-          <IconPlus size={17} />
-          <span>Nuevo</span>
-        </button>
+        {canEditCatalog && (
+          <button
+            type="button"
+            id="btn-add-product"
+            className="btn btn-primary btn-sm"
+            onClick={openCreateForm}
+          >
+            <IconPlus size={17} />
+            <span>Nuevo</span>
+          </button>
+        )}
       </div>
 
       {/* Reusable simple search bar */}
@@ -241,7 +245,7 @@ export function InventarioView({
           <h3 className="empty-state-title">
             {products.length === 0 ? 'Sin productos' : 'Sin resultados'}
           </h3>
-          {products.length === 0 && (
+          {products.length === 0 && canEditCatalog && (
             <button
               type="button"
               className="btn btn-primary"
@@ -379,15 +383,17 @@ export function InventarioView({
                         Interno
                       </button>
                     )}
-                    <button
-                      type="button"
-                      id={`edit-prod-${product.id}`}
-                      className="icon-btn"
-                      onClick={() => openEditForm(product)}
-                      aria-label={`Editar ${product.nombre}`}
-                    >
-                      <IconEdit size={17} />
-                    </button>
+                    {canEditCatalog && (
+                      <button
+                        type="button"
+                        id={`edit-prod-${product.id}`}
+                        className="icon-btn"
+                        onClick={() => openEditForm(product)}
+                        aria-label={`Editar ${product.nombre}`}
+                      >
+                        <IconEdit size={17} />
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>

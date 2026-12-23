@@ -5,8 +5,10 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   onSnapshot,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { createDefaultMenuProducts } from '../data/menuCatalog.ts';
@@ -74,7 +76,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     return existingData;
   }
 
-  if (user.email) {
+  if (user.email && user.emailVerified) {
     await setDoc(
       privateRef,
       stripUndefined<UserPrivate>({
@@ -335,16 +337,72 @@ export async function upsertProductDoc(product: Product): Promise<void> {
   await setDoc(doc(db, 'products', product.id), stripUndefined(product));
 }
 
+export async function setProductAvailabilityDoc(
+  productId: string,
+  available: boolean,
+): Promise<void> {
+  await updateDoc(doc(db, 'products', productId), { available });
+}
+
+export async function setProductsAvailabilityBatch(
+  productIds: string[],
+  available: boolean,
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(productIds));
+  for (let i = 0; i < uniqueIds.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const id of uniqueIds.slice(i, i + 400)) {
+      batch.update(doc(db, 'products', id), { available });
+    }
+    await batch.commit();
+  }
+}
+
+export async function incrementProductUsageDoc(
+  productId: string,
+  delta: number,
+): Promise<void> {
+  if (!Number.isFinite(delta) || delta <= 0) return;
+  const safeDelta = Math.min(100, Math.floor(delta));
+  if (safeDelta <= 0) return;
+  await updateDoc(doc(db, 'products', productId), { usageCount: increment(safeDelta) });
+}
+
+export async function updateProductStockDoc(
+  productId: string,
+  stock: number,
+  usageDelta?: number,
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    stock: Math.max(0, Math.floor(stock)),
+  };
+  if (usageDelta !== undefined && Number.isFinite(usageDelta) && usageDelta > 0) {
+    const safeDelta = Math.min(100, Math.floor(usageDelta));
+    if (safeDelta > 0) {
+      payload.usageCount = increment(safeDelta);
+    }
+  }
+  await updateDoc(doc(db, 'products', productId), payload);
+}
+
+export async function updateBcvRateDoc(bcvRate: number, bcvUpdatedAt: string): Promise<void> {
+  await updateDoc(doc(db, 'settings', 'business'), { bcvRate, bcvUpdatedAt });
+}
+
 export async function replaceAllMenuProducts(products: Product[]): Promise<void> {
   const existing = await getDocs(collection(db, 'products'));
-  const batch = writeBatch(db);
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
   for (const d of existing.docs) {
-    batch.delete(d.ref);
+    ops.push((batch) => batch.delete(d.ref));
   }
   for (const p of products) {
-    batch.set(doc(db, 'products', p.id), stripUndefined(p));
+    ops.push((batch) => batch.set(doc(db, 'products', p.id), stripUndefined(p)));
   }
-  await batch.commit();
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) op(batch);
+    await batch.commit();
+  }
 }
 
 export async function deleteProductDoc(productId: string): Promise<void> {
@@ -363,6 +421,17 @@ export async function upsertOpenTabDoc(tab: OpenTab): Promise<void> {
   await setDoc(doc(db, 'openTabs', tab.id), stripUndefined(tab));
 }
 
+export async function updateOpenTabItemsDoc(
+  tabId: string,
+  items: OpenTab['items'],
+  updatedAt: string,
+): Promise<void> {
+  await updateDoc(doc(db, 'openTabs', tabId), {
+    items: stripUndefined(items),
+    updatedAt,
+  });
+}
+
 export async function deleteOpenTabDoc(tabId: string): Promise<void> {
   await deleteDoc(doc(db, 'openTabs', tabId));
 }
@@ -371,20 +440,46 @@ export async function saveClosedTabDoc(tab: ClosedTab): Promise<void> {
   await setDoc(doc(db, 'closedTabs', tab.id), stripUndefined(tab));
 }
 
+export async function settleClosedTabDebtDoc(
+  tabId: string,
+  patch: {
+    payments: ClosedTab['payments'];
+    tipUsd: number;
+    tipBs: number;
+    tipChannelId?: ClosedTab['tipChannelId'];
+    settledAt: string;
+  },
+): Promise<void> {
+  await updateDoc(
+    doc(db, 'closedTabs', tabId),
+    stripUndefined({
+      status: 'paid',
+      payments: patch.payments,
+      tipUsd: patch.tipUsd,
+      tipBs: patch.tipBs,
+      ...(patch.tipChannelId ? { tipChannelId: patch.tipChannelId } : {}),
+      settledAt: patch.settledAt,
+    }),
+  );
+}
+
 export async function deleteClosedTabDoc(tabId: string): Promise<void> {
   await deleteDoc(doc(db, 'closedTabs', tabId));
 }
 
 export async function clearClosedTabsByDay(dayKey?: string): Promise<void> {
   const snap = await getDocs(collection(db, 'closedTabs'));
-  const batch = writeBatch(db);
-  for (const d of snap.docs) {
+  const targets = snap.docs.filter((d) => {
     const data = d.data() as ClosedTab;
-    if (!dayKey || data.dayKey === dayKey) {
+    return !dayKey || data.dayKey === dayKey;
+  });
+  for (let i = 0; i < targets.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const d of targets.slice(i, i + 400)) {
       batch.delete(d.ref);
     }
+    await batch.commit();
   }
-  await batch.commit();
 }
 
 export async function savePaymentReceiptDoc(receipt: PaymentReceipt): Promise<void> {
@@ -416,31 +511,44 @@ export async function updateBossInboxStatusDoc(
   item: BossInboxItem,
   status: InboxStatus,
 ): Promise<void> {
-  await setDoc(
-    doc(db, 'bossInbox', item.id),
-    stripUndefined({ ...item, status, updatedAt: new Date().toISOString() }),
-  );
+  await updateDoc(doc(db, 'bossInbox', item.id), {
+    status,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export async function closeOpenTabAtomicDoc(
+  closedRecord: ClosedTab,
+  openTabId: string,
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'closedTabs', closedRecord.id), stripUndefined(closedRecord));
+  batch.delete(doc(db, 'openTabs', openTabId));
+  await batch.commit();
 }
 
 export async function updateUserProfileDoc(profile: UserProfile): Promise<void> {
-  await setDoc(
+  await updateDoc(
     doc(db, 'users', profile.uid),
-    stripUndefined({ ...profile, updatedAt: new Date().toISOString() }),
+    stripUndefined({
+      status: profile.status,
+      onShift: profile.onShift,
+      ...(profile.isAdmin !== undefined ? { isAdmin: profile.isAdmin } : {}),
+      stations: profile.stations,
+      updatedAt: new Date().toISOString(),
+    }),
   );
 }
 
 export async function setOperationalStaffOffShift(users: UserProfile[]): Promise<number> {
   const now = new Date().toISOString();
-  const batch = writeBatch(db);
-  let count = 0;
-  for (const u of users) {
-    if (!u.isOwner && !u.isAdmin && u.status === 'approved' && u.onShift) {
-      batch.set(doc(db, 'users', u.uid), stripUndefined({ ...u, onShift: false, updatedAt: now }));
-      count += 1;
+  const targets = users.filter((u) => !u.isOwner && !u.isAdmin && u.status === 'approved' && u.onShift);
+  for (let i = 0; i < targets.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const u of targets.slice(i, i + 400)) {
+      batch.update(doc(db, 'users', u.uid), { onShift: false, updatedAt: now });
     }
-  }
-  if (count > 0) {
     await batch.commit();
   }
-  return count;
+  return targets.length;
 }

@@ -299,6 +299,7 @@ export interface EffectivePermissions {
   canManageKitchenStock: boolean;
   canManageBarStock: boolean;
   canManageEmpaques: boolean;
+  canToggleProducts: boolean;
   canViewBossInbox: boolean;
 }
 
@@ -321,6 +322,7 @@ export function getEffectivePermissions(
       canManageKitchenStock: true,
       canManageBarStock: true,
       canManageEmpaques: true,
+      canToggleProducts: true,
       canViewBossInbox: true,
     };
   }
@@ -341,6 +343,7 @@ export function getEffectivePermissions(
       canManageKitchenStock: false,
       canManageBarStock: false,
       canManageEmpaques: false,
+      canToggleProducts: false,
       canViewBossInbox: false,
     };
   }
@@ -358,6 +361,7 @@ export function getEffectivePermissions(
       canManageKitchenStock: false,
       canManageBarStock: false,
       canManageEmpaques: false,
+      canToggleProducts: false,
       canViewBossInbox: false,
     };
   }
@@ -375,6 +379,7 @@ export function getEffectivePermissions(
       canManageKitchenStock: false,
       canManageBarStock: true,
       canManageEmpaques: true,
+      canToggleProducts: true,
       canViewBossInbox: false,
     };
   }
@@ -392,6 +397,7 @@ export function getEffectivePermissions(
       canManageKitchenStock: true,
       canManageBarStock: false,
       canManageEmpaques: true,
+      canToggleProducts: true,
       canViewBossInbox: false,
     };
   }
@@ -409,6 +415,7 @@ export function getEffectivePermissions(
       canManageKitchenStock: false,
       canManageBarStock: false,
       canManageEmpaques: false,
+      canToggleProducts: true,
       canViewBossInbox: false,
     };
   }
@@ -428,6 +435,7 @@ export function getEffectivePermissions(
     canManageKitchenStock: elevated || s.cocinero,
     canManageBarStock: elevated || s.bartender,
     canManageEmpaques: elevated || s.cocinero || s.bartender,
+    canToggleProducts: elevated || s.cajeroFull || s.cocinero || s.bartender,
     canViewBossInbox: elevated,
   };
 }

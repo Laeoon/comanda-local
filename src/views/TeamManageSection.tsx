@@ -109,7 +109,7 @@ export function TeamManageSection({
       {/* Approved Staff */}
       <div className="form-stack" style={{ gap: 8 }}>
         {approvedUsers.map((u) => {
-          const isSelfOwner = u.isOwner;
+          const canEditMember = !u.isOwner && (currentUser.isOwner || !u.isAdmin);
           return (
             <div key={u.uid} className="card-elevated form-stack" style={{ gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -126,7 +126,7 @@ export function TeamManageSection({
                   )}
                 </div>
 
-                {!isSelfOwner && (
+                {canEditMember && (
                   <button
                     type="button"
                     className={`toggle-pill ${u.onShift ? 'on' : ''}`}
@@ -139,7 +139,7 @@ export function TeamManageSection({
                 )}
               </div>
 
-              {!isSelfOwner && (
+              {canEditMember && (
                 <>
                   <div className="payment-wrap-chips">
                     {STATION_META.map(({ key, label }) => (
@@ -195,45 +195,60 @@ export function TeamManageSection({
                 <span style={{ fontSize: '0.82rem' }}>
                   {u.displayName} {emailsByUid[u.uid] ? `(${emailsByUid[u.uid]})` : ''}
                 </span>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-secondary"
-                  onClick={() => onUpdateUser({ ...u, status: 'approved', onShift: false })}
-                >
-                  Reactivar
-                </button>
+                {(currentUser.isOwner || !u.isAdmin) && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-secondary"
+                    onClick={() => onUpdateUser({ ...u, status: 'approved', onShift: false })}
+                  >
+                    Reactivar
+                  </button>
+                )}
               </div>
             ))}
           </div>
         </details>
       )}
 
-      {/* Optional Admin PIN */}
-      <div className="field-group" style={{ paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
-        <label className="field-label" htmlFor="settings-admin-pin">
-          PIN Modo Admin (opcional, 4–6 dígitos)
-        </label>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input
-            id="settings-admin-pin"
-            type="password"
-            inputMode="numeric"
-            maxLength={6}
-            className="field-input tabular"
-            style={{ flex: 1 }}
-            value={pinDraft}
-            onChange={(e) => setPinDraft(e.target.value.replace(/[^0-9]/g, ''))}
-            placeholder="Dejar vacío para sin PIN"
-          />
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => onSaveAdminPin(pinDraft)}
-          >
-            Guardar PIN
-          </button>
+      {/* Optional Admin PIN (Owner only) */}
+      {currentUser.isOwner ? (
+        <div className="field-group" style={{ paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
+          <label className="field-label" htmlFor="settings-admin-pin">
+            PIN Modo Admin (opcional, 4–6 dígitos)
+          </label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              id="settings-admin-pin"
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              className="field-input tabular"
+              style={{ flex: 1 }}
+              value={pinDraft}
+              onChange={(e) => setPinDraft(e.target.value.replace(/[^0-9]/g, ''))}
+              placeholder="Dejar vacío para sin PIN"
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => onSaveAdminPin(pinDraft)}
+            >
+              Guardar PIN
+            </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div
+          style={{
+            paddingTop: 6,
+            borderTop: '1px solid var(--border-subtle)',
+            fontSize: '0.78rem',
+            color: 'var(--text-muted)',
+          }}
+        >
+          Solo el Jefe puede cambiar el PIN de modo Admin o editar otros Admins.
+        </div>
+      )}
     </section>
   );
 }

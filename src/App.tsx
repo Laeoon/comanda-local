@@ -13,6 +13,7 @@ import {
 } from './components/Icons';
 import type { ModifiedOrderSelection } from './components/ItemModifierSheet';
 import type { PendingReceiptUpload } from './components/PaymentCollector';
+import { ProductAvailabilitySheet } from './components/ProductAvailabilitySheet';
 import { updateClosedTabPayments } from './data/accounting.ts';
 import { createDefaultMenuProducts } from './data/menuCatalog.ts';
 import {
@@ -24,10 +25,12 @@ import {
 } from './data/storage.ts';
 import {
   clearClosedTabsByDay,
+  closeOpenTabAtomicDoc,
   deleteOpenTabDoc,
   deleteProductDoc,
   deleteStockItemDoc,
   fetchPaymentReceiptDoc,
+  incrementProductUsageDoc,
   replaceAllMenuProducts,
   saveAdminSecurityDoc,
   saveBossInboxItemDoc,
@@ -38,7 +41,13 @@ import {
   saveSettingsDoc,
   saveWasteLogDoc,
   setOperationalStaffOffShift,
+  setProductAvailabilityDoc,
+  setProductsAvailabilityBatch,
+  settleClosedTabDebtDoc,
+  updateBcvRateDoc,
   updateBossInboxStatusDoc,
+  updateOpenTabItemsDoc,
+  updateProductStockDoc,
   updateUserProfileDoc,
   upsertOpenTabDoc,
   upsertProductDoc,
@@ -186,7 +195,7 @@ export default function App() {
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
   const [rolePreview, setRolePreview] = useState<RolePreviewMode>('actual');
   const [rolePreviewOpen, setRolePreviewOpen] = useState(false);
-  const [adminPinUnlockedSession, setAdminPinUnlockedSession] = useState(false);
+  const [adminPinUnlockedUid, setAdminPinUnlockedUid] = useState<string | null>(null);
   const [adminPinSheetOpen, setAdminPinSheetOpen] = useState(false);
   const [adminPinInput, setAdminPinInput] = useState('');
   const [adminPinError, setAdminPinError] = useState('');
@@ -194,6 +203,7 @@ export default function App() {
   const [bcvSheetOpen, setBcvSheetOpen] = useState(false);
   const [detailedSheetOpen, setDetailedSheetOpen] = useState(false);
   const [inboxSheetOpen, setInboxSheetOpen] = useState(false);
+  const [availabilitySheetOpen, setAvailabilitySheetOpen] = useState(false);
   const [alertsMutedState, setAlertsMutedState] = useState<boolean>(() => isAlertsMuted());
   const [toast, setToast] = useState<ToastState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -253,7 +263,7 @@ export default function App() {
       userProfile.isAdmin &&
       activeAdminPin.trim().length > 0,
   );
-  const adminUnlocked = !requiresAdminPin || adminPinUnlockedSession;
+  const adminUnlocked = !requiresAdminPin || Boolean(firebaseUser && adminPinUnlockedUid === firebaseUser.uid);
 
   const canUseRolePreview = Boolean(
     !useCloud || (userProfile && (userProfile.isOwner || (userProfile.isAdmin && adminUnlocked))),
@@ -478,6 +488,28 @@ export default function App() {
 
   const canEditBcv = permissions.isAdmin || permissions.canCajaFull;
 
+  const toggleableProducts = useMemo(() => {
+    if (
+      permissions.isAdmin ||
+      permissions.canCajaFull ||
+      (permissions.canManageKitchenStock && permissions.canManageBarStock)
+    ) {
+      return products;
+    }
+    if (permissions.canManageKitchenStock) {
+      return products.filter((p) => p.station === 'cocina');
+    }
+    if (permissions.canManageBarStock) {
+      return products.filter((p) => p.station !== 'cocina');
+    }
+    return [];
+  }, [permissions, products]);
+
+  const offProductsCount = useMemo(
+    () => toggleableProducts.filter((p) => p.available === false).length,
+    [toggleableProducts],
+  );
+
   // --- Helper for saving Pago Móvil receipts ---
   const attachAndPersistReceipts = (
     payments: PaymentAllocation[],
@@ -508,7 +540,9 @@ export default function App() {
         createdAt: meta.nowIso,
       };
       if (useCloud) {
-        void savePaymentReceiptDoc(receipt);
+        void savePaymentReceiptDoc(receipt).catch(() => {
+          showToast('No se pudo guardar el comprobante.', 'danger');
+        });
       } else {
         setLocalReceipts((prev) => ({ ...prev, [receiptId]: receipt }));
       }
@@ -530,13 +564,16 @@ export default function App() {
   // --- Settings & BCV Rate ---
   const handleSaveBcvRate = (newRate: number) => {
     const now = new Date().toISOString();
+    const safeRate = round2(newRate);
     const nextSettings: AppSettings = {
       ...settings,
-      bcvRate: round2(newRate),
+      bcvRate: safeRate,
       bcvUpdatedAt: now,
     };
     if (useCloud) {
-      void saveSettingsDoc(nextSettings);
+      void updateBcvRateDoc(safeRate, now).catch(() => {
+        showToast('No se pudo actualizar la tasa BCV.', 'danger');
+      });
     } else {
       setLocalState((prev) => ({ ...prev, updatedAt: now, settings: nextSettings }));
     }
@@ -544,18 +581,23 @@ export default function App() {
   };
 
   const handleUpdateSettings = (partial: Partial<AppSettings>, toastMessage?: string) => {
+    if (useCloud && !permissions.isAdmin) return;
     const now = new Date().toISOString();
     const nextSettings: AppSettings = {
       ...settings,
       ...partial,
     };
     if (useCloud) {
-      void saveSettingsDoc(nextSettings);
+      void saveSettingsDoc(nextSettings)
+        .then(() => {
+          if (toastMessage) showToast(toastMessage, 'success');
+        })
+        .catch(() => showToast('No se pudieron guardar los ajustes.', 'danger'));
     } else {
       setLocalState((prev) => ({ ...prev, updatedAt: now, settings: nextSettings }));
-    }
-    if (toastMessage) {
-      showToast(toastMessage, 'success');
+      if (toastMessage) {
+        showToast(toastMessage, 'success');
+      }
     }
   };
 
@@ -566,7 +608,9 @@ export default function App() {
       bs: round2(Math.max(0, fund.bs)),
     };
     if (useCloud) {
-      void saveCashFundDoc(dayKey, safeFund);
+      void saveCashFundDoc(dayKey, safeFund).catch(() => {
+        showToast('No se pudo guardar el fondo de caja.', 'danger');
+      });
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -613,7 +657,7 @@ export default function App() {
     };
     setSelectedTabId(newTab.id);
     if (useCloud) {
-      void upsertOpenTabDoc(newTab);
+      void upsertOpenTabDoc(newTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -631,7 +675,7 @@ export default function App() {
     if (!target) return;
     const updated: OpenTab = { ...target, nombre: newName, updatedAt: now };
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void upsertOpenTabDoc(updated).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -660,7 +704,7 @@ export default function App() {
       updatedAt: now,
     };
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void upsertOpenTabDoc(updated).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -779,7 +823,7 @@ export default function App() {
     const updatedTab: OpenTab = { ...targetTab, updatedAt: now, draftItems: nextDraft };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab);
+      void upsertOpenTabDoc(updatedTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
     } else {
       const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
       setLocalState((prev) => ({
@@ -846,7 +890,7 @@ export default function App() {
     };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab);
+      void upsertOpenTabDoc(updatedTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
     } else {
       const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
       setLocalState((prev) => ({
@@ -858,6 +902,240 @@ export default function App() {
         activeTabId: updatedTab.id,
       }));
     }
+  };
+
+  const handleAddProductDirect = (product: Product) => {
+    if (product.available === false) {
+      showToast(`${product.nombre} no está disponible.`, 'warn');
+      return;
+    }
+    const now = new Date().toISOString();
+    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
+
+    if (!targetTab) {
+      targetTab = {
+        id: generateId('tab'),
+        nombre: 'Mesa 1',
+        serviceType: 'local',
+        createdByUid: actorUid,
+        createdByName: actorName,
+        createdAt: now,
+        updatedAt: now,
+        items: [],
+      };
+      setSelectedTabId(targetTab.id);
+    }
+
+    const existingIdx = targetTab.items.findIndex(
+      (i) =>
+        i.productId === product.id &&
+        !hasItemModifiers(i) &&
+        (i.prepStatus === undefined || i.prepStatus === 'pending' || Boolean(product.isQuickBeer)),
+    );
+
+    const nextItems: TabItem[] =
+      existingIdx >= 0
+        ? targetTab.items.map((i, idx) =>
+            idx === existingIdx
+              ? {
+                  ...i,
+                  nombre: product.nombre,
+                  precioUsd: product.precioUsd,
+                  cantidad: i.cantidad + 1,
+                  orderedAt: now,
+                }
+              : i,
+          )
+        : [
+            ...targetTab.items,
+            {
+              lineId: generateId('line'),
+              productId: product.id,
+              nombre: product.nombre,
+              precioUsd: product.precioUsd,
+              cantidad: 1,
+              station: product.station,
+              isQuickBeer: product.isQuickBeer,
+              prepStatus: 'pending',
+              orderedAt: now,
+            },
+          ];
+
+    const totalInTab = nextItems
+      .filter((i) => i.productId === product.id)
+      .reduce((s, i) => s + i.cantidad, 0);
+    const exceeded = totalInTab > product.stock;
+    const updatedTab: OpenTab = { ...targetTab, updatedAt: now, items: nextItems };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
+      void incrementProductUsageDoc(product.id, 1).catch(() => undefined);
+    } else {
+      const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.map((p) =>
+          p.id === product.id ? { ...p, usageCount: p.usageCount + 1 } : p,
+        ),
+        openTabs: exists
+          ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
+          : [...prev.openTabs, updatedTab],
+        activeTabId: updatedTab.id,
+      }));
+    }
+
+    if (exceeded) {
+      showToast(`Supera stock (${product.stock} disp.)`, 'warn');
+    }
+  };
+
+  const handleAddModifiedProductDirect = (
+    product: Product,
+    selection: ModifiedOrderSelection,
+  ) => {
+    const now = new Date().toISOString();
+    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
+
+    if (!targetTab) {
+      targetTab = {
+        id: generateId('tab'),
+        nombre: 'Mesa 1',
+        serviceType: 'local',
+        createdByUid: actorUid,
+        createdByName: actorName,
+        createdAt: now,
+        updatedAt: now,
+        items: [],
+      };
+      setSelectedTabId(targetTab.id);
+    }
+
+    const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);
+    const unitUsd = round2(product.precioUsd + extrasSum);
+    const qty = Math.max(1, selection.quantity);
+
+    const newItem: TabItem = {
+      lineId: generateId('line'),
+      productId: product.id,
+      nombre: product.nombre,
+      precioUsd: unitUsd,
+      cantidad: qty,
+      ...(selection.removed.length > 0 ? { removed: selection.removed } : {}),
+      ...(selection.extras.length > 0 ? { extras: selection.extras } : {}),
+      ...(selection.mixer ? { mixerLabel: selection.mixer.label } : {}),
+      ...(selection.mixer && selection.mixer.deductions.length > 0
+        ? { mixerDeductions: selection.mixer.deductions }
+        : {}),
+      ...(selection.note ? { note: selection.note } : {}),
+      station: product.station,
+      isQuickBeer: product.isQuickBeer,
+      prepStatus: 'pending',
+      orderedAt: now,
+    };
+
+    const updatedTab: OpenTab = {
+      ...targetTab,
+      updatedAt: now,
+      items: [...targetTab.items, newItem],
+    };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
+      void incrementProductUsageDoc(product.id, qty).catch(() => undefined);
+    } else {
+      const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.map((p) =>
+          p.id === product.id ? { ...p, usageCount: p.usageCount + qty } : p,
+        ),
+        openTabs: exists
+          ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
+          : [...prev.openTabs, updatedTab],
+        activeTabId: updatedTab.id,
+      }));
+    }
+  };
+
+  const handleUpdateTabLineModifiers = (
+    tabId: string,
+    lineKey: string,
+    product: Product,
+    selection: ModifiedOrderSelection,
+  ) => {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);
+    const unitUsd = round2(product.precioUsd + extrasSum);
+
+    const nextItems = target.items.map((item, idx) => {
+      if (!matchesItemKey(item, idx, lineKey)) return item;
+      const updatedItem: TabItem = {
+        lineId: item.lineId,
+        productId: item.productId,
+        nombre: item.nombre,
+        precioUsd: unitUsd,
+        cantidad: Math.max(1, selection.quantity),
+        station: item.station,
+        isQuickBeer: item.isQuickBeer,
+        prepStatus: item.prepStatus,
+        orderedAt: item.orderedAt,
+      };
+      if (selection.removed.length > 0) updatedItem.removed = selection.removed;
+      if (selection.extras.length > 0) updatedItem.extras = selection.extras;
+      if (selection.mixer) {
+        updatedItem.mixerLabel = selection.mixer.label;
+        if (selection.mixer.deductions.length > 0) {
+          updatedItem.mixerDeductions = selection.mixer.deductions;
+        }
+      }
+      if (selection.note) updatedItem.note = selection.note;
+      return updatedItem;
+    });
+
+    const updatedTab: OpenTab = { ...target, updatedAt: now, items: nextItems };
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updatedTab : t)),
+      }));
+    }
+    showToast('Opciones actualizadas.', 'success');
+  };
+
+  const handleQuickDecrementProduct = (tabId: string, productId: string) => {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    let foundIdx = -1;
+    for (let i = target.items.length - 1; i >= 0; i -= 1) {
+      const item = target.items[i];
+      if (
+        item.productId === productId &&
+        !hasItemModifiers(item) &&
+        (item.prepStatus === undefined || item.prepStatus === 'pending')
+      ) {
+        foundIdx = i;
+        break;
+      }
+    }
+    if (foundIdx < 0) {
+      for (let i = target.items.length - 1; i >= 0; i -= 1) {
+        if (target.items[i].productId === productId) {
+          foundIdx = i;
+          break;
+        }
+      }
+    }
+    if (foundIdx < 0) return;
+    const item = target.items[foundIdx];
+    const key = item.lineId ?? `${item.productId}_${foundIdx}`;
+    handleSetConfirmedItemQty(tabId, key, Math.max(0, item.cantidad - 1));
   };
 
   const handleOpenTabInComanda = (tabId: string) => {
@@ -890,7 +1168,7 @@ export default function App() {
       draftItems: nextDraft.length > 0 ? nextDraft : undefined,
     };
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void upsertOpenTabDoc(updated).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -907,9 +1185,9 @@ export default function App() {
     const updated: OpenTab = { ...target, updatedAt: now, draftItems: undefined };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void upsertOpenTabDoc(updated).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
       showToast('Ronda descartada.', 'neutral', () => {
-        void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() });
+        void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() }).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
         showToast('Ronda restaurada.', 'success');
       });
     } else {
@@ -968,7 +1246,7 @@ export default function App() {
 
     const updated: OpenTab = { ...target, updatedAt: now, draftItems: mergedDraft };
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void upsertOpenTabDoc(updated).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -1027,16 +1305,13 @@ export default function App() {
     };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab);
+      void upsertOpenTabDoc(updatedTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
       for (const [prodId, inc] of usageBump.entries()) {
-        const prod = products.find((p) => p.id === prodId);
-        if (prod) {
-          void upsertProductDoc({ ...prod, usageCount: prod.usageCount + inc });
-        }
+        void incrementProductUsageDoc(prodId, inc).catch(() => undefined);
       }
       if (addedUnits > 0) {
         showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success', () => {
-          void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() });
+          void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() }).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
           showToast('Ronda deshecha.', 'neutral');
         });
       }
@@ -1080,9 +1355,9 @@ export default function App() {
     const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void upsertOpenTabDoc(updated).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
       showToast(safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.', 'success', () => {
-        void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() });
+        void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() }).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
         showToast('Cambio deshecho.', 'neutral');
       });
     } else {
@@ -1149,7 +1424,7 @@ export default function App() {
     const updatedSource: OpenTab = { ...sourceTab, updatedAt: now, items: nextSourceItems };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedSource);
+      void upsertOpenTabDoc(updatedSource).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
       if (target.kind === 'existing') {
         const destTab = openTabs.find((t) => t.id === target.tabId);
         if (destTab) {
@@ -1166,7 +1441,7 @@ export default function App() {
             }
             merged.push({ ...mItem, lineId: generateId('line') });
           }
-          void upsertOpenTabDoc({ ...destTab, updatedAt: now, items: merged });
+          void upsertOpenTabDoc({ ...destTab, updatedAt: now, items: merged }).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
         }
       } else {
         const createdTab: OpenTab = {
@@ -1179,7 +1454,7 @@ export default function App() {
           updatedAt: now,
           items: movedItems,
         };
-        void upsertOpenTabDoc(createdTab);
+        void upsertOpenTabDoc(createdTab).catch(() => { showToast('No se pudo guardar la cuenta.', 'danger'); });
       }
       if (destinationLabel && totalMoved > 0) {
         showToast(`Movidas ${totalMoved} uds a ${destinationLabel}.`, 'success');
@@ -1243,7 +1518,9 @@ export default function App() {
       ),
     };
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void updateOpenTabItemsDoc(tabId, updated.items, now).catch(() => {
+        showToast('No se pudo actualizar el estado.', 'danger');
+      });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -1263,7 +1540,9 @@ export default function App() {
       items: target.items.filter((item, idx) => !matchesItemKey(item, idx, lineKey)),
     };
     if (useCloud) {
-      void upsertOpenTabDoc(updated);
+      void updateOpenTabItemsDoc(tabId, updated.items, now).catch(() => {
+        showToast('No se pudo cancelar el pedido.', 'danger');
+      });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -1311,12 +1590,14 @@ export default function App() {
     };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab);
-      void saveWasteLogDoc(log);
+      void updateOpenTabItemsDoc(tab.id, updatedTab.items, nowIso).catch(() => {
+        showToast('No se pudo quitar el producto de la cuenta.', 'danger');
+      });
+      void saveWasteLogDoc(log).catch(() => { showToast('No se pudo registrar la merma.', 'danger'); });
       for (const [prodId, qty] of deductions.entries()) {
         const prod = products.find((p) => p.id === prodId);
         if (prod) {
-          void upsertProductDoc({ ...prod, stock: Math.max(0, prod.stock - qty) });
+          void updateProductStockDoc(prod.id, Math.max(0, prod.stock - qty)).catch(() => undefined);
         }
       }
     } else {
@@ -1458,18 +1739,29 @@ export default function App() {
 
     const remainingOpenTabs = openTabs.filter((t) => t.id !== tabId);
     const nextActiveTabId = remainingOpenTabs[0]?.id ?? null;
-    setSelectedTabId(nextActiveTabId);
+    const doneMsg =
+      payload.status === 'debt'
+        ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
+        : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`;
+    const doneTone = payload.status === 'debt' ? 'warn' : 'success';
 
     if (useCloud) {
-      void saveClosedTabDoc(closedRecord);
-      void deleteOpenTabDoc(tabId);
-      for (const [prodId, sold] of soldQuantities.entries()) {
-        const p = products.find((item) => item.id === prodId);
-        if (p) {
-          void upsertProductDoc({ ...p, stock: Math.max(0, p.stock - sold) });
-        }
-      }
+      void closeOpenTabAtomicDoc(closedRecord, tabId)
+        .then(() => {
+          setSelectedTabId(nextActiveTabId);
+          for (const [prodId, sold] of soldQuantities.entries()) {
+            const p = products.find((item) => item.id === prodId);
+            if (p) {
+              void updateProductStockDoc(p.id, Math.max(0, p.stock - sold)).catch(() => undefined);
+            }
+          }
+          showToast(doneMsg, doneTone);
+        })
+        .catch(() => {
+          showToast('No se pudo cerrar la cuenta.', 'danger');
+        });
     } else {
+      setSelectedTabId(nextActiveTabId);
       setLocalState((prev) => ({
         ...prev,
         updatedAt: nowIso,
@@ -1481,14 +1773,8 @@ export default function App() {
         closedTabs: [closedRecord, ...prev.closedTabs],
         activeTabId: nextActiveTabId,
       }));
+      showToast(doneMsg, doneTone);
     }
-
-    showToast(
-      payload.status === 'debt'
-        ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
-        : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`,
-      payload.status === 'debt' ? 'warn' : 'success',
-    );
   };
 
   const handleCloseTabPaid = (
@@ -1582,18 +1868,19 @@ export default function App() {
     }
 
     if (useCloud) {
-      void saveClosedTabDoc(closedRecord);
-      for (const [prodId, sold] of soldQty.entries()) {
-        const p = products.find((item) => item.id === prodId);
-        if (p) {
-          void upsertProductDoc({
-            ...p,
-            stock: Math.max(0, p.stock - sold),
-            usageCount: p.usageCount + sold,
-          });
-        }
-      }
-      showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success');
+      void saveClosedTabDoc(closedRecord)
+        .then(() => {
+          for (const [prodId, sold] of soldQty.entries()) {
+            const p = products.find((item) => item.id === prodId);
+            if (p) {
+              void updateProductStockDoc(p.id, Math.max(0, p.stock - sold), sold).catch(() => undefined);
+            }
+          }
+          showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success');
+        })
+        .catch(() => {
+          showToast('No se pudo registrar el detallado.', 'danger');
+        });
     } else {
       const prevProducts = localState.products;
       const prevClosedTabs = localState.closedTabs;
@@ -1652,7 +1939,15 @@ export default function App() {
     };
 
     if (useCloud) {
-      void saveClosedTabDoc(settled);
+      void settleClosedTabDebtDoc(tabId, {
+        payments: linkedPayments,
+        tipUsd: settled.tipUsd,
+        tipBs: settled.tipBs,
+        tipChannelId: settled.tipChannelId,
+        settledAt: nowIso,
+      }).catch(() => {
+        showToast('No se pudo liquidar la deuda.', 'danger');
+      });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -1711,15 +2006,17 @@ export default function App() {
       available: data.available ?? true,
     };
     if (useCloud) {
-      void upsertProductDoc(nextProduct);
+      void upsertProductDoc(nextProduct)
+        .then(() => showToast(`Producto "${data.nombre}" creado.`, 'success'))
+        .catch(() => showToast('No se pudo crear el producto.', 'danger'));
     } else {
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
         products: [nextProduct, ...prev.products],
       }));
+      showToast(`Producto "${data.nombre}" creado.`, 'success');
     }
-    showToast(`Producto "${data.nombre}" creado.`, 'success');
   };
 
   const handleUpdateProduct = (id: string, data: Omit<Product, 'id' | 'usageCount'>) => {
@@ -1728,7 +2025,9 @@ export default function App() {
     if (!existing) return;
     const updatedProduct: Product = { ...existing, ...data };
     if (useCloud) {
-      void upsertProductDoc(updatedProduct);
+      void upsertProductDoc(updatedProduct).catch(() => {
+        showToast('No se pudo actualizar el producto.', 'danger');
+      });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -1758,7 +2057,9 @@ export default function App() {
 
   const handleDeleteProduct = (id: string) => {
     if (useCloud) {
-      void deleteProductDoc(id);
+      void deleteProductDoc(id)
+        .then(() => showToast('Producto eliminado del inventario.', 'neutral'))
+        .catch(() => showToast('No se pudo eliminar el producto.', 'danger'));
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -1766,8 +2067,8 @@ export default function App() {
         updatedAt: now,
         products: prev.products.filter((p) => p.id !== id),
       }));
+      showToast('Producto eliminado del inventario.', 'neutral');
     }
-    showToast('Producto eliminado del inventario.', 'neutral');
   };
 
   const handleAdjustStock = (id: string, delta: number) => {
@@ -1775,7 +2076,9 @@ export default function App() {
     if (!existing) return;
     const nextStock = Math.max(0, existing.stock + delta);
     if (useCloud) {
-      void upsertProductDoc({ ...existing, stock: nextStock });
+      void updateProductStockDoc(existing.id, nextStock).catch(() => {
+        showToast('No se pudo ajustar el stock.', 'danger');
+      });
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -1791,7 +2094,9 @@ export default function App() {
     if (!existing) return;
     const nextStock = Math.max(0, Math.floor(stock));
     if (useCloud) {
-      void upsertProductDoc({ ...existing, stock: nextStock });
+      void updateProductStockDoc(existing.id, nextStock).catch(() => {
+        showToast('No se pudo actualizar el stock.', 'danger');
+      });
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -1807,7 +2112,16 @@ export default function App() {
     if (!existing) return;
     const nextAvail = existing.available === false ? true : false;
     if (useCloud) {
-      void upsertProductDoc({ ...existing, available: nextAvail });
+      void setProductAvailabilityDoc(productId, nextAvail)
+        .then(() => {
+          showToast(
+            nextAvail ? `${existing.nombre} activado.` : `${existing.nombre} marcado en OFF.`,
+            nextAvail ? 'success' : 'warn',
+          );
+        })
+        .catch(() => {
+          showToast('No se pudo cambiar la disponibilidad.', 'danger');
+        });
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -1817,16 +2131,38 @@ export default function App() {
           p.id === productId ? { ...p, available: nextAvail } : p,
         ),
       }));
+      showToast(
+        nextAvail ? `${existing.nombre} activado.` : `${existing.nombre} marcado en OFF.`,
+        nextAvail ? 'success' : 'warn',
+      );
     }
-    showToast(
-      nextAvail ? `${existing.nombre} activado.` : `${existing.nombre} marcado en OFF.`,
-      nextAvail ? 'success' : 'warn',
-    );
+  };
+
+  const handleActivateAllProducts = (productIds: string[]) => {
+    if (productIds.length === 0) return;
+    const idSet = new Set(productIds);
+    if (useCloud) {
+      void setProductsAvailabilityBatch(productIds, true)
+        .then(() => {
+          showToast(productIds.length === 1 ? '1 producto activado.' : `${productIds.length} productos activados.`, 'success');
+        })
+        .catch(() => {
+          showToast('No se pudieron activar los productos.', 'danger');
+        });
+    } else {
+      const now = new Date().toISOString();
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        products: prev.products.map((p) => (idSet.has(p.id) ? { ...p, available: true } : p)),
+      }));
+      showToast(productIds.length === 1 ? '1 producto activado.' : `${productIds.length} productos activados.`, 'success');
+    }
   };
 
   const handleSaveStockItem = (item: StockItem) => {
     if (useCloud) {
-      void upsertStockItemDoc(item);
+      void upsertStockItemDoc(item).catch(() => { showToast('No se pudo guardar el insumo.', 'danger'); });
     } else {
       setLocalStockItems((prev) => {
         const exists = prev.some((s) => s.id === item.id);
@@ -1837,7 +2173,7 @@ export default function App() {
 
   const handleDeleteStockItem = (itemId: string) => {
     if (useCloud) {
-      void deleteStockItemDoc(itemId);
+      void deleteStockItemDoc(itemId).catch(() => { showToast('No se pudo eliminar el insumo.', 'danger'); });
     } else {
       setLocalStockItems((prev) => prev.filter((s) => s.id !== itemId));
     }
@@ -1893,7 +2229,7 @@ export default function App() {
     };
 
     if (useCloud) {
-      void saveWasteLogDoc(log);
+      void saveWasteLogDoc(log).catch(() => { showToast('No se pudo registrar la merma.', 'danger'); });
     } else {
       setLocalWasteLogs((prev) => [log, ...prev]);
     }
@@ -1944,7 +2280,7 @@ export default function App() {
     };
 
     if (useCloud) {
-      void saveInternalConsumptionDoc(record);
+      void saveInternalConsumptionDoc(record).catch(() => { showToast('No se pudo guardar el consumo interno.', 'danger'); });
     } else {
       setLocalInternalConsumption((prev) => [record, ...prev]);
     }
@@ -1975,7 +2311,7 @@ export default function App() {
       updatedAt: nowIso,
     };
     if (useCloud) {
-      void saveBossInboxItemDoc(item);
+      void saveBossInboxItemDoc(item).catch(() => { showToast('No se pudo enviar la solicitud.', 'danger'); });
     } else {
       setLocalBossInbox((prev) => [item, ...prev]);
     }
@@ -1984,7 +2320,7 @@ export default function App() {
 
   const handleUpdateBossInboxStatus = (item: BossInboxItem, status: InboxStatus) => {
     if (useCloud) {
-      void updateBossInboxStatusDoc(item, status);
+      void updateBossInboxStatusDoc(item, status).catch(() => { showToast('No se pudo actualizar la solicitud.', 'danger'); });
     } else {
       const nowIso = new Date().toISOString();
       setLocalBossInbox((prev) =>
@@ -1996,19 +2332,24 @@ export default function App() {
   // --- Team Management ---
   const handleUpdateTeamUser = (profile: UserProfile) => {
     if (!useCloud) return;
-    void updateUserProfileDoc(profile);
-    showToast(`Permisos actualizados para ${profile.displayName}.`, 'success');
+    void updateUserProfileDoc(profile)
+      .then(() => showToast(`Permisos actualizados para ${profile.displayName}.`, 'success'))
+      .catch(() => showToast('No se pudieron actualizar los permisos.', 'danger'));
   };
 
   const handleTurnOffAllStaffShift = async () => {
     if (!useCloud) return;
-    const count = await setOperationalStaffOffShift(cloud.teamUsers);
-    showToast(
-      count > 0
-        ? `Turno apagado para ${count} trabajador${count === 1 ? '' : 'es'}.`
-        : 'No había personal operativo en turno.',
-      'neutral',
-    );
+    try {
+      const count = await setOperationalStaffOffShift(cloud.teamUsers);
+      showToast(
+        count > 0
+          ? `Turno apagado para ${count} trabajador${count === 1 ? '' : 'es'}.`
+          : 'No había personal operativo en turno.',
+        'neutral',
+      );
+    } catch {
+      showToast('No se pudo apagar el turno del equipo.', 'danger');
+    }
   };
 
   const handleSaveAdminPin = (pin: string) => {
@@ -2031,8 +2372,11 @@ export default function App() {
 
   // --- Cash Register Cleanup ---
   const handleClearToday = (dayKey: string) => {
+    if (useCloud && !permissions.isAdmin) return;
     if (useCloud) {
-      void clearClosedTabsByDay(dayKey);
+      void clearClosedTabsByDay(dayKey)
+        .then(() => showToast('Cuentas de hoy eliminadas del historial.', 'neutral'))
+        .catch(() => showToast('No se pudo limpiar el turno.', 'danger'));
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -2040,13 +2384,16 @@ export default function App() {
         updatedAt: now,
         closedTabs: prev.closedTabs.filter((t) => t.dayKey !== dayKey),
       }));
+      showToast('Cuentas de hoy eliminadas del historial.', 'neutral');
     }
-    showToast('Cuentas de hoy eliminadas del historial.', 'neutral');
   };
 
   const handleClearAllHistory = () => {
+    if (useCloud && !permissions.isAdmin) return;
     if (useCloud) {
-      void clearClosedTabsByDay();
+      void clearClosedTabsByDay()
+        .then(() => showToast('Historial de caja limpiado.', 'neutral'))
+        .catch(() => showToast('No se pudo limpiar el historial.', 'danger'));
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -2054,8 +2401,8 @@ export default function App() {
         updatedAt: now,
         closedTabs: [],
       }));
+      showToast('Historial de caja limpiado.', 'neutral');
     }
-    showToast('Historial de caja limpiado.', 'neutral');
   };
 
   // --- Backup Export / Import / Reset ---
@@ -2074,25 +2421,37 @@ export default function App() {
   };
 
   const handleImportState = (nextState: AppState) => {
+    if (useCloud && !permissions.isAdmin) return;
     if (useCloud) {
-      void saveSettingsDoc(nextState.settings);
-      void replaceAllMenuProducts(nextState.products);
-      for (const t of nextState.openTabs) void upsertOpenTabDoc(t);
-      for (const c of nextState.closedTabs) void saveClosedTabDoc(c);
-      for (const [k, f] of Object.entries(nextState.cashFundsByDay)) void saveCashFundDoc(k, f);
+      const tasks: Array<Promise<unknown>> = [
+        saveSettingsDoc(nextState.settings),
+        replaceAllMenuProducts(nextState.products),
+        ...nextState.openTabs.map((t) => upsertOpenTabDoc(t)),
+        ...nextState.closedTabs.map((c) => saveClosedTabDoc(c)),
+        ...Object.entries(nextState.cashFundsByDay).map(([k, f]) => saveCashFundDoc(k, f)),
+      ];
+      void Promise.all(tasks)
+        .then(() => showToast('Respaldo importado.', 'success'))
+        .catch(() => showToast('Algunos datos del respaldo no se pudieron guardar.', 'danger'));
     } else {
       setLocalState({
         ...nextState,
         updatedAt: new Date().toISOString(),
       });
+      showToast('Respaldo importado.', 'success');
     }
-    showToast('Respaldo importado.', 'success');
   };
 
   const handleLoadMenuOnly = () => {
+    if (useCloud && !permissions.isAdmin) return;
     const menu = createDefaultMenuProducts();
     if (useCloud) {
-      void replaceAllMenuProducts(menu);
+      void replaceAllMenuProducts(menu)
+        .then(() => {
+          setActiveNav('inventario');
+          showToast(`Menú cargado (${menu.length} productos).`, 'success');
+        })
+        .catch(() => showToast('No se pudo cargar el menú.', 'danger'));
     } else {
       const now = new Date().toISOString();
       setLocalState((prev) => ({
@@ -2100,15 +2459,21 @@ export default function App() {
         updatedAt: now,
         products: menu,
       }));
+      setActiveNav('inventario');
+      showToast(`Menú cargado (${menu.length} productos).`, 'success');
     }
-    setActiveNav('inventario');
-    showToast(`Menú cargado (${menu.length} productos).`, 'success');
   };
 
   const handleResetDemo = () => {
+    if (useCloud && !permissions.isAdmin) return;
     const seed = createSeedState();
     if (useCloud) {
-      void replaceAllMenuProducts(seed.products);
+      void replaceAllMenuProducts(seed.products)
+        .then(() => {
+          setActiveNav('mesas');
+          showToast('Menú inicial cargado.', 'success');
+        })
+        .catch(() => showToast('No se pudo cargar el menú inicial.', 'danger'));
     } else {
       setLocalState({
         ...seed,
@@ -2118,16 +2483,24 @@ export default function App() {
           shiftCutoffHour: settings.shiftCutoffHour,
         },
       });
+      setActiveNav('mesas');
+      showToast('Menú inicial cargado.', 'success');
     }
-    setActiveNav('mesas');
-    showToast('Menú inicial cargado.', 'success');
   };
 
   const handleFactoryReset = () => {
+    if (useCloud && !permissions.isAdmin) return;
     if (useCloud) {
-      void replaceAllMenuProducts([]);
-      void clearClosedTabsByDay();
-      for (const t of openTabs) void deleteOpenTabDoc(t.id);
+      void Promise.all([
+        replaceAllMenuProducts([]),
+        clearClosedTabsByDay(),
+        ...openTabs.map((t) => deleteOpenTabDoc(t.id)),
+      ])
+        .then(() => {
+          setActiveNav('comanda');
+          showToast('Datos borrados.', 'neutral');
+        })
+        .catch(() => showToast('No se pudieron borrar todos los datos.', 'danger'));
     } else {
       const clean = createEmptyState(
         settings.bcvRate,
@@ -2136,9 +2509,17 @@ export default function App() {
         settings.shiftCutoffHour,
       );
       setLocalState(clean);
+      setActiveNav('comanda');
+      showToast('Datos borrados.', 'neutral');
     }
-    setActiveNav('comanda');
-    showToast('Datos borrados.', 'neutral');
+  };
+
+  const handleSignOutClean = () => {
+    setRolePreview('actual');
+    setAdminPinUnlockedUid(null);
+    void handleSignOut().catch(() => {
+      showToast('No se pudo cerrar sesión.', 'danger');
+    });
   };
 
   // --- Auth Gate (blocks unauthenticated / pending / off-shift / revoked users before rendering any business data) ---
@@ -2148,7 +2529,7 @@ export default function App() {
         <AuthGateView
           mode="loading"
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOut}
+          onSignOut={handleSignOutClean}
           onContinueLocal={() => setLocalFallbackMode(true)}
         />
       );
@@ -2161,7 +2542,7 @@ export default function App() {
           error={authError}
           busy={authBusy}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOut}
+          onSignOut={handleSignOutClean}
           onContinueLocal={() => setLocalFallbackMode(true)}
         />
       );
@@ -2174,7 +2555,7 @@ export default function App() {
           profile={userProfile}
           email={firebaseUser.email}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOut}
+          onSignOut={handleSignOutClean}
           onContinueLocal={() => setLocalFallbackMode(true)}
         />
       );
@@ -2187,7 +2568,7 @@ export default function App() {
           profile={userProfile}
           email={firebaseUser.email}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOut}
+          onSignOut={handleSignOutClean}
           onContinueLocal={() => setLocalFallbackMode(true)}
         />
       );
@@ -2200,7 +2581,7 @@ export default function App() {
           profile={userProfile}
           email={firebaseUser.email}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOut}
+          onSignOut={handleSignOutClean}
           onContinueLocal={() => setLocalFallbackMode(true)}
         />
       );
@@ -2234,8 +2615,8 @@ export default function App() {
               type="button"
               className="btn btn-sm btn-secondary"
               onClick={() => {
-                if (adminPinUnlockedSession) {
-                  setAdminPinUnlockedSession(false);
+                if (adminUnlocked) {
+                  setAdminPinUnlockedUid(null);
                   showToast('Modo Admin bloqueado.', 'neutral');
                 } else {
                   setAdminPinInput('');
@@ -2244,17 +2625,14 @@ export default function App() {
                 }
               }}
             >
-              {adminPinUnlockedSession ? 'Bloquear modo Admin' : 'Desbloquear modo Admin con PIN'}
+              {adminUnlocked ? 'Bloquear modo Admin' : 'Desbloquear modo Admin con PIN'}
             </button>
           )}
           <button
             type="button"
             id="btn-ajustes-signout"
             className="btn btn-sm btn-ghost"
-            onClick={() => {
-              setRolePreview('actual');
-              void handleSignOut();
-            }}
+            onClick={handleSignOutClean}
           >
             Cerrar sesión
           </button>
@@ -2321,7 +2699,7 @@ export default function App() {
             </button>
           )}
 
-          {requiresAdminPin && !adminPinUnlockedSession && (
+          {requiresAdminPin && !adminUnlocked && (
             <button
               type="button"
               id="btn-unlock-pin"
@@ -2441,6 +2819,9 @@ export default function App() {
             bcvRate={settings.bcvRate}
             paymentChannels={settings.paymentChannels}
             canCharge={permissions.canCharge}
+            canToggleProducts={permissions.canToggleProducts}
+            offProductsCount={offProductsCount}
+            onOpenAvailability={() => setAvailabilitySheetOpen(true)}
             defaultDeliveryFeeUsd={settings.defaultDeliveryFeeUsd ?? 2}
             onGoToMesas={() => setActiveNav('mesas')}
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
@@ -2451,6 +2832,10 @@ export default function App() {
             onDeleteTab={handleDeleteTab}
             onAddProductToDraft={handleAddProductToDraft}
             onAddModifiedProductToDraft={handleAddModifiedProductToDraft}
+            onAddProductDirect={handleAddProductDirect}
+            onAddModifiedProductDirect={handleAddModifiedProductDirect}
+            onUpdateLineModifiers={handleUpdateTabLineModifiers}
+            onQuickDecrementProduct={handleQuickDecrementProduct}
             onUpdateTabService={handleUpdateTabService}
             onUpdateDraftQty={handleUpdateDraftQty}
             onDiscardDraft={handleDiscardDraft}
@@ -2507,6 +2892,10 @@ export default function App() {
             wasteLogs={wasteLogs}
             internalConsumption={internalConsumption}
             canTurnOffStaff={useCloud && permissions.canManageTeam}
+            canClearCaja={permissions.isAdmin}
+            canToggleProducts={permissions.canToggleProducts}
+            offProductsCount={offProductsCount}
+            onOpenAvailability={() => setAvailabilitySheetOpen(true)}
             onFetchReceipt={handleFetchReceipt}
             onCloseShiftTurnOffStaff={() => {
               void handleTurnOffAllStaffShift();
@@ -2689,6 +3078,17 @@ export default function App() {
         onUpdateStatus={handleUpdateBossInboxStatus}
       />
 
+      {/* Fast Product Availability ON/OFF Sheet (Caja, Comanda, Cocina, Barra) */}
+      {permissions.canToggleProducts && (
+        <ProductAvailabilitySheet
+          open={availabilitySheetOpen}
+          products={toggleableProducts}
+          onClose={() => setAvailabilitySheetOpen(false)}
+          onToggleAvailable={handleToggleProductAvailable}
+          onActivateAll={handleActivateAllProducts}
+        />
+      )}
+
       {/* Role Preview Switcher Sheet */}
       <BottomSheet
         open={rolePreviewOpen}
@@ -2756,7 +3156,7 @@ export default function App() {
             className="btn btn-primary btn-block"
             onClick={() => {
               if (adminPinInput === activeAdminPin) {
-                setAdminPinUnlockedSession(true);
+                setAdminPinUnlockedUid(firebaseUser?.uid ?? null);
                 setAdminPinSheetOpen(false);
                 showToast('Permisos de Admin activados.', 'success');
               } else {

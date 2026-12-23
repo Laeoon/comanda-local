@@ -3,12 +3,17 @@ import type {
   ClosedTab,
   ClosedTabItem,
   ClosedTabStatus,
+  MixerChoice,
   OpenTab,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
   Product,
+  ProductExtra,
+  RecipeComponent,
+  SelectedExtra,
   ShiftCashFund,
+  StockArea,
   TabItem,
   ThemeMode,
 } from '../types.ts';
@@ -123,6 +128,75 @@ function sanitizeNumber(value: unknown, fallback: number, min = 0): number {
   return Math.max(min, value);
 }
 
+function sanitizeAreaWithBarra(value: unknown): StockArea | 'barra' | undefined {
+  return value === 'cocina' || value === 'botellas' || value === 'empaques' || value === 'barra'
+    ? value
+    : undefined;
+}
+
+function sanitizeExtras(raw: unknown): ProductExtra[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ProductExtra[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    if (!id || !label) continue;
+    const area = sanitizeAreaWithBarra(entry.area);
+    out.push({
+      id,
+      label,
+      priceUsd: round2(sanitizeNumber(entry.priceUsd, 0, 0)),
+      ...(typeof entry.stockId === 'string' && entry.stockId.trim()
+        ? { stockId: entry.stockId.trim() }
+        : {}),
+      ...(area ? { area } : {}),
+      ...(typeof entry.qty === 'number' && Number.isFinite(entry.qty) && entry.qty > 0
+        ? { qty: entry.qty }
+        : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeMixerChoices(raw: unknown): MixerChoice[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: MixerChoice[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    if (!id || !label) continue;
+    const deductions: Array<{ productId: string; qty: number }> = [];
+    if (Array.isArray(entry.deductions)) {
+      for (const d of entry.deductions) {
+        if (!isRecord(d)) continue;
+        const productId = typeof d.productId === 'string' ? d.productId.trim() : '';
+        const qty = sanitizeNumber(d.qty, 0, 0);
+        if (productId && qty > 0) deductions.push({ productId, qty });
+      }
+    }
+    out.push({ id, label, deductions });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeRecipe(raw: unknown): RecipeComponent[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RecipeComponent[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const stockId = typeof entry.stockId === 'string' ? entry.stockId.trim() : '';
+    const nombre = typeof entry.nombre === 'string' ? entry.nombre.trim() : '';
+    const area = sanitizeAreaWithBarra(entry.area);
+    const qty = sanitizeNumber(entry.qty, 0, 0);
+    if (stockId && nombre && area && qty > 0) {
+      out.push({ stockId, area, nombre, qty });
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function sanitizeProduct(raw: unknown, index: number): Product | null {
   if (!isRecord(raw)) return null;
   const nombre = typeof raw.nombre === 'string' ? raw.nombre.trim() : '';
@@ -130,6 +204,19 @@ function sanitizeProduct(raw: unknown, index: number): Product | null {
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `prod_imp_${index}`;
   const categoria =
     typeof raw.categoria === 'string' && raw.categoria.trim() ? raw.categoria.trim() : 'Otros';
+  const station =
+    raw.station === 'barra' || raw.station === 'cocina' || raw.station === 'otro'
+      ? raw.station
+      : undefined;
+  const removableIngredients = Array.isArray(raw.removableIngredients)
+    ? raw.removableIngredients
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim())
+    : undefined;
+  const extras = sanitizeExtras(raw.extras);
+  const mixerChoices = sanitizeMixerChoices(raw.mixerChoices);
+  const recipe = sanitizeRecipe(raw.recipe);
+
   return {
     id,
     nombre,
@@ -138,6 +225,16 @@ function sanitizeProduct(raw: unknown, index: number): Product | null {
     stock: Math.floor(sanitizeNumber(raw.stock, 0, 0)),
     stockMinimo: Math.floor(sanitizeNumber(raw.stockMinimo, 0, 0)),
     usageCount: Math.floor(sanitizeNumber(raw.usageCount, 0, 0)),
+    ...(typeof raw.available === 'boolean' ? { available: raw.available } : {}),
+    ...(station ? { station } : {}),
+    ...(typeof raw.isQuickBeer === 'boolean' ? { isQuickBeer: raw.isQuickBeer } : {}),
+    ...(typeof raw.isService === 'boolean' ? { isService: raw.isService } : {}),
+    ...(removableIngredients && removableIngredients.length > 0
+      ? { removableIngredients }
+      : {}),
+    ...(extras ? { extras } : {}),
+    ...(mixerChoices ? { mixerChoices } : {}),
+    ...(recipe ? { recipe } : {}),
   };
 }
 
@@ -147,11 +244,56 @@ function sanitizeTabItem(raw: unknown): TabItem | null {
   const nombre = typeof raw.nombre === 'string' ? raw.nombre.trim() : '';
   const cantidad = Math.floor(sanitizeNumber(raw.cantidad, 0, 0));
   if (!productId || !nombre || cantidad <= 0) return null;
+  const station =
+    raw.station === 'barra' || raw.station === 'cocina' || raw.station === 'otro'
+      ? raw.station
+      : undefined;
+  const prepStatus =
+    raw.prepStatus === 'pending' ||
+    raw.prepStatus === 'preparing' ||
+    raw.prepStatus === 'ready' ||
+    raw.prepStatus === 'delivered'
+      ? raw.prepStatus
+      : undefined;
+  const removed = Array.isArray(raw.removed)
+    ? raw.removed
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim())
+    : undefined;
+  const extras = sanitizeExtras(raw.extras) as SelectedExtra[] | undefined;
+  const mixerDeductions = Array.isArray(raw.mixerDeductions)
+    ? raw.mixerDeductions
+        .filter(
+          (d): d is { productId: string; qty: number } =>
+            isRecord(d) &&
+            typeof d.productId === 'string' &&
+            d.productId.trim().length > 0 &&
+            typeof d.qty === 'number' &&
+            Number.isFinite(d.qty) &&
+            d.qty > 0,
+        )
+        .map((d) => ({ productId: d.productId.trim(), qty: d.qty }))
+    : undefined;
+
   return {
+    ...(typeof raw.lineId === 'string' && raw.lineId.trim() ? { lineId: raw.lineId.trim() } : {}),
     productId,
     nombre,
     precioUsd: round2(sanitizeNumber(raw.precioUsd, 0, 0)),
     cantidad,
+    ...(removed && removed.length > 0 ? { removed } : {}),
+    ...(extras && extras.length > 0 ? { extras } : {}),
+    ...(typeof raw.mixerLabel === 'string' && raw.mixerLabel.trim()
+      ? { mixerLabel: raw.mixerLabel.trim() }
+      : {}),
+    ...(mixerDeductions && mixerDeductions.length > 0 ? { mixerDeductions } : {}),
+    ...(typeof raw.note === 'string' && raw.note.trim() ? { note: raw.note.trim() } : {}),
+    ...(station ? { station } : {}),
+    ...(typeof raw.isQuickBeer === 'boolean' ? { isQuickBeer: raw.isQuickBeer } : {}),
+    ...(prepStatus ? { prepStatus } : {}),
+    ...(typeof raw.orderedAt === 'string' && raw.orderedAt.trim()
+      ? { orderedAt: raw.orderedAt.trim() }
+      : {}),
   };
 }
 
@@ -171,11 +313,28 @@ function sanitizeOpenTab(raw: unknown, index: number): OpenTab | null {
     : [];
 
   const kind = raw.kind === 'detallado' ? 'detallado' : undefined;
+  const serviceType =
+    raw.serviceType === 'local' || raw.serviceType === 'llevar' || raw.serviceType === 'delivery'
+      ? raw.serviceType
+      : undefined;
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `tab_imp_${index}`,
     nombre,
     ...(kind ? { kind } : {}),
+    ...(serviceType ? { serviceType } : {}),
+    ...(typeof raw.deliveryFeeUsd === 'number' && Number.isFinite(raw.deliveryFeeUsd)
+      ? { deliveryFeeUsd: round2(Math.max(0, raw.deliveryFeeUsd)) }
+      : {}),
+    ...(typeof raw.deliveryAddress === 'string' && raw.deliveryAddress.trim()
+      ? { deliveryAddress: raw.deliveryAddress.trim() }
+      : {}),
+    ...(typeof raw.createdByUid === 'string' && raw.createdByUid.trim()
+      ? { createdByUid: raw.createdByUid.trim() }
+      : {}),
+    ...(typeof raw.createdByName === 'string' && raw.createdByName.trim()
+      ? { createdByName: raw.createdByName.trim() }
+      : {}),
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now,
     items,

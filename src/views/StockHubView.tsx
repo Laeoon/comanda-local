@@ -287,6 +287,7 @@ export function StockHubView({
         <InventarioView
           products={roleProducts}
           bcvRate={bcvRate}
+          canEditCatalog={permissions.isAdmin}
           onAddProduct={onAddProduct}
           onUpdateProduct={onUpdateProduct}
           onDeleteProduct={onDeleteProduct}

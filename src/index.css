@@ -2904,3 +2904,206 @@ button:focus-visible {
   border-left-color: var(--lagoon);
 }
 
+/* Phase 1 Relaxed Cashier: 1-tap catalog cards with sibling quick actions */
+.quick-product-card {
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.quick-product-card:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.quick-product-card.in-tab {
+  border-color: var(--lagoon);
+  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.25);
+}
+
+.quick-product-card.out-of-stock {
+  border-color: rgba(239, 68, 68, 0.42);
+  opacity: 0.72;
+}
+
+.quick-product-main {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quick-product-main:focus-visible {
+  outline: 2px solid var(--lagoon);
+  outline-offset: -2px;
+}
+
+.quick-product-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.quick-product-qty-badge {
+  flex-shrink: 0;
+  min-width: 24px;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background: var(--lagoon);
+  color: #06211c;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.quick-product-card-actions {
+  display: flex;
+  align-items: stretch;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.14);
+}
+
+[data-theme='caribe_light'] .quick-product-card-actions {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.quick-card-act-btn {
+  flex: 1;
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.quick-card-act-btn + .quick-card-act-btn {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.quick-card-act-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.quick-card-act-btn.minus {
+  color: var(--danger-text);
+}
+
+/* Product Availability ON/OFF Sheet */
+.avail-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 12px;
+}
+
+.avail-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 960px) {
+  #product-availability-sheet .sheet-panel {
+    max-width: 720px;
+  }
+
+  .avail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+.avail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+}
+
+.avail-row.is-off {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.avail-row-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.avail-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.avail-station-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 0.68rem;
+}
+
+.avail-toggle-btn {
+  flex-shrink: 0;
+  min-width: 94px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.avail-toggle-btn:active {
+  transform: scale(0.97);
+}
+
+.avail-toggle-btn.on {
+  background: rgba(45, 212, 191, 0.18);
+  border-color: var(--lagoon);
+  color: var(--lagoon-strong);
+}
+
+.avail-toggle-btn.off {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+
+

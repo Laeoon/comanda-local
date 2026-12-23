@@ -50,6 +50,10 @@ interface CajaViewProps {
   wasteLogs?: WasteLog[];
   internalConsumption?: InternalConsumption[];
   canTurnOffStaff?: boolean;
+  canClearCaja?: boolean;
+  canToggleProducts?: boolean;
+  offProductsCount?: number;
+  onOpenAvailability?: () => void;
   onFetchReceipt?: (receiptId: string) => Promise<PaymentReceipt | null>;
   onCloseShiftTurnOffStaff?: () => void;
   onUpdateTodayCashFund: (dayKey: string, fund: ShiftCashFund) => void;
@@ -87,6 +91,10 @@ export function CajaView({
   wasteLogs = [],
   internalConsumption = [],
   canTurnOffStaff = false,
+  canClearCaja = true,
+  canToggleProducts = false,
+  offProductsCount = 0,
+  onOpenAvailability,
   onFetchReceipt,
   onCloseShiftTurnOffStaff,
   onUpdateTodayCashFund,
@@ -278,17 +286,34 @@ export function CajaView({
 
   return (
     <div className="view-section">
-      <div className="section-header">
+      <div className="section-header" style={{ gap: 10, flexWrap: 'wrap' }}>
         <h2 className="section-title">Caja</h2>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={onExportBackup}
-          aria-label="Exportar respaldo"
-        >
-          <IconDownload size={16} />
-          <span>Exportar</span>
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {canToggleProducts && onOpenAvailability && (
+            <button
+              type="button"
+              id="btn-caja-availability"
+              className="btn btn-secondary btn-sm"
+              onClick={onOpenAvailability}
+            >
+              <span>Disponibilidad</span>
+              {offProductsCount > 0 && (
+                <span className="status-pill out tabular" style={{ marginLeft: 4 }}>
+                  {offProductsCount} OFF
+                </span>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onExportBackup}
+            aria-label="Exportar respaldo"
+          >
+            <IconDownload size={16} />
+            <span>Exportar</span>
+          </button>
+        </div>
       </div>
 
       {/* Period / Shift Selector */}
@@ -368,6 +393,7 @@ export function CajaView({
                 type="text"
                 inputMode="decimal"
                 className="fondo-input-field"
+                disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
                 value={fundUsdDisplay}
                 onChange={(e) => handleFundUsdChange(e.target.value)}
                 onBlur={() => setDraftFundUsd(null)}
@@ -381,6 +407,7 @@ export function CajaView({
                 type="text"
                 inputMode="decimal"
                 className="fondo-input-field"
+                disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
                 value={fundBsDisplay}
                 onChange={(e) => handleFundBsChange(e.target.value)}
                 onBlur={() => setDraftFundBs(null)}
@@ -667,7 +694,7 @@ export function CajaView({
           <h3 className="section-title" style={{ fontSize: '0.94rem' }}>
             Cuentas cerradas ({visibleTabs.length})
           </h3>
-          {visibleTabs.length > 0 && (
+          {canClearCaja && visibleTabs.length > 0 && (
             <button
               type="button"
               id="btn-open-clear-caja"
