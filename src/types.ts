@@ -201,6 +201,22 @@ export interface ClosedTab {
   items: ClosedTabItem[];
 }
 
+export interface JuridicoCheck {
+  id: string;
+  tabId: string;
+  dayKey: string;
+  channelId: PaymentChannelId;
+  checked: boolean;
+  checkedAt: string;
+  checkedByUid: string;
+  checkedByName: string;
+}
+
+export const JURIDICO_CHANNEL_IDS: ReadonlySet<PaymentChannelId> = new Set([
+  'vzla_juridico',
+  'bancamiga_juridico',
+]);
+
 export interface WasteLog {
   id: string;
   dayKey: string;

@@ -35,7 +35,7 @@ interface DetailedSaleSheetProps {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => void;
+  ) => void | Promise<boolean>;
 }
 
 export function DetailedSaleSheet({
@@ -79,6 +79,7 @@ function DetailedSaleFlow({
   const [category, setCategory] = useState<string>('__top__');
   const [cart, setCart] = useState<TabItem[]>([]);
   const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (step !== 'pay') return;
@@ -224,18 +225,26 @@ function DetailedSaleFlow({
           totalBs={totals.bs}
           bcvRate={bcvRate}
           allowDebt={false}
-          confirmPaidLabel="Confirmar cobro"
-          onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
-            onConfirmDetailedSale(
-              cart,
-              note.trim(),
-              payments,
-              tipUsd,
-              tipBs,
-              tipChannelId,
-              receiptUploads,
-            );
-            onClose();
+          confirmPaidLabel={saving ? 'Registrando…' : 'Confirmar cobro'}
+          onConfirmPaid={async (payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+            if (saving) return;
+            setSaving(true);
+            try {
+              const result = await onConfirmDetailedSale(
+                cart,
+                note.trim(),
+                payments,
+                tipUsd,
+                tipBs,
+                tipChannelId,
+                receiptUploads,
+              );
+              if (result !== false) {
+                onClose();
+              }
+            } finally {
+              setSaving(false);
+            }
           }}
         />
       </div>

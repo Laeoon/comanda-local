@@ -18,6 +18,7 @@ import type {
   ClosedTab,
   InboxStatus,
   InternalConsumption,
+  JuridicoCheck,
   OpenTab,
   PaymentReceipt,
   Product,
@@ -279,6 +280,23 @@ export function subscribeCashFunds(
   );
 }
 
+export function subscribeJuridicoChecks(
+  onData: (checks: Record<string, JuridicoCheck>) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  return onSnapshot(
+    collection(db, 'juridicoChecks'),
+    (snap) => {
+      const out: Record<string, JuridicoCheck> = {};
+      for (const d of snap.docs) {
+        out[d.id] = { ...(d.data() as JuridicoCheck), id: d.id };
+      }
+      onData(out);
+    },
+    (err) => onError?.(err),
+  );
+}
+
 export function subscribeUsersTeam(
   onData: (users: UserProfile[], emailsByUid: Record<string, string>) => void,
   onError?: (err: Error) => void,
@@ -493,6 +511,10 @@ export async function fetchPaymentReceiptDoc(receiptId: string): Promise<Payment
 
 export async function saveCashFundDoc(dayKey: string, fund: ShiftCashFund): Promise<void> {
   await setDoc(doc(db, 'cashFunds', dayKey), stripUndefined(fund));
+}
+
+export async function saveJuridicoCheckDoc(record: JuridicoCheck): Promise<void> {
+  await setDoc(doc(db, 'juridicoChecks', record.id), stripUndefined(record));
 }
 
 export async function saveWasteLogDoc(log: WasteLog): Promise<void> {

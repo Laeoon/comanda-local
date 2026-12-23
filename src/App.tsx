@@ -14,7 +14,11 @@ import {
 import type { ModifiedOrderSelection } from './components/ItemModifierSheet';
 import type { PendingReceiptUpload } from './components/PaymentCollector';
 import { ProductAvailabilitySheet } from './components/ProductAvailabilitySheet';
-import { updateClosedTabPayments } from './data/accounting.ts';
+import {
+  normalizeBalancedAllocations,
+  updateClosedTabPayments,
+  type JuridicoPaymentEntry,
+} from './data/accounting.ts';
 import { createDefaultMenuProducts } from './data/menuCatalog.ts';
 import {
   createEmptyState,
@@ -37,6 +41,7 @@ import {
   saveCashFundDoc,
   saveClosedTabDoc,
   saveInternalConsumptionDoc,
+  saveJuridicoCheckDoc,
   savePaymentReceiptDoc,
   saveSettingsDoc,
   saveWasteLogDoc,
@@ -63,6 +68,7 @@ import type {
   InboxStatus,
   InternalConsumption,
   InternalConsumptionCategory,
+  JuridicoCheck,
   NavTab,
   OpenTab,
   PaymentAllocation,
@@ -190,6 +196,16 @@ export default function App() {
   );
   const [localBossInbox, setLocalBossInbox] = useState<BossInboxItem[]>([]);
   const [localReceipts, setLocalReceipts] = useState<Record<string, PaymentReceipt>>({});
+  const [localJuridicoChecks, setLocalJuridicoChecks] = useState<Record<string, JuridicoCheck>>(
+    () => {
+      try {
+        const raw = window.localStorage.getItem('comanda_local_juridico_checks_v1');
+        return raw ? (JSON.parse(raw) as Record<string, JuridicoCheck>) : {};
+      } catch {
+        return {};
+      }
+    },
+  );
 
   const [selectedTabId, setSelectedTabId] = useState<string | null>(() => loadState().activeTabId);
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
@@ -223,6 +239,7 @@ export default function App() {
   const openTabs = useCloud ? cloud.openTabs : localState.openTabs;
   const closedTabs = useCloud ? cloud.closedTabs : localState.closedTabs;
   const cashFundsByDay = useCloud ? cloud.cashFundsByDay : localState.cashFundsByDay;
+  const juridicoChecks = useCloud ? cloud.juridicoChecks : localJuridicoChecks;
   const stockItems = useCloud ? cloud.stockItems : localStockItems;
   const wasteLogs = useCloud ? cloud.wasteLogs : localWasteLogs;
   const internalConsumption = useCloud ? cloud.internalConsumption : localInternalConsumption;
@@ -1800,7 +1817,7 @@ export default function App() {
   };
 
   // Immediate walk-up sale ("Detallado")
-  const handleQuickDetailedSale = (
+  const handleQuickDetailedSale = async (
     items: TabItem[],
     note: string,
     payments: PaymentAllocation[],
@@ -1808,24 +1825,24 @@ export default function App() {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => {
-    if (items.length === 0) return;
+  ): Promise<boolean> => {
+    if (items.length === 0) return false;
 
     const now = new Date();
     const nowIso = now.toISOString();
     const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
     const rateSnapshot = settings.bcvRate;
-    const productMap = new Map(products.map((p) => [p.id, p]));
 
+    // Use the confirmed item price & label shown in DetailedSaleSheet so totals always
+    // match the payment allocations the cashier just confirmed (avoiding rule mismatches
+    // if a product price changed while the sheet was open).
     const closedItems = items.map((item) => {
-      const liveProduct = productMap.get(item.productId);
-      const unitUsd = liveProduct ? liveProduct.precioUsd : item.precioUsd;
-      const nombre = liveProduct ? liveProduct.nombre : item.nombre;
+      const unitUsd = round2(Math.max(0, item.precioUsd));
       const subtotalUsd = round2(unitUsd * item.cantidad);
       const subtotalBs = usdToBs(subtotalUsd, rateSnapshot);
       return {
         productId: item.productId,
-        nombre,
+        nombre: item.nombre,
         cantidad: item.cantidad,
         precioUnitarioUsd: unitUsd,
         subtotalUsd,
@@ -1837,11 +1854,19 @@ export default function App() {
     const totalBs = usdToBs(totalUsd, rateSnapshot);
     const label = note ? `Detallado · ${note}` : 'Detallado';
 
-    const linkedPayments = attachAndPersistReceipts(payments, receiptUploads, {
-      dayKey,
-      tabName: label,
-      nowIso,
-    });
+    const sanitizedPayments =
+      totalUsd === 0 && totalBs === 0
+        ? []
+        : normalizeBalancedAllocations(payments, totalUsd, totalBs);
+
+    const linkedPayments =
+      sanitizedPayments.length > 0
+        ? attachAndPersistReceipts(sanitizedPayments, receiptUploads, {
+            dayKey,
+            tabName: label,
+            nowIso,
+          })
+        : [];
 
     const closedRecord: ClosedTab = {
       id: generateId('det'),
@@ -1868,45 +1893,97 @@ export default function App() {
     }
 
     if (useCloud) {
-      void saveClosedTabDoc(closedRecord)
-        .then(() => {
-          for (const [prodId, sold] of soldQty.entries()) {
-            const p = products.find((item) => item.id === prodId);
-            if (p) {
-              void updateProductStockDoc(p.id, Math.max(0, p.stock - sold), sold).catch(() => undefined);
-            }
+      try {
+        await saveClosedTabDoc(closedRecord);
+        for (const [prodId, sold] of soldQty.entries()) {
+          const p = products.find((item) => item.id === prodId);
+          if (p) {
+            void updateProductStockDoc(p.id, Math.max(0, p.stock - sold), sold).catch(() => undefined);
           }
-          showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success');
-        })
-        .catch(() => {
-          showToast('No se pudo registrar el detallado.', 'danger');
-        });
-    } else {
-      const prevProducts = localState.products;
-      const prevClosedTabs = localState.closedTabs;
+        }
+        showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success');
+        return true;
+      } catch (err: unknown) {
+        console.error('[Comanda] saveClosedTabDoc (detallado):', err);
+        const code =
+          err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+        showToast(
+          code === 'permission-denied'
+            ? 'No se pudo registrar el detallado (sin permiso o validación).'
+            : 'No se pudo registrar el detallado.',
+          'danger',
+        );
+        return false;
+      }
+    }
+
+    const prevProducts = localState.products;
+    const prevClosedTabs = localState.closedTabs;
+    setLocalState((prev) => ({
+      ...prev,
+      updatedAt: nowIso,
+      products: prev.products.map((p) => {
+        const sold = soldQty.get(p.id);
+        if (!sold) return p;
+        return {
+          ...p,
+          stock: Math.max(0, p.stock - sold),
+          usageCount: p.usageCount + sold,
+        };
+      }),
+      closedTabs: [closedRecord, ...prev.closedTabs],
+    }));
+    showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success', () => {
       setLocalState((prev) => ({
         ...prev,
-        updatedAt: nowIso,
-        products: prev.products.map((p) => {
-          const sold = soldQty.get(p.id);
-          if (!sold) return p;
-          return {
-            ...p,
-            stock: Math.max(0, p.stock - sold),
-            usageCount: p.usageCount + sold,
-          };
-        }),
-        closedTabs: [closedRecord, ...prev.closedTabs],
+        updatedAt: new Date().toISOString(),
+        products: prevProducts,
+        closedTabs: prevClosedTabs,
       }));
-      showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success', () => {
-        setLocalState((prev) => ({
-          ...prev,
-          updatedAt: new Date().toISOString(),
-          products: prevProducts,
-          closedTabs: prevClosedTabs,
-        }));
-        showToast('Cobro detallado deshecho.', 'neutral');
+      showToast('Cobro detallado deshecho.', 'neutral');
+    });
+    return true;
+  };
+
+  // Manual invoicing verification toggle for juridical payments (Vzla Jurídico / Bancamiga Jurídico)
+  const handleToggleJuridicoCheck = (entry: JuridicoPaymentEntry, checked: boolean) => {
+    const record: JuridicoCheck = {
+      id: entry.checkId,
+      tabId: entry.tabId,
+      dayKey: entry.dayKey,
+      channelId: entry.channelId,
+      checked,
+      checkedAt: new Date().toISOString(),
+      checkedByUid: actorUid,
+      checkedByName: actorName,
+    };
+
+    if (useCloud) {
+      void saveJuridicoCheckDoc(record)
+        .then(() => {
+          showToast(
+            checked ? 'Marcado como facturado.' : 'Marcado como pendiente.',
+            checked ? 'success' : 'neutral',
+          );
+        })
+        .catch((err: unknown) => {
+          console.error('[Comanda] saveJuridicoCheckDoc:', err);
+          showToast('No se pudo actualizar el estado jurídico.', 'danger');
+        });
+    } else {
+      setLocalJuridicoChecks((prev) => {
+        const next = { ...prev, [record.id]: record };
+        try {
+          window.localStorage.setItem('comanda_local_juridico_checks_v1', JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
       });
+      showToast(
+        checked ? 'Marcado como facturado.' : 'Marcado como pendiente.',
+        checked ? 'success' : 'neutral',
+      );
     }
   };
 
@@ -2873,6 +2950,8 @@ export default function App() {
             paymentChannels={settings.paymentChannels}
             cashFundsByDay={cashFundsByDay}
             defaultCashFund={settings.defaultCashFund}
+            juridicoChecks={juridicoChecks}
+            onToggleJuridicoCheck={handleToggleJuridicoCheck}
             wasteLogs={wasteLogs}
             internalConsumption={internalConsumption}
             canTurnOffStaff={useCloud && permissions.canManageTeam}

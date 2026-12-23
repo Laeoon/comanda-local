@@ -5,6 +5,7 @@ import {
   computeCashChange,
   computeClosureSummary,
   evaluateMixedPaymentBalance,
+  extractJuridicoPayments,
   formatWhatsAppClosureText,
   formatWhatsAppTabText,
   normalizeBalancedAllocations,
@@ -792,6 +793,116 @@ describe('validateAndMigrateState preserves v3 Cocina & modifier metadata', () =
     assert.equal(tab.items[0].note, 'Sin salsas');
   });
 });
+
+describe('extractJuridicoPayments', () => {
+  it('extracts vzla_juridico and bancamiga_juridico entries including mixed payments, excluding debts and personal channels', () => {
+    const tabs: ClosedTab[] = [
+      {
+        id: 'sale_1',
+        nombre: 'Mesa 1',
+        closedAt: '2026-12-23T20:00:00.000Z',
+        dayKey: '2026-12-23',
+        bcvRateSnapshot: 948.46,
+        status: 'paid',
+        payments: [
+          {
+            channelId: 'vzla_personal',
+            amountUsd: 10,
+            amountBs: 9484.6,
+          },
+        ],
+        tipUsd: 0,
+        tipBs: 0,
+        totalUsd: 10,
+        totalBs: 9484.6,
+        items: [],
+      },
+      {
+        id: 'sale_2',
+        nombre: 'Familia',
+        closedAt: '2026-12-23T20:10:00.000Z',
+        dayKey: '2026-12-23',
+        bcvRateSnapshot: 948.46,
+        status: 'paid',
+        payments: [
+          {
+            channelId: 'vzla_juridico',
+            amountUsd: 24,
+            amountBs: 22763.04,
+            reference: '123456',
+            receiptId: 'rcpt_abc',
+          },
+        ],
+        tipUsd: 0,
+        tipBs: 0,
+        totalUsd: 24,
+        totalBs: 22763.04,
+        items: [],
+      },
+      {
+        id: 'det_3',
+        nombre: 'Detallado · Barra',
+        kind: 'detallado',
+        closedAt: '2026-12-23T20:30:00.000Z',
+        dayKey: '2026-12-23',
+        bcvRateSnapshot: 948.46,
+        status: 'paid',
+        payments: [
+          {
+            channelId: 'efectivo_usd',
+            amountUsd: 5,
+            amountBs: 4742.3,
+          },
+          {
+            channelId: 'bancamiga_juridico',
+            amountUsd: 15,
+            amountBs: 14226.9,
+            reference: '998877',
+          },
+        ],
+        tipUsd: 0,
+        tipBs: 0,
+        totalUsd: 20,
+        totalBs: 18969.2,
+        items: [],
+      },
+      {
+        id: 'debt_4',
+        nombre: 'Mesa 4',
+        closedAt: '2026-12-23T20:40:00.000Z',
+        dayKey: '2026-12-23',
+        bcvRateSnapshot: 948.46,
+        status: 'debt',
+        payments: [],
+        tipUsd: 0,
+        tipBs: 0,
+        totalUsd: 12,
+        totalBs: 11381.52,
+        items: [],
+      },
+    ];
+
+    const entries = extractJuridicoPayments(tabs, CANONICAL_PAYMENT_CHANNELS);
+    assert.equal(entries.length, 2);
+
+    // Newest first
+    assert.equal(entries[0].checkId, 'det_3__1');
+    assert.equal(entries[0].channelId, 'bancamiga_juridico');
+    assert.equal(entries[0].isMixed, true);
+    assert.equal(entries[0].kind, 'detallado');
+    assert.equal(entries[0].amountUsd, 15);
+    assert.equal(entries[0].amountBs, 14226.9);
+    assert.equal(entries[0].reference, '998877');
+
+    assert.equal(entries[1].checkId, 'sale_2__0');
+    assert.equal(entries[1].channelId, 'vzla_juridico');
+    assert.equal(entries[1].isMixed, false);
+    assert.equal(entries[1].amountUsd, 24);
+    assert.equal(entries[1].amountBs, 22763.04);
+    assert.equal(entries[1].receiptId, 'rcpt_abc');
+  });
+});
+
 
 
 

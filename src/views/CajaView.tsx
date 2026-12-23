@@ -13,12 +13,15 @@ import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import {
   computeClosureSummary,
+  extractJuridicoPayments,
   formatWhatsAppClosureText,
   formatWhatsAppTabText,
+  type JuridicoPaymentEntry,
 } from '../data/accounting.ts';
 import type {
   ClosedTab,
   InternalConsumption,
+  JuridicoCheck,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
@@ -47,6 +50,8 @@ interface CajaViewProps {
   paymentChannels: PaymentChannelConfig[];
   cashFundsByDay: Record<string, ShiftCashFund>;
   defaultCashFund: ShiftCashFund;
+  juridicoChecks?: Record<string, JuridicoCheck>;
+  onToggleJuridicoCheck?: (entry: JuridicoPaymentEntry, checked: boolean) => void;
   wasteLogs?: WasteLog[];
   internalConsumption?: InternalConsumption[];
   canTurnOffStaff?: boolean;
@@ -88,6 +93,8 @@ export function CajaView({
   paymentChannels,
   cashFundsByDay,
   defaultCashFund,
+  juridicoChecks = {},
+  onToggleJuridicoCheck,
   wasteLogs = [],
   internalConsumption = [],
   canTurnOffStaff = false,
@@ -106,6 +113,8 @@ export function CajaView({
   onClearToday,
   onClearAllHistory,
 }: CajaViewProps) {
+  const [cajaSection, setCajaSection] = useState<'cierre' | 'juridicos'>('cierre');
+  const [juridicoFilter, setJuridicoFilter] = useState<'all' | 'pending' | 'checked'>('all');
   // 'current' = active night shift, 'all' = full history, or explicit YYYY-MM-DD shift key
   const [selectedPeriod, setSelectedPeriod] = useState<'current' | 'all' | string>('current');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -175,6 +184,52 @@ export function CajaView({
     () => summary.channelRows.filter((row) => row.enabled || row.totalUsd > 0 || row.totalBs > 0),
     [summary.channelRows],
   );
+
+  // Juridical payments (Vzla Jurídico / Bancamiga Jurídico) for manual invoicing checklist
+  const juridicoEntries = useMemo(
+    () => extractJuridicoPayments(visibleTabs, paymentChannels),
+    [visibleTabs, paymentChannels],
+  );
+
+  const juridicoSummary = useMemo(() => {
+    let pendingCount = 0;
+    let pendingUsd = 0;
+    let pendingBs = 0;
+    let checkedCount = 0;
+    let checkedUsd = 0;
+    let checkedBs = 0;
+    for (const entry of juridicoEntries) {
+      const isChecked = Boolean(juridicoChecks[entry.checkId]?.checked);
+      if (isChecked) {
+        checkedCount += 1;
+        checkedUsd = round2(checkedUsd + entry.amountUsd);
+        checkedBs = round2(checkedBs + entry.amountBs);
+      } else {
+        pendingCount += 1;
+        pendingUsd = round2(pendingUsd + entry.amountUsd);
+        pendingBs = round2(pendingBs + entry.amountBs);
+      }
+    }
+    return {
+      totalCount: juridicoEntries.length,
+      pendingCount,
+      pendingUsd,
+      pendingBs,
+      checkedCount,
+      checkedUsd,
+      checkedBs,
+    };
+  }, [juridicoEntries, juridicoChecks]);
+
+  const filteredJuridicoEntries = useMemo(() => {
+    if (juridicoFilter === 'pending') {
+      return juridicoEntries.filter((e) => !juridicoChecks[e.checkId]?.checked);
+    }
+    if (juridicoFilter === 'checked') {
+      return juridicoEntries.filter((e) => Boolean(juridicoChecks[e.checkId]?.checked));
+    }
+    return juridicoEntries;
+  }, [juridicoEntries, juridicoChecks, juridicoFilter]);
 
   const handleFundUsdChange = (raw: string) => {
     setDraftFundUsd(raw);
@@ -316,6 +371,38 @@ export function CajaView({
         </div>
       </div>
 
+      {/* Section Switcher: Cierre de caja | Jurídicos checklist */}
+      <div className="segmented" role="tablist" aria-label="Secciones de caja" style={{ marginBottom: 8 }}>
+        <button
+          type="button"
+          role="tab"
+          id="caja-tab-cierre"
+          aria-selected={cajaSection === 'cierre'}
+          className={`segmented-btn ${cajaSection === 'cierre' ? 'active' : ''}`}
+          onClick={() => setCajaSection('cierre')}
+        >
+          Cierre
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="caja-tab-juridicos"
+          aria-selected={cajaSection === 'juridicos'}
+          className={`segmented-btn ${cajaSection === 'juridicos' ? 'active' : ''}`}
+          onClick={() => setCajaSection('juridicos')}
+        >
+          Jurídicos
+          {juridicoSummary.pendingCount > 0 && (
+            <span
+              className="status-pill debt tabular"
+              style={{ marginLeft: 6, fontSize: '0.7rem', padding: '1px 6px' }}
+            >
+              {juridicoSummary.pendingCount}
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* Period / Shift Selector */}
       <div className="segmented cols-3" role="tablist" aria-label="Periodo de caja">
         <button
@@ -370,6 +457,184 @@ export function CajaView({
         </div>
       )}
 
+      {cajaSection === 'juridicos' ? (
+        <section className="form-stack" id="caja-juridicos-panel" aria-label="Pagos jurídicos por facturar">
+          <div className="card-elevated tabular" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
+                Pendientes por facturar ({juridicoSummary.pendingCount})
+              </div>
+              <div style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--accent-strong)', marginTop: 2 }}>
+                {formatBs(juridicoSummary.pendingBs)}
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                {formatUsd(juridicoSummary.pendingUsd)}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
+                Ya facturados ({juridicoSummary.checkedCount})
+              </div>
+              <div style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--lagoon-strong)', marginTop: 2 }}>
+                {formatBs(juridicoSummary.checkedBs)}
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                {formatUsd(juridicoSummary.checkedUsd)}
+              </div>
+            </div>
+          </div>
+
+          <div className="payment-wrap-chips" role="tablist" aria-label="Filtro de pagos jurídicos">
+            <button
+              type="button"
+              id="juridico-filter-all"
+              className={`filter-chip tabular ${juridicoFilter === 'all' ? 'active' : ''}`}
+              onClick={() => setJuridicoFilter('all')}
+            >
+              Todos ({juridicoSummary.totalCount})
+            </button>
+            <button
+              type="button"
+              id="juridico-filter-pending"
+              className={`filter-chip tabular ${juridicoFilter === 'pending' ? 'active' : ''}`}
+              onClick={() => setJuridicoFilter('pending')}
+            >
+              Pendientes ({juridicoSummary.pendingCount})
+            </button>
+            <button
+              type="button"
+              id="juridico-filter-checked"
+              className={`filter-chip tabular ${juridicoFilter === 'checked' ? 'active' : ''}`}
+              onClick={() => setJuridicoFilter('checked')}
+            >
+              Facturados ({juridicoSummary.checkedCount})
+            </button>
+          </div>
+
+          {filteredJuridicoEntries.length === 0 ? (
+            <div className="empty-state">
+              <h4 className="empty-state-title">
+                {juridicoEntries.length === 0
+                  ? 'Sin pagos jurídicos en este periodo'
+                  : juridicoFilter === 'pending'
+                    ? 'Todo verificado y facturado'
+                    : 'Aún no has marcado pagos como facturados'}
+              </h4>
+            </div>
+          ) : (
+            <div className="order-lines" id="caja-juridicos-list">
+              {filteredJuridicoEntries.map((entry) => {
+                const checkRecord = juridicoChecks[entry.checkId];
+                const isChecked = Boolean(checkRecord?.checked);
+                return (
+                  <article
+                    key={entry.checkId}
+                    id={`juridico-item-${entry.checkId}`}
+                    className="closed-card"
+                    style={{
+                      padding: '12px',
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 12,
+                      opacity: isChecked ? 0.88 : 1,
+                      borderColor: isChecked ? 'var(--lagoon-border, var(--border-default))' : undefined,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={isChecked}
+                      aria-label={`Marcar ${entry.tabName} como ${isChecked ? 'pendiente' : 'facturado'}`}
+                      id={`juridico-check-${entry.checkId}`}
+                      onClick={() => onToggleJuridicoCheck?.(entry, !isChecked)}
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 8,
+                        border: isChecked ? '2px solid var(--lagoon-strong)' : '2px solid var(--border-default)',
+                        background: isChecked ? 'var(--lagoon-strong)' : 'transparent',
+                        color: '#fff',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                        marginTop: 2,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {isChecked && <IconCheck size={17} />}
+                    </button>
+
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <strong
+                              style={{
+                                fontSize: '0.95rem',
+                                textDecoration: isChecked ? 'line-through' : 'none',
+                              }}
+                            >
+                              {entry.tabName}
+                            </strong>
+                            {entry.kind === 'detallado' && (
+                              <span className="status-pill neutral">Detallado</span>
+                            )}
+                            {entry.isMixed && (
+                              <span className="status-pill neutral">Mixto</span>
+                            )}
+                            <span className={`status-pill ${isChecked ? 'ok' : 'debt'}`}>
+                              {isChecked ? 'Facturado' : 'Pendiente'}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 3 }}>
+                            <strong>{entry.channelLabel}</strong>
+                            {entry.reference ? ` · Ref. ${entry.reference}` : ''}
+                          </div>
+                          <div className="tabular" style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                            {formatDayLabel(entry.dayKey)} · {formatTime(entry.closedAt)} · BCV Bs {formatRate(entry.bcvRateSnapshot)}
+                          </div>
+                        </div>
+
+                        <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                          <div style={{ fontSize: '0.98rem', fontWeight: 900, color: 'var(--lagoon-strong)' }}>
+                            {formatBs(entry.amountBs)}
+                          </div>
+                          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                            {formatUsd(entry.amountUsd)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                        {isChecked && checkRecord ? (
+                          <span style={{ fontSize: '0.73rem', color: 'var(--lagoon-strong)', fontWeight: 600 }}>
+                            Marcado por {checkRecord.checkedByName} · {formatTime(checkRecord.checkedAt)}
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                            Toca la casilla al pasarlo por el sistema
+                          </span>
+                        )}
+                        {entry.receiptId && onFetchReceipt && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-lagoon"
+                            disabled={loadingReceiptId === entry.receiptId}
+                            onClick={() => handleOpenReceipt(entry.receiptId!)}
+                          >
+                            {loadingReceiptId === entry.receiptId ? 'Cargando…' : 'Ver capture'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : (
       <div className="caja-workspace">
         <div className="caja-left-col">
           {/* EXACT BUSINESS CLOSURE CARD */}
@@ -887,6 +1152,7 @@ export function CajaView({
       </section>
         </div>
       </div>
+      )}
 
       {/* Settle Debt Bottom Sheet */}
       <BottomSheet

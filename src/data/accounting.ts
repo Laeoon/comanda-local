@@ -5,7 +5,7 @@ import type {
   PaymentChannelId,
   ShiftCashFund,
 } from '../types.ts';
-import { CANONICAL_PAYMENT_CHANNELS } from '../types.ts';
+import { CANONICAL_PAYMENT_CHANNELS, JURIDICO_CHANNEL_IDS } from '../types.ts';
 import { bsToUsd, formatBs, formatRate, formatUsd, round2, usdToBs } from '../utils/format.ts';
 
 export interface ChannelClosureRow {
@@ -142,9 +142,14 @@ export function normalizeBalancedAllocations(
   const last = nonZero[nonZero.length - 1];
   const adjustedUsd = Math.max(0, round2(targetUsd - prefixUsd));
   const adjustedBs = Math.max(0, round2(targetBs - prefixBs));
+  const head = nonZero.slice(0, -1);
+
+  if (adjustedUsd === 0 && adjustedBs === 0) {
+    return head;
+  }
 
   return [
-    ...nonZero.slice(0, -1),
+    ...head,
     {
       ...last,
       amountUsd: adjustedUsd,
@@ -475,4 +480,66 @@ export function formatWhatsAppTabText({
   lines.push(`Tasa BCV: Bs ${formatRate(bcvRate)}`);
   return lines.join('\n');
 }
+
+export interface JuridicoPaymentEntry {
+  checkId: string;
+  tabId: string;
+  tabName: string;
+  kind?: ClosedTab['kind'];
+  dayKey: string;
+  closedAt: string;
+  bcvRateSnapshot: number;
+  channelId: PaymentChannelId;
+  channelLabel: string;
+  amountUsd: number;
+  amountBs: number;
+  reference?: string;
+  receiptId?: string;
+  isMixed: boolean;
+  closedByName?: string;
+}
+
+/**
+ * Extracts every payment line paid into a juridical channel (vzla_juridico / bancamiga_juridico),
+ * including partial allocations inside mixed payments, sorted newest-first.
+ */
+export function extractJuridicoPayments(
+  closedTabs: ReadonlyArray<ClosedTab>,
+  channels: ReadonlyArray<PaymentChannelConfig> = CANONICAL_PAYMENT_CHANNELS,
+): JuridicoPaymentEntry[] {
+  const channelLabels = new Map<PaymentChannelId, string>();
+  for (const ch of CANONICAL_PAYMENT_CHANNELS) channelLabels.set(ch.id, ch.label);
+  for (const ch of channels) channelLabels.set(ch.id, ch.label);
+
+  const entries: JuridicoPaymentEntry[] = [];
+  for (const tab of closedTabs) {
+    if (tab.status !== 'paid') continue;
+    const isMixed = tab.payments.length > 1;
+    tab.payments.forEach((p, idx) => {
+      if (!JURIDICO_CHANNEL_IDS.has(p.channelId)) return;
+      entries.push({
+        checkId: `${tab.id}__${idx}`,
+        tabId: tab.id,
+        tabName: tab.nombre,
+        kind: tab.kind,
+        dayKey: tab.dayKey,
+        closedAt: tab.closedAt,
+        bcvRateSnapshot: tab.bcvRateSnapshot,
+        channelId: p.channelId,
+        channelLabel: p.labelSnapshot ?? channelLabels.get(p.channelId) ?? p.channelId,
+        amountUsd: round2(p.amountUsd),
+        amountBs: round2(p.amountBs),
+        reference: p.reference,
+        receiptId: p.receiptId,
+        isMixed,
+        closedByName: tab.closedByName,
+      });
+    });
+  }
+
+  return entries.sort(
+    (a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime(),
+  );
+}
+
 

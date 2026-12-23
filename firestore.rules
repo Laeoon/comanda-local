@@ -100,6 +100,8 @@ rules_version = '2';
 //     create: active Charger (uploadedByUid == auth.uid, raster base64 image); update: denied; delete: Boss/Admin.
 // - cashFunds/{dayKey}: get/list: Boss/Admin or active CajaFull;
 //     create/update: Boss/Admin (full) or active CajaFull (only when closedAt and closedByName are absent); delete: Boss/Admin.
+// - juridicoChecks/{checkId}: get/list: Boss/Admin or active CajaFull;
+//     create/update: Boss/Admin or active CajaFull (id == checkId, checkedByUid == auth.uid, juridical channels only); delete: Boss/Admin.
 // - wasteLogs/{logId}: get/list: active staff; create: active staff (reportedByUid == auth.uid);
 //     update: denied; delete: Boss/Admin.
 // - internalConsumption/{recordId}: get/list: active staff; create: active staff (recordedByUid == auth.uid);
@@ -873,6 +875,39 @@ service cloud.firestore {
             && !('closedByName' in resource.data)
             && !('closedByName' in request.resource.data))
         );
+      allow delete: if isBossOrAdmin();
+    }
+
+    function isValidJuridicoCheck(data) {
+      return data.keys().hasAll([
+          'id', 'tabId', 'dayKey', 'channelId', 'checked', 'checkedAt',
+          'checkedByUid', 'checkedByName'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tabId', 'dayKey', 'channelId', 'checked', 'checkedAt',
+          'checkedByUid', 'checkedByName'
+        ])
+        && isNonEmptyString(data.id, 100)
+        && isNonEmptyString(data.tabId, 80)
+        && isValidDayKey(data.dayKey)
+        && (data.channelId == 'vzla_juridico' || data.channelId == 'bancamiga_juridico')
+        && data.checked is bool
+        && isNonEmptyString(data.checkedAt, 40)
+        && isNonEmptyString(data.checkedByUid, 128)
+        && isNonEmptyString(data.checkedByName, 120);
+    }
+
+    match /juridicoChecks/{checkId} {
+      allow get, list: if isBossOrAdmin() || isActiveCajaFull();
+      allow create: if (isBossOrAdmin() || isActiveCajaFull())
+        && isValidJuridicoCheck(request.resource.data)
+        && request.resource.data.id == checkId
+        && request.resource.data.checkedByUid == request.auth.uid;
+      allow update: if (isBossOrAdmin() || isActiveCajaFull())
+        && isValidJuridicoCheck(request.resource.data)
+        && request.resource.data.id == checkId
+        && request.resource.data.checkedByUid == request.auth.uid
+        && areImmutableFieldsUnchanged(['id', 'tabId', 'dayKey', 'channelId']);
       allow delete: if isBossOrAdmin();
     }
 

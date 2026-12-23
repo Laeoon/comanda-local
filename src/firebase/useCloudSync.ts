@@ -5,6 +5,7 @@ import type {
   BossInboxItem,
   ClosedTab,
   InternalConsumption,
+  JuridicoCheck,
   OpenTab,
   Product,
   ShiftCashFund,
@@ -19,6 +20,7 @@ import {
   subscribeAdminSecurity,
   subscribeCashFunds,
   subscribeCollection,
+  subscribeJuridicoChecks,
   subscribeOwnProfile,
   subscribeSettings,
   subscribeUsersTeam,
@@ -32,6 +34,7 @@ export interface CloudDataBundle {
   openTabs: OpenTab[];
   closedTabs: ClosedTab[];
   cashFundsByDay: Record<string, ShiftCashFund>;
+  juridicoChecks: Record<string, JuridicoCheck>;
   wasteLogs: WasteLog[];
   internalConsumption: InternalConsumption[];
   bossInbox: BossInboxItem[];
@@ -48,6 +51,7 @@ const EMPTY_CLOUD_BUNDLE: CloudDataBundle = {
   openTabs: [],
   closedTabs: [],
   cashFundsByDay: {},
+  juridicoChecks: {},
   wasteLogs: [],
   internalConsumption: [],
   bossInbox: [],
@@ -226,6 +230,14 @@ export function useCloudSync() {
             setCloud((prev) => ({ ...prev, cashFundsByDay }));
           },
           onSnapErr('cashFunds'),
+        ),
+      );
+      unsubs.push(
+        subscribeJuridicoChecks(
+          (juridicoChecks) => {
+            setCloud((prev) => ({ ...prev, juridicoChecks }));
+          },
+          onSnapErr('juridicoChecks'),
         ),
       );
     }
