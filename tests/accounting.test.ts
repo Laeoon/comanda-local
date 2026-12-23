@@ -8,6 +8,7 @@ import {
   formatWhatsAppClosureText,
   formatWhatsAppTabText,
   normalizeBalancedAllocations,
+  updateClosedTabPayments,
 } from '../src/data/accounting.ts';
 import { validateAndMigrateState } from '../src/data/storage.ts';
 import type { ClosedTab } from '../src/types.ts';
@@ -557,4 +558,138 @@ describe('Cash change helper (computeCashChange) and WhatsApp tab receipt', () =
     assert.match(text, /Tasa BCV: Bs 52\.40/);
   });
 });
+
+describe('updateClosedTabPayments', () => {
+  it('moves $24.00 (22,763.04 Bs at BCV 948.46) from vzla_personal to vzla_juridico without mutating snapshots', () => {
+    const baseTab: ClosedTab = {
+      id: 'tab_familia',
+      nombre: 'Familia',
+      kind: 'mesa',
+      serviceType: 'local',
+      closedAt: '2026-12-23T02:08:00.000Z',
+      dayKey: '2026-12-22',
+      bcvRateSnapshot: 948.46,
+      status: 'paid',
+      payments: [
+        {
+          channelId: 'vzla_personal',
+          amountUsd: 24.0,
+          amountBs: 22763.04,
+          labelSnapshot: 'Vzla Personal',
+          receiptId: 'rcpt_123',
+        },
+      ],
+      tipUsd: 0,
+      tipBs: 0,
+      totalUsd: 24.0,
+      totalBs: 22763.04,
+      items: [
+        {
+          productId: 'p_teq',
+          nombre: 'Tequeños (x6)',
+          cantidad: 1,
+          precioUnitarioUsd: 6.0,
+          subtotalUsd: 6.0,
+          subtotalBs: 5690.76,
+        },
+        {
+          productId: 'p_mojito',
+          nombre: 'Mojito 2X6',
+          cantidad: 3,
+          precioUnitarioUsd: 6.0,
+          subtotalUsd: 18.0,
+          subtotalBs: 17072.28,
+        },
+      ],
+    };
+
+    const updated = updateClosedTabPayments(baseTab, [
+      {
+        channelId: 'vzla_juridico',
+        amountUsd: 24.0,
+        amountBs: 22763.04,
+        labelSnapshot: 'Vzla Jurídico',
+        receiptId: 'rcpt_123',
+      },
+    ]);
+
+    assert.equal(updated.id, baseTab.id);
+    assert.equal(updated.closedAt, baseTab.closedAt);
+    assert.equal(updated.dayKey, baseTab.dayKey);
+    assert.equal(updated.bcvRateSnapshot, baseTab.bcvRateSnapshot);
+    assert.deepEqual(updated.items, baseTab.items);
+    assert.equal(updated.totalUsd, 24.0);
+    assert.equal(updated.totalBs, 22763.04);
+    assert.equal(updated.payments[0].receiptId, 'rcpt_123');
+    assert.equal(updated.payments[0].channelId, 'vzla_juridico');
+    assert.equal(updated.payments[0].labelSnapshot, 'Vzla Jurídico');
+
+    const summary = computeClosureSummary([updated], createDefaultPaymentChannels(), {
+      usd: 11,
+      bs: 1100,
+    });
+    const vzlaPersonal = summary.channelRows.find((r) => r.channelId === 'vzla_personal');
+    const vzlaJuridico = summary.channelRows.find((r) => r.channelId === 'vzla_juridico');
+    assert.equal(vzlaPersonal?.totalUsd, 0);
+    assert.equal(vzlaPersonal?.totalBs, 0);
+    assert.equal(vzlaJuridico?.totalUsd, 24.0);
+    assert.equal(vzlaJuridico?.totalBs, 22763.04);
+    assert.equal(summary.totalCobrado.usd, 24.0);
+    assert.equal(summary.totalVentas.usd, 24.0);
+  });
+
+  it('syncs tipChannelId when single payment channel changes and matched prior tipChannelId, and respects explicit tipOverride', () => {
+    const withTip: ClosedTab = {
+      id: 'tab_tip',
+      nombre: 'Mesa 4',
+      closedAt: '2026-12-23T02:10:00.000Z',
+      dayKey: '2026-12-22',
+      bcvRateSnapshot: 948.46,
+      status: 'paid',
+      payments: [
+        {
+          channelId: 'vzla_personal',
+          amountUsd: 10.0,
+          amountBs: 9484.6,
+          labelSnapshot: 'Vzla Personal',
+        },
+      ],
+      tipUsd: 2.0,
+      tipBs: 1896.92,
+      tipChannelId: 'vzla_personal',
+      totalUsd: 10.0,
+      totalBs: 9484.6,
+      items: [],
+    };
+
+    const synced = updateClosedTabPayments(withTip, [
+      {
+        channelId: 'vzla_juridico',
+        amountUsd: 10.0,
+        amountBs: 9484.6,
+        labelSnapshot: 'Vzla Jurídico',
+      },
+    ]);
+    assert.equal(synced.tipUsd, 2.0);
+    assert.equal(synced.tipBs, 1896.92);
+    assert.equal(synced.tipChannelId, 'vzla_juridico');
+
+    const overridden = updateClosedTabPayments(
+      withTip,
+      [
+        {
+          channelId: 'vzla_juridico',
+          amountUsd: 10.0,
+          amountBs: 9484.6,
+          labelSnapshot: 'Vzla Jurídico',
+        },
+      ],
+      { tipUsd: 0, tipBs: 0, tipChannelId: 'efectivo_usd' },
+    );
+    assert.equal(overridden.tipUsd, 0);
+    assert.equal(overridden.tipBs, 0);
+    assert.equal(overridden.tipChannelId, undefined);
+  });
+});
+
 

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
-import { IconCheck, IconCopy, IconPlus } from '../components/Icons';
+import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
+import { IconCheck, IconCopy, IconEdit, IconPlus } from '../components/Icons';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import { formatWhatsAppTabText } from '../data/accounting.ts';
 import type {
@@ -45,6 +46,15 @@ interface MesasViewProps {
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
   ) => void;
+  canEditClosedPayment?: boolean;
+  onUpdateClosedTabPayments?: (
+    tabId: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
+  ) => void;
 }
 
 type StatusFilter = 'all' | 'open' | 'debt' | 'paid' | 'detailed';
@@ -77,12 +87,15 @@ export function MesasView({
   onOpenDetailedSale,
   onNotify,
   onSettleDebt,
+  canEditClosedPayment = false,
+  onUpdateClosedTabPayments,
 }: MesasViewProps) {
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [newTabOpen, setNewTabOpen] = useState(false);
   const [newTabName, setNewTabName] = useState('');
   const [expandedPaidId, setExpandedPaidId] = useState<string | null>(null);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
+  const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
 
   const todayKey = currentShiftDayKey;
 
@@ -513,65 +526,93 @@ export function MesasView({
                   ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
                   : 'Paga';
             return (
-              <button
+              <article
                 key={tab.id}
-                type="button"
                 id={`mesa-card-paid-${tab.id}`}
                 className="mesa-card is-paid"
-                onClick={() => setExpandedPaidId(isExpanded ? null : tab.id)}
               >
-                <div className="mesa-card-top">
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '0.96rem' }}>{tab.nombre}</strong>
-                      <span className="status-pill neutral">Paga</span>
-                      {isDetailed && <span className="status-pill ok">Detallado</span>}
+                <button
+                  type="button"
+                  style={{
+                    all: 'unset',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    width: '100%',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                  onClick={() => setExpandedPaidId(isExpanded ? null : tab.id)}
+                  aria-expanded={isExpanded}
+                >
+                  <div className="mesa-card-top">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.96rem' }}>{tab.nombre}</strong>
+                        <span className="status-pill neutral">Paga</span>
+                        {isDetailed && <span className="status-pill ok">Detallado</span>}
+                      </div>
+                      <div
+                        className="tabular"
+                        style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                      >
+                        {formatTime(tab.closedAt)} · {channelSummary}
+                      </div>
                     </div>
+                    <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: '1rem', fontWeight: 800 }}>{formatUsd(tab.totalUsd)}</div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
+                        {formatBs(tab.totalBs)}
+                      </div>
+                    </div>
+                  </div>
+                  {isExpanded ? (
                     <div
                       className="tabular"
-                      style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                      style={{
+                        paddingTop: 6,
+                        borderTop: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        fontSize: '0.8rem',
+                        color: 'var(--text-secondary)',
+                      }}
                     >
-                      {formatTime(tab.closedAt)} · {channelSummary}
+                      {tab.items.map((item, idx) => (
+                        <div
+                          key={`${tab.id}_${item.productId}_${idx}`}
+                          style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
+                        >
+                          <span>
+                            <strong>{item.cantidad}×</strong> {item.nombre}
+                          </span>
+                          <span>{formatUsd(item.subtotalUsd)}</span>
+                        </div>
+                      ))}
                     </div>
-                  </div>
-                  <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontSize: '1rem', fontWeight: 800 }}>{formatUsd(tab.totalUsd)}</div>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
-                      {formatBs(tab.totalBs)}
+                  ) : (
+                    <div className="mesa-card-items">
+                      {tab.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
                     </div>
-                  </div>
-                </div>
-                {isExpanded ? (
-                  <div
-                    className="tabular"
-                    style={{
-                      paddingTop: 6,
-                      borderTop: '1px solid var(--border-subtle)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                      fontSize: '0.8rem',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    {tab.items.map((item, idx) => (
-                      <div
-                        key={`${tab.id}_${item.productId}_${idx}`}
-                        style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
-                      >
-                        <span>
-                          <strong>{item.cantidad}×</strong> {item.nombre}
-                        </span>
-                        <span>{formatUsd(item.subtotalUsd)}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="mesa-card-items">
-                    {tab.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
-                  </div>
-                )}
-              </button>
+                  )}
+                </button>
+                {isExpanded &&
+                  tab.status === 'paid' &&
+                  tab.payments.length > 0 &&
+                  canEditClosedPayment &&
+                  onUpdateClosedTabPayments && (
+                    <button
+                      type="button"
+                      id={`btn-mesa-edit-payment-${tab.id}`}
+                      className="btn btn-sm btn-secondary btn-block"
+                      onClick={() => setEditingPaymentTab(tab)}
+                    >
+                      <IconEdit size={15} />
+                      <span>Cambiar forma de pago</span>
+                    </button>
+                  )}
+              </article>
             );
           })}
         </div>
@@ -678,6 +719,24 @@ export function MesasView({
           </div>
         )}
       </BottomSheet>
+
+      {/* Edit Payment Channel(s) on Paid Account */}
+      <EditClosedPaymentSheet
+        tab={editingPaymentTab}
+        channels={paymentChannels}
+        onClose={() => setEditingPaymentTab(null)}
+        onSave={(tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+          onUpdateClosedTabPayments?.(
+            tabId,
+            payments,
+            tipUsd,
+            tipBs,
+            tipChannelId,
+            receiptUploads,
+          );
+          setEditingPaymentTab(null);
+        }}
+      />
     </div>
   );
 }

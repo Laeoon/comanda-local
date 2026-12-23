@@ -154,6 +154,59 @@ export function normalizeBalancedAllocations(
 }
 
 /**
+ * Updates the payment channel allocations of an already-closed tab without touching
+ * any business snapshot fields (items, totals, rate, dayKey, closedAt, or inventory).
+ */
+export function updateClosedTabPayments(
+  tab: ClosedTab,
+  nextPayments: PaymentAllocation[],
+  tipOverride?: {
+    tipUsd: number;
+    tipBs: number;
+    tipChannelId?: PaymentChannelId;
+  },
+): ClosedTab {
+  if (tipOverride) {
+    const nextTipUsd = round2(tipOverride.tipUsd);
+    const nextTipBs = round2(tipOverride.tipBs);
+    const nextTipChannelId = nextTipUsd > 0 ? tipOverride.tipChannelId : undefined;
+    const updated: ClosedTab = {
+      ...tab,
+      payments: nextPayments,
+      tipUsd: nextTipUsd,
+      tipBs: nextTipBs,
+    };
+    if (nextTipChannelId) {
+      updated.tipChannelId = nextTipChannelId;
+    } else {
+      delete updated.tipChannelId;
+    }
+    return updated;
+  }
+
+  let nextTipChannelId = tab.tipChannelId;
+  if (
+    tab.tipUsd > 0 &&
+    tab.payments.length === 1 &&
+    nextPayments.length === 1 &&
+    tab.tipChannelId === tab.payments[0].channelId
+  ) {
+    nextTipChannelId = nextPayments[0].channelId;
+  }
+
+  const updated: ClosedTab = {
+    ...tab,
+    payments: nextPayments,
+  };
+  if (nextTipChannelId) {
+    updated.tipChannelId = nextTipChannelId;
+  } else {
+    delete updated.tipChannelId;
+  }
+  return updated;
+}
+
+/**
  * Computes the exact business cash closure summary:
  * - Fondo Caja is strictly informational (excluded from Total Cobrado & Total Ventas)
  * - 9 canonical payment channels sum into Total Cobrado

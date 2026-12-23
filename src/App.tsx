@@ -13,6 +13,7 @@ import {
 } from './components/Icons';
 import type { ModifiedOrderSelection } from './components/ItemModifierSheet';
 import type { PendingReceiptUpload } from './components/PaymentCollector';
+import { updateClosedTabPayments } from './data/accounting.ts';
 import { createDefaultMenuProducts } from './data/menuCatalog.ts';
 import {
   createEmptyState,
@@ -1662,6 +1663,44 @@ export default function App() {
     showToast(`Deuda liquidada: ${target.nombre}.`, 'success');
   };
 
+  // Edit payment channel(s) on an already-paid closed tab (Boss/Admin or local mode)
+  const handleUpdateClosedTabPayments = (
+    tabId: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
+  ) => {
+    if (!permissions.isAdmin) return;
+    const target = closedTabs.find((t) => t.id === tabId && t.status === 'paid');
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const linkedPayments = attachAndPersistReceipts(payments, receiptUploads, {
+      dayKey: target.dayKey,
+      tabName: target.nombre,
+      nowIso,
+    });
+    const updated = updateClosedTabPayments(target, linkedPayments, {
+      tipUsd,
+      tipBs,
+      tipChannelId,
+    });
+
+    if (useCloud) {
+      void saveClosedTabDoc(updated)
+        .then(() => showToast(`Forma de pago actualizada: ${target.nombre}.`, 'success'))
+        .catch(() => showToast('No se pudo guardar el cambio de pago.', 'danger'));
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        closedTabs: prev.closedTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+      showToast(`Forma de pago actualizada: ${target.nombre}.`, 'success');
+    }
+  };
+
   // --- Inventory CRUD (Menu Products + Role-Scoped StockItems + Waste + Internal) ---
   const handleAddProduct = (data: Omit<Product, 'id' | 'usageCount'>) => {
     const now = new Date().toISOString();
@@ -2388,6 +2427,8 @@ export default function App() {
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
             onNotify={showToast}
             onSettleDebt={handleSettleDebt}
+            canEditClosedPayment={permissions.isAdmin}
+            onUpdateClosedTabPayments={handleUpdateClosedTabPayments}
           />
         )}
 
@@ -2472,6 +2513,8 @@ export default function App() {
             }}
             onUpdateTodayCashFund={handleUpdateTodayCashFund}
             onSettleDebt={handleSettleDebt}
+            canEditClosedPayment={permissions.isAdmin}
+            onUpdateClosedTabPayments={handleUpdateClosedTabPayments}
             onExportBackup={handleExportBackup}
             onNotify={showToast}
             onClearToday={handleClearToday}

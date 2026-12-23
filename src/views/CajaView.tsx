@@ -5,9 +5,11 @@ import {
   IconChevronDown,
   IconCopy,
   IconDownload,
+  IconEdit,
   IconInfo,
   IconTrash,
 } from '../components/Icons';
+import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import {
   computeClosureSummary,
@@ -59,6 +61,15 @@ interface CajaViewProps {
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
   ) => void;
+  canEditClosedPayment?: boolean;
+  onUpdateClosedTabPayments?: (
+    tabId: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
+  ) => void;
   onExportBackup: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
   onClearToday: (dayKey: string) => void;
@@ -80,6 +91,8 @@ export function CajaView({
   onCloseShiftTurnOffStaff,
   onUpdateTodayCashFund,
   onSettleDebt,
+  canEditClosedPayment = false,
+  onUpdateClosedTabPayments,
   onExportBackup,
   onNotify,
   onClearToday,
@@ -91,6 +104,7 @@ export function CajaView({
   const [clearSheetOpen, setClearSheetOpen] = useState(false);
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
+  const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<PaymentReceipt | null>(null);
   const [loadingReceiptId, setLoadingReceiptId] = useState<string | null>(null);
 
@@ -820,6 +834,22 @@ export function CajaView({
                           )}
                         </div>
                       )}
+
+                      {tab.status === 'paid' &&
+                        tab.payments.length > 0 &&
+                        canEditClosedPayment &&
+                        onUpdateClosedTabPayments && (
+                          <button
+                            type="button"
+                            id={`btn-edit-payment-${tab.id}`}
+                            className="btn btn-sm btn-secondary btn-block"
+                            style={{ marginTop: 8 }}
+                            onClick={() => setEditingPaymentTab(tab)}
+                          >
+                            <IconEdit size={15} />
+                            <span>Cambiar forma de pago</span>
+                          </button>
+                        )}
                     </div>
                   )}
                 </article>
@@ -1002,6 +1032,24 @@ export function CajaView({
           )}
         </div>
       </BottomSheet>
+
+      {/* Edit Payment Channel(s) on Closed Tab */}
+      <EditClosedPaymentSheet
+        tab={editingPaymentTab}
+        channels={paymentChannels}
+        onClose={() => setEditingPaymentTab(null)}
+        onSave={(tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+          onUpdateClosedTabPayments?.(
+            tabId,
+            payments,
+            tipUsd,
+            tipBs,
+            tipChannelId,
+            receiptUploads,
+          );
+          setEditingPaymentTab(null);
+        }}
+      />
     </div>
   );
 }
