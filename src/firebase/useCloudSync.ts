@@ -70,7 +70,10 @@ export function useCloudSync() {
 
   // 1. Auth observer
   useEffect(() => {
+    // Safety net: if the auth check never answers (slow storage on some phones), show the sign-in screen
+    const safety = window.setTimeout(() => setAuthLoading(false), 8000);
     const unsub = onAuthStateChanged(auth, (user) => {
+      window.clearTimeout(safety);
       setFirebaseUser(user);
       setAuthLoading(false);
       if (!user) {
@@ -79,7 +82,10 @@ export function useCloudSync() {
         setCloud((prev) => ({ ...prev, ready: false, adminPin: '' }));
       }
     });
-    return () => unsub();
+    return () => {
+      window.clearTimeout(safety);
+      unsub();
+    };
   }, []);
 
   // 2. Ensure & subscribe to own user profile once signed in

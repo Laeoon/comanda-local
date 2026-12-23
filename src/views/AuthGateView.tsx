@@ -1,5 +1,28 @@
+import { useEffect, useState } from 'react';
 import { IconAlert, IconClipboard } from '../components/Icons';
 import type { UserProfile } from '../types.ts';
+
+function SlowLoadHelp({ onContinueLocal }: { onContinueLocal: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSlow(true), 5000);
+    return () => window.clearTimeout(t);
+  }, []);
+  if (!slow) return null;
+  return (
+    <div className="form-stack" style={{ marginTop: 14 }}>
+      <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+        Está tardando más de lo normal. Revisa tu conexión.
+      </p>
+      <button type="button" className="btn btn-primary btn-block" onClick={() => window.location.reload()}>
+        Reintentar
+      </button>
+      <button type="button" className="btn btn-secondary btn-block" onClick={onContinueLocal}>
+        Usar modo individual sin cuenta
+      </button>
+    </div>
+  );
+}
 
 interface AuthGateViewProps {
   mode: 'signed_out' | 'loading' | 'pending' | 'off_shift' | 'revoked';
@@ -42,6 +65,7 @@ export function AuthGateView({
         {mode === 'loading' && (
           <div className="empty-state" style={{ padding: '26px 12px' }}>
             <h2 className="empty-state-title">Verificando acceso…</h2>
+            <SlowLoadHelp onContinueLocal={onContinueLocal} />
           </div>
         )}
 
