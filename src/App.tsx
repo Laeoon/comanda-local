@@ -2750,22 +2750,6 @@ export default function App() {
       <main
         className={`app-main ${hasDraftTray ? 'has-draft-tray' : hasStickyCheckoutBar ? 'has-checkout-bar' : ''}`}
       >
-        {rolePreview !== 'actual' && (
-          <div className="role-preview-banner" id="role-preview-banner">
-            <span>
-              Probando vista: <strong>{currentPreviewLabel}</strong>
-            </span>
-            <button
-              type="button"
-              id="btn-exit-role-preview"
-              className="btn btn-xs btn-secondary"
-              onClick={() => setRolePreview('actual')}
-            >
-              Volver a vista completa
-            </button>
-          </div>
-        )}
-
         {applyUpdateFn && (
           <div className="update-banner" id="app-update-banner" role="status">
             <span>Nueva versión disponible</span>
