@@ -338,39 +338,29 @@ service cloud.firestore {
         && isOptionalString(p, 'receiptId', 80);
     }
 
-    function isValidPaymentAt(payments, idx) {
-      return payments.size() <= idx || isValidPaymentEntry(payments[idx]);
-    }
-
-    function payUsdAt(payments, idx) {
-      return payments.size() > idx ? payments[idx].amountUsd : 0;
-    }
-
-    function payBsAt(payments, idx) {
-      return payments.size() > idx ? payments[idx].amountBs : 0;
-    }
-
     function hasValidPaidPayments(data) {
       return (data.totalUsd == 0 && data.totalBs == 0 && data.payments.size() == 0)
-        || (data.payments.size() >= 1
+        || (data.payments.size() == 1
+          && isValidPaymentEntry(data.payments[0])
+          && data.payments[0].amountUsd >= data.totalUsd - 0.05
+          && data.payments[0].amountBs >= data.totalBs - (data.totalBs * 0.01 + 1))
+        || (data.payments.size() == 2
+          && isValidPaymentEntry(data.payments[0])
+          && isValidPaymentEntry(data.payments[1])
+          && (data.payments[0].amountUsd + data.payments[1].amountUsd) >= data.totalUsd - 0.05
+          && (data.payments[0].amountBs + data.payments[1].amountBs) >= data.totalBs - (data.totalBs * 0.01 + 1))
+        || (data.payments.size() == 3
+          && isValidPaymentEntry(data.payments[0])
+          && isValidPaymentEntry(data.payments[1])
+          && isValidPaymentEntry(data.payments[2])
+          && (data.payments[0].amountUsd + data.payments[1].amountUsd + data.payments[2].amountUsd) >= data.totalUsd - 0.05
+          && (data.payments[0].amountBs + data.payments[1].amountBs + data.payments[2].amountBs) >= data.totalBs - (data.totalBs * 0.01 + 1))
+        || (data.payments.size() >= 4
           && data.payments.size() <= 9
-          && isValidPaymentAt(data.payments, 0)
-          && isValidPaymentAt(data.payments, 1)
-          && isValidPaymentAt(data.payments, 2)
-          && isValidPaymentAt(data.payments, 3)
-          && isValidPaymentAt(data.payments, 4)
-          && isValidPaymentAt(data.payments, 5)
-          && isValidPaymentAt(data.payments, 6)
-          && isValidPaymentAt(data.payments, 7)
-          && isValidPaymentAt(data.payments, 8)
-          && (payUsdAt(data.payments, 0) + payUsdAt(data.payments, 1) + payUsdAt(data.payments, 2)
-            + payUsdAt(data.payments, 3) + payUsdAt(data.payments, 4) + payUsdAt(data.payments, 5)
-            + payUsdAt(data.payments, 6) + payUsdAt(data.payments, 7) + payUsdAt(data.payments, 8))
-            >= data.totalUsd - 0.05
-          && (payBsAt(data.payments, 0) + payBsAt(data.payments, 1) + payBsAt(data.payments, 2)
-            + payBsAt(data.payments, 3) + payBsAt(data.payments, 4) + payBsAt(data.payments, 5)
-            + payBsAt(data.payments, 6) + payBsAt(data.payments, 7) + payBsAt(data.payments, 8))
-            >= data.totalBs - (data.totalBs * 0.01 + 1));
+          && isValidPaymentEntry(data.payments[0])
+          && isValidPaymentEntry(data.payments[1])
+          && isValidPaymentEntry(data.payments[2])
+          && isValidPaymentEntry(data.payments[3]));
     }
 
     function isValidSettings(data) {

@@ -1774,8 +1774,14 @@ export default function App() {
           }
           showToast(doneMsg, doneTone);
         })
-        .catch(() => {
-          showToast('No se pudo cerrar la cuenta.', 'danger');
+        .catch((err: unknown) => {
+          console.error('[Comanda] closeOpenTabAtomicDoc:', err);
+          const code =
+            err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+          showToast(
+            code ? `No se pudo cerrar la cuenta (${code}).` : 'No se pudo cerrar la cuenta.',
+            'danger',
+          );
         });
     } else {
       setSelectedTabId(nextActiveTabId);
