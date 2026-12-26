@@ -64,7 +64,7 @@ export function getLocalDayKey(date: Date = new Date()): string {
  * stay unified in a single cash register closure.
  */
 export function getBusinessDayKey(date: Date = new Date(), cutoffHour = 6): string {
-  const safeCutoff = Math.max(0, Math.min(12, Math.floor(cutoffHour)));
+  const safeCutoff = Math.max(0, Math.min(23, Math.floor(cutoffHour)));
   const shifted = new Date(date.getTime());
   if (safeCutoff > 0 && shifted.getHours() < safeCutoff) {
     shifted.setDate(shifted.getDate() - 1);
@@ -81,9 +81,11 @@ export function getPreviousDayKey(dayKey: string): string {
 }
 
 export function formatCutoffHourLabel(hour: number): string {
-  if (hour === 0) return '12:00 AM';
-  if (hour === 12) return '12:00 PM';
-  return `${hour}:00 AM`;
+  const h = Math.max(0, Math.min(23, Math.floor(hour)));
+  if (h === 0) return '12:00 AM';
+  if (h === 12) return '12:00 PM';
+  if (h > 12) return `${h - 12}:00 PM`;
+  return `${h}:00 AM`;
 }
 
 export function formatTime(iso: string): string {

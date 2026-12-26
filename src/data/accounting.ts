@@ -137,15 +137,35 @@ export function normalizeBalancedAllocations(
     ];
   }
 
-  const prefixUsd = round2(nonZero.slice(0, -1).reduce((s, a) => s + a.amountUsd, 0));
-  const prefixBs = round2(nonZero.slice(0, -1).reduce((s, a) => s + a.amountBs, 0));
+  const head = nonZero.slice(0, -1).map((a) => ({ ...a }));
+  const prefixUsd = round2(head.reduce((s, a) => s + a.amountUsd, 0));
+  const prefixBs = round2(head.reduce((s, a) => s + a.amountBs, 0));
   const last = nonZero[nonZero.length - 1];
-  const adjustedUsd = Math.max(0, round2(targetUsd - prefixUsd));
-  const adjustedBs = Math.max(0, round2(targetBs - prefixBs));
-  const head = nonZero.slice(0, -1);
+  let adjustedUsd = Math.max(0, round2(targetUsd - prefixUsd));
+  let adjustedBs = Math.max(0, round2(targetBs - prefixBs));
 
+  // Never silently drop the last payment channel (or its reference/receiptId) due to rounding overflow
   if (adjustedUsd === 0 && adjustedBs === 0) {
-    return head;
+    let donorUsdIdx = -1;
+    for (let i = 0; i < head.length; i += 1) {
+      if (head[i].amountUsd > 0.01 && (donorUsdIdx === -1 || head[i].amountUsd > head[donorUsdIdx].amountUsd)) {
+        donorUsdIdx = i;
+      }
+    }
+    let donorBsIdx = -1;
+    for (let i = 0; i < head.length; i += 1) {
+      if (head[i].amountBs > 0.01 && (donorBsIdx === -1 || head[i].amountBs > head[donorBsIdx].amountBs)) {
+        donorBsIdx = i;
+      }
+    }
+    if (donorUsdIdx >= 0 && round2(targetUsd) > 0) {
+      head[donorUsdIdx].amountUsd = round2(head[donorUsdIdx].amountUsd - 0.01);
+      adjustedUsd = Math.max(0, round2(targetUsd - head.reduce((s, a) => s + a.amountUsd, 0)));
+    }
+    if (donorBsIdx >= 0 && round2(targetBs) > 0) {
+      head[donorBsIdx].amountBs = round2(head[donorBsIdx].amountBs - 0.01);
+      adjustedBs = Math.max(0, round2(targetBs - head.reduce((s, a) => s + a.amountBs, 0)));
+    }
   }
 
   return [

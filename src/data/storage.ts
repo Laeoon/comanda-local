@@ -352,6 +352,10 @@ function sanitizeClosedItem(raw: unknown): ClosedTabItem | null {
   const precioUnitarioUsd = round2(sanitizeNumber(raw.precioUnitarioUsd, 0, 0));
   const subtotalUsd = round2(sanitizeNumber(raw.subtotalUsd, precioUnitarioUsd * cantidad, 0));
   const subtotalBs = round2(sanitizeNumber(raw.subtotalBs, 0, 0));
+  const noteSummary =
+    typeof raw.noteSummary === 'string' && raw.noteSummary.trim()
+      ? raw.noteSummary.trim()
+      : undefined;
   return {
     productId,
     nombre,
@@ -359,6 +363,7 @@ function sanitizeClosedItem(raw: unknown): ClosedTabItem | null {
     precioUnitarioUsd,
     subtotalUsd,
     subtotalBs,
+    ...(noteSummary ? { noteSummary } : {}),
   };
 }
 
@@ -389,9 +394,17 @@ function sanitizePaymentChannels(raw: unknown): PaymentChannelConfig[] {
 
 function sanitizeCashFund(raw: unknown): ShiftCashFund {
   if (!isRecord(raw)) return { ...DEFAULT_CASH_FUND };
+  const closedAt =
+    typeof raw.closedAt === 'string' && raw.closedAt.trim() ? raw.closedAt.trim() : undefined;
+  const closedByName =
+    typeof raw.closedByName === 'string' && raw.closedByName.trim()
+      ? raw.closedByName.trim()
+      : undefined;
   return {
     usd: round2(sanitizeNumber(raw.usd, DEFAULT_CASH_FUND.usd, 0)),
     bs: round2(sanitizeNumber(raw.bs, DEFAULT_CASH_FUND.bs, 0)),
+    ...(closedAt ? { closedAt } : {}),
+    ...(closedByName ? { closedByName } : {}),
   };
 }
 
@@ -418,11 +431,21 @@ function sanitizePaymentAllocation(raw: unknown): PaymentAllocation | null {
     typeof raw.labelSnapshot === 'string' && raw.labelSnapshot.trim()
       ? raw.labelSnapshot.trim()
       : undefined;
+  const reference =
+    typeof raw.reference === 'string' && raw.reference.trim()
+      ? raw.reference.trim()
+      : undefined;
+  const receiptId =
+    typeof raw.receiptId === 'string' && raw.receiptId.trim()
+      ? raw.receiptId.trim()
+      : undefined;
   return {
     channelId: channelId as PaymentChannelId,
     amountUsd,
     amountBs,
-    labelSnapshot,
+    ...(labelSnapshot ? { labelSnapshot } : {}),
+    ...(reference ? { reference } : {}),
+    ...(receiptId ? { receiptId } : {}),
   };
 }
 
@@ -598,12 +621,30 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
       ? (raw.tipChannelId as PaymentChannelId)
       : undefined;
 
-  const kind = raw.kind === 'detallado' ? 'detallado' : undefined;
+  const kind = raw.kind === 'detallado' ? 'detallado' : raw.kind === 'mesa' ? 'mesa' : undefined;
+  const serviceType =
+    raw.serviceType === 'local' || raw.serviceType === 'llevar' || raw.serviceType === 'delivery'
+      ? raw.serviceType
+      : undefined;
+  const deliveryFeeUsd =
+    typeof raw.deliveryFeeUsd === 'number' && Number.isFinite(raw.deliveryFeeUsd) && raw.deliveryFeeUsd >= 0
+      ? round2(raw.deliveryFeeUsd)
+      : undefined;
+  const closedByUid =
+    typeof raw.closedByUid === 'string' && raw.closedByUid.trim()
+      ? raw.closedByUid.trim()
+      : undefined;
+  const closedByName =
+    typeof raw.closedByName === 'string' && raw.closedByName.trim()
+      ? raw.closedByName.trim()
+      : undefined;
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `closed_imp_${index}`,
     nombre,
     ...(kind ? { kind } : {}),
+    ...(serviceType ? { serviceType } : {}),
+    ...(deliveryFeeUsd !== undefined ? { deliveryFeeUsd } : {}),
     closedAt,
     dayKey,
     bcvRateSnapshot,
@@ -614,6 +655,8 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
     tipChannelId,
     debtNote: typeof raw.debtNote === 'string' && raw.debtNote.trim() ? raw.debtNote.trim() : undefined,
     settledAt: typeof raw.settledAt === 'string' ? raw.settledAt : undefined,
+    ...(closedByUid ? { closedByUid } : {}),
+    ...(closedByName ? { closedByName } : {}),
     totalUsd,
     totalBs,
     items,
@@ -670,8 +713,21 @@ export function validateAndMigrateState(raw: unknown): ValidationResult {
     version === 2 &&
     typeof raw.settings.shiftCutoffHour === 'number' &&
     Number.isFinite(raw.settings.shiftCutoffHour)
-      ? Math.max(0, Math.min(12, Math.floor(raw.settings.shiftCutoffHour)))
+      ? Math.max(0, Math.min(23, Math.floor(raw.settings.shiftCutoffHour)))
       : DEFAULT_SHIFT_CUTOFF_HOUR;
+
+  const defaultDeliveryFeeUsd =
+    version === 2 &&
+    typeof raw.settings.defaultDeliveryFeeUsd === 'number' &&
+    Number.isFinite(raw.settings.defaultDeliveryFeeUsd) &&
+    raw.settings.defaultDeliveryFeeUsd >= 0
+      ? round2(raw.settings.defaultDeliveryFeeUsd)
+      : undefined;
+
+  const adminPin =
+    version === 2 && typeof raw.settings.adminPin === 'string' && raw.settings.adminPin.trim()
+      ? raw.settings.adminPin.trim()
+      : undefined;
 
   const cashFundsByDay = version === 2 ? sanitizeCashFundsByDay(raw.cashFundsByDay) : {};
 
@@ -710,6 +766,8 @@ export function validateAndMigrateState(raw: unknown): ValidationResult {
         paymentChannels,
         defaultCashFund,
         shiftCutoffHour,
+        ...(defaultDeliveryFeeUsd !== undefined ? { defaultDeliveryFeeUsd } : {}),
+        ...(adminPin !== undefined ? { adminPin } : {}),
       },
       products,
       openTabs,
