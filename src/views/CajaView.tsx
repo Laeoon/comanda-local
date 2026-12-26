@@ -6,11 +6,15 @@ import {
   IconCopy,
   IconDownload,
   IconEdit,
+  IconEye,
+  IconEyeOff,
   IconInfo,
+  IconShield,
   IconTrash,
 } from '../components/Icons';
 import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
+import { SearchInput } from '../components/SearchInput';
 import {
   computeClosureSummary,
   extractJuridicoPayments,
@@ -38,9 +42,16 @@ import {
   formatUsd,
   getChannelLabel,
   getPreviousDayKey,
+  normalizeText,
   parseDecimalInput,
   round2,
 } from '../utils/format.ts';
+import {
+  displayBs,
+  displayUsd,
+  isScopeVisible,
+  type AmountVisibilityMode,
+} from '../utils/privacy.ts';
 
 interface CajaViewProps {
   businessName: string;
@@ -55,12 +66,16 @@ interface CajaViewProps {
   wasteLogs?: WasteLog[];
   internalConsumption?: InternalConsumption[];
   canTurnOffStaff?: boolean;
+  canCloseShift?: boolean;
   canClearCaja?: boolean;
   canToggleProducts?: boolean;
   offProductsCount?: number;
+  amountVisibility?: AmountVisibilityMode;
+  onChangeAmountVisibility?: (mode: AmountVisibilityMode) => void;
   onOpenAvailability?: () => void;
   onFetchReceipt?: (receiptId: string) => Promise<PaymentReceipt | null>;
-  onCloseShiftTurnOffStaff?: () => void;
+  onLoadAllHistory?: () => Promise<number>;
+  onCloseShift?: (dayKey: string, turnOffStaff: boolean) => void;
   onUpdateTodayCashFund: (dayKey: string, fund: ShiftCashFund) => void;
   onSettleDebt: (
     tabId: string,
@@ -98,12 +113,16 @@ export function CajaView({
   wasteLogs = [],
   internalConsumption = [],
   canTurnOffStaff = false,
+  canCloseShift = false,
   canClearCaja = true,
   canToggleProducts = false,
   offProductsCount = 0,
+  amountVisibility = 'hidden',
+  onChangeAmountVisibility,
   onOpenAvailability,
   onFetchReceipt,
-  onCloseShiftTurnOffStaff,
+  onLoadAllHistory,
+  onCloseShift,
   onUpdateTodayCashFund,
   onSettleDebt,
   canEditClosedPayment = false,
@@ -125,6 +144,19 @@ export function CajaView({
   const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<PaymentReceipt | null>(null);
   const [loadingReceiptId, setLoadingReceiptId] = useState<string | null>(null);
+  const [loadingFullHistory, setLoadingFullHistory] = useState(false);
+  const [channelFilter, setChannelFilter] = useState<'auto' | 'active' | 'all'>('auto');
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'paid' | 'debt' | 'detailed' | 'mixed'>('all');
+
+  const showRevenue = isScopeVisible(amountVisibility, 'aggregate_revenue');
+  const showChannels = isScopeVisible(amountVisibility, 'channel_breakdown');
+  const showCashFund = isScopeVisible(amountVisibility, 'operational_cash_fund');
+  const showDebt = isScopeVisible(amountVisibility, 'operational_debt');
+  const showTips = isScopeVisible(amountVisibility, 'operational_tips');
+  const showJuridicoPending = isScopeVisible(amountVisibility, 'juridico_pending');
+  const showJuridicoChecked = isScopeVisible(amountVisibility, 'juridico_checked');
+  const showTicketHeader = isScopeVisible(amountVisibility, 'ticket_detail');
 
   // Independent draft strings for Fondo Caja ($ and Bs never auto-convert into each other)
   const [draftFundUsd, setDraftFundUsd] = useState<string | null>(null);
@@ -218,11 +250,45 @@ export function CajaView({
     [visibleTabs, paymentChannels, activeCashFund],
   );
 
-  // Display enabled channels PLUS any disabled channel that has movement in the selected period
-  const visibleChannelRows = useMemo(
-    () => summary.channelRows.filter((row) => row.enabled || row.totalUsd > 0 || row.totalBs > 0),
+  // Display channels with movement by default once there are sales, or let user show all 9
+  const effectiveChannelFilter =
+    channelFilter === 'auto'
+      ? summary.totalCobrado.count > 0
+        ? 'active'
+        : 'all'
+      : channelFilter;
+
+  const visibleChannelRows = useMemo(() => {
+    const base = summary.channelRows.filter((row) => row.enabled || row.totalUsd > 0 || row.totalBs > 0);
+    if (effectiveChannelFilter === 'active') {
+      return base.filter((row) => row.totalUsd > 0 || row.totalBs > 0);
+    }
+    return base;
+  }, [summary.channelRows, effectiveChannelFilter]);
+
+  const activeChannelCount = useMemo(
+    () => summary.channelRows.filter((r) => r.totalUsd > 0 || r.totalBs > 0).length,
     [summary.channelRows],
   );
+
+  const filteredHistoryTabs = useMemo(() => {
+    const q = normalizeText(historyQuery);
+    return visibleTabs.filter((tab) => {
+      if (historyFilter === 'paid' && tab.status !== 'paid') return false;
+      if (historyFilter === 'debt' && tab.status !== 'debt') return false;
+      if (historyFilter === 'detailed' && tab.kind !== 'detallado') return false;
+      if (historyFilter === 'mixed' && !(tab.status === 'paid' && tab.payments.length > 1)) return false;
+      if (!q) return true;
+      const inName = normalizeText(tab.nombre).includes(q);
+      const inDebtNote = tab.debtNote ? normalizeText(tab.debtNote).includes(q) : false;
+      const inPayments = tab.payments.some(
+        (p) =>
+          (p.reference && normalizeText(p.reference).includes(q)) ||
+          normalizeText(p.labelSnapshot ?? getChannelLabel(p.channelId, paymentChannels)).includes(q),
+      );
+      return inName || inDebtNote || inPayments;
+    });
+  }, [visibleTabs, historyFilter, historyQuery, paymentChannels]);
 
   // Juridical payments (Vzla Jurídico / Bancamiga Jurídico) for manual invoicing checklist
   const juridicoEntries = useMemo(
@@ -350,7 +416,11 @@ export function CajaView({
   const handleCopyWhatsApp = async () => {
     const ok = await copyPlainText(buildFullClosureText());
     onNotify(
-      ok ? 'Cierre copiado para WhatsApp.' : 'No se pudo copiar automáticamente.',
+      ok
+        ? amountVisibility === 'full'
+          ? 'Cierre copiado para WhatsApp.'
+          : 'Cierre copiado para WhatsApp (montos reales).'
+        : 'No se pudo copiar automáticamente.',
       ok ? 'success' : 'warn',
     );
   };
@@ -405,6 +475,53 @@ export function CajaView({
           </button>
         </div>
       </div>
+
+      {/* Privacy Visibility Control Bar (default: hidden **) */}
+      {onChangeAmountVisibility && (
+        <section className="privacy-bar" aria-label="Privacidad de montos en caja">
+          <div className="privacy-segmented" role="group" aria-label="Nivel de visualización">
+            <button
+              type="button"
+              id="caja-visibility-hidden"
+              aria-pressed={amountVisibility === 'hidden'}
+              className={`privacy-btn ${amountVisibility === 'hidden' ? 'active' : ''}`}
+              onClick={() => onChangeAmountVisibility('hidden')}
+            >
+              <IconEyeOff size={16} />
+              <span>Oculto (**)</span>
+            </button>
+            <button
+              type="button"
+              id="caja-visibility-partial"
+              aria-pressed={amountVisibility === 'partial'}
+              className={`privacy-btn ${amountVisibility === 'partial' ? 'active' : ''}`}
+              onClick={() => onChangeAmountVisibility('partial')}
+            >
+              <IconShield size={16} />
+              <span>Parcial</span>
+            </button>
+            <button
+              type="button"
+              id="caja-visibility-full"
+              aria-pressed={amountVisibility === 'full'}
+              className={`privacy-btn ${amountVisibility === 'full' ? 'active' : ''}`}
+              onClick={() => onChangeAmountVisibility('full')}
+            >
+              <IconEye size={16} />
+              <span>Completa</span>
+            </button>
+          </div>
+          <div className="privacy-hint">
+            <span>
+              {amountVisibility === 'hidden'
+                ? 'Montos protegidos en pantalla. Copiar para WhatsApp sigue incluyendo los reales.'
+                : amountVisibility === 'partial'
+                  ? 'Vista operativa: muestra Fondo, Deuda, Propinas y tickets. Totales de venta ocultos.'
+                  : 'Mostrando cierre completo y desglose por canal.'}
+            </span>
+          </div>
+        </section>
+      )}
 
       {/* Section Switcher: Cierre de caja | Jurídicos checklist */}
       <div className="segmented" role="tablist" aria-label="Secciones de caja" style={{ marginBottom: 8 }}>
@@ -492,6 +609,28 @@ export function CajaView({
         </div>
       )}
 
+      {selectedPeriod === 'all' && onLoadAllHistory && (
+        <button
+          type="button"
+          id="btn-load-full-history"
+          className="btn btn-secondary btn-sm btn-block"
+          disabled={loadingFullHistory}
+          onClick={async () => {
+            setLoadingFullHistory(true);
+            try {
+              const count = await onLoadAllHistory();
+              onNotify(`Historial completo cargado (${count} cuentas).`, 'success');
+            } catch {
+              onNotify('No se pudo cargar todo el historial.', 'danger');
+            } finally {
+              setLoadingFullHistory(false);
+            }
+          }}
+        >
+          {loadingFullHistory ? 'Cargando historial…' : 'Cargar historial completo'}
+        </button>
+      )}
+
       {cajaSection === 'juridicos' ? (
         <section className="form-stack" id="caja-juridicos-panel" aria-label="Pagos jurídicos por facturar">
           <div className="card-elevated tabular" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
@@ -499,22 +638,34 @@ export function CajaView({
               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
                 Pendientes por facturar ({juridicoSummary.pendingCount})
               </div>
-              <div style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--accent-strong)', marginTop: 2 }}>
-                {formatBs(juridicoSummary.pendingBs)}
+              <div
+                className={!showJuridicoPending ? 'masked-value' : ''}
+                style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--accent-strong)', marginTop: 2 }}
+              >
+                {displayBs(juridicoSummary.pendingBs, showJuridicoPending)}
               </div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
-                {formatUsd(juridicoSummary.pendingUsd)}
+              <div
+                className={!showJuridicoPending ? 'masked-value' : ''}
+                style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700 }}
+              >
+                {displayUsd(juridicoSummary.pendingUsd, showJuridicoPending)}
               </div>
             </div>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
                 Ya facturados ({juridicoSummary.checkedCount})
               </div>
-              <div style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--lagoon-strong)', marginTop: 2 }}>
-                {formatBs(juridicoSummary.checkedBs)}
+              <div
+                className={!showJuridicoChecked ? 'masked-value' : ''}
+                style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--lagoon-strong)', marginTop: 2 }}
+              >
+                {displayBs(juridicoSummary.checkedBs, showJuridicoChecked)}
               </div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700 }}>
-                {formatUsd(juridicoSummary.checkedUsd)}
+              <div
+                className={!showJuridicoChecked ? 'masked-value' : ''}
+                style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700 }}
+              >
+                {displayUsd(juridicoSummary.checkedUsd, showJuridicoChecked)}
               </div>
             </div>
           </div>
@@ -632,11 +783,17 @@ export function CajaView({
                         </div>
 
                         <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                          <div style={{ fontSize: '0.98rem', fontWeight: 900, color: 'var(--lagoon-strong)' }}>
-                            {formatBs(entry.amountBs)}
+                          <div
+                            className={!(isChecked ? showJuridicoChecked : showJuridicoPending) ? 'masked-value' : ''}
+                            style={{ fontSize: '0.98rem', fontWeight: 900, color: 'var(--lagoon-strong)' }}
+                          >
+                            {displayBs(entry.amountBs, isChecked ? showJuridicoChecked : showJuridicoPending)}
                           </div>
-                          <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                            {formatUsd(entry.amountUsd)}
+                          <div
+                            className={!(isChecked ? showJuridicoChecked : showJuridicoPending) ? 'masked-value' : ''}
+                            style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}
+                          >
+                            {displayUsd(entry.amountUsd, isChecked ? showJuridicoChecked : showJuridicoPending)}
                           </div>
                         </div>
                       </div>
@@ -677,50 +834,86 @@ export function CajaView({
         {/* 1. Fondo Caja Editable Header (Independent $ and Bs fields) */}
         <div className="fondo-caja-bar">
           <div className="fondo-caja-head">
-            <div className="fondo-caja-title">
+            <div className="fondo-caja-title" style={{ flexWrap: 'wrap' }}>
               <span>Fondo Caja</span>
+              {activeCashFund.closedAt && (
+                <span className="shift-closed-badge tabular" id="caja-shift-closed-badge">
+                  <IconCheck size={12} />
+                  <span>Turno cerrado · {formatTime(activeCashFund.closedAt)}</span>
+                </span>
+              )}
             </div>
-            <span className="tabular" style={{ fontSize: '0.78rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
-              {formatUsd(summary.cashFund.usd)} / {formatBs(summary.cashFund.bs)}
+            <span
+              className={`tabular ${!showCashFund ? 'masked-value' : ''}`}
+              style={{ fontSize: '0.78rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}
+            >
+              {displayUsd(summary.cashFund.usd, showCashFund)} / {displayBs(summary.cashFund.bs, showCashFund)}
             </span>
           </div>
 
-          <div className="fondo-inputs-row">
-            <label className="fondo-input-box" htmlFor="fondo-caja-usd">
-              <span className="fondo-input-prefix">USD $</span>
-              <input
-                id="fondo-caja-usd"
-                type="text"
-                inputMode="decimal"
-                className="fondo-input-field"
-                disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
-                value={fundUsdDisplay}
-                onChange={(e) => handleFundUsdChange(e.target.value)}
-                onBlur={() => {
-                  flushPendingFund();
-                  setDraftFundUsd(null);
-                }}
-                aria-label="Fondo Caja en dólares"
-              />
-            </label>
-            <label className="fondo-input-box" htmlFor="fondo-caja-bs">
-              <span className="fondo-input-prefix">Bs</span>
-              <input
-                id="fondo-caja-bs"
-                type="text"
-                inputMode="decimal"
-                className="fondo-input-field"
-                disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
-                value={fundBsDisplay}
-                onChange={(e) => handleFundBsChange(e.target.value)}
-                onBlur={() => {
-                  flushPendingFund();
-                  setDraftFundBs(null);
-                }}
-                aria-label="Fondo Caja en bolívares"
-              />
-            </label>
-          </div>
+          {showCashFund ? (
+            <div className="fondo-inputs-row">
+              <label className="fondo-input-box" htmlFor="fondo-caja-usd">
+                <span className="fondo-input-prefix">USD $</span>
+                <input
+                  id="fondo-caja-usd"
+                  type="text"
+                  inputMode="decimal"
+                  className="fondo-input-field"
+                  disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
+                  value={fundUsdDisplay}
+                  onChange={(e) => handleFundUsdChange(e.target.value)}
+                  onBlur={() => {
+                    flushPendingFund();
+                    setDraftFundUsd(null);
+                  }}
+                  aria-label="Fondo Caja en dólares"
+                />
+              </label>
+              <label className="fondo-input-box" htmlFor="fondo-caja-bs">
+                <span className="fondo-input-prefix">Bs</span>
+                <input
+                  id="fondo-caja-bs"
+                  type="text"
+                  inputMode="decimal"
+                  className="fondo-input-field"
+                  disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
+                  value={fundBsDisplay}
+                  onChange={(e) => handleFundBsChange(e.target.value)}
+                  onBlur={() => {
+                    flushPendingFund();
+                    setDraftFundBs(null);
+                  }}
+                  aria-label="Fondo Caja en bolívares"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="fondo-masked-bar">
+              Fondo protegido — toca <strong>Parcial</strong> o <strong>Completa</strong> para ver o editar.
+            </div>
+          )}
+        </div>
+
+        {/* Channel filter toolbar */}
+        <div className="caja-channel-toolbar">
+          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+            {effectiveChannelFilter === 'active'
+              ? `Mostrando ${visibleChannelRows.length} con movimiento`
+              : `Mostrando ${visibleChannelRows.length} canales`}
+          </span>
+          <button
+            type="button"
+            id="btn-toggle-caja-channels"
+            className="btn btn-xs btn-ghost"
+            onClick={() =>
+              setChannelFilter(effectiveChannelFilter === 'active' ? 'all' : 'active')
+            }
+          >
+            {effectiveChannelFilter === 'active'
+              ? 'Ver los 9 canales'
+              : `Solo con movimiento (${activeChannelCount})`}
+          </button>
         </div>
 
         {/* 2. Double-Column Table: Concepto | Totales $ | Total Bs. */}
@@ -749,8 +942,12 @@ export function CajaView({
                       <span className="channel-tag-mini">USD</span>
                     )}
                   </td>
-                  <td className="num-col closure-num">{formatUsd(row.totalUsd)}</td>
-                  <td className="num-col closure-num">{formatBs(row.totalBs)}</td>
+                  <td className={`num-col closure-num ${!showChannels ? 'masked-value' : ''}`}>
+                    {displayUsd(row.totalUsd, showChannels)}
+                  </td>
+                  <td className={`num-col closure-num ${!showChannels ? 'masked-value' : ''}`}>
+                    {displayBs(row.totalBs, showChannels)}
+                  </td>
                 </tr>
               );
             })}
@@ -758,11 +955,17 @@ export function CajaView({
             {/* Total Cobrado */}
             <tr className="row-cobrado" id="closure-row-total-cobrado">
               <td className="concept-col">Total Cobrado</td>
-              <td className="num-col closure-num" id="caja-total-cobrado-usd">
-                {formatUsd(summary.totalCobrado.usd)}
+              <td
+                className={`num-col closure-num ${!showRevenue ? 'masked-value' : ''}`}
+                id="caja-total-cobrado-usd"
+              >
+                {displayUsd(summary.totalCobrado.usd, showRevenue)}
               </td>
-              <td className="num-col closure-num" id="caja-total-cobrado-bs">
-                {formatBs(summary.totalCobrado.bs)}
+              <td
+                className={`num-col closure-num ${!showRevenue ? 'masked-value' : ''}`}
+                id="caja-total-cobrado-bs"
+              >
+                {displayBs(summary.totalCobrado.bs, showRevenue)}
               </td>
             </tr>
 
@@ -774,22 +977,34 @@ export function CajaView({
               <td className="concept-col">
                 Deuda {summary.deuda.count > 0 ? `(${summary.deuda.count})` : ''}
               </td>
-              <td className="num-col closure-num" id="caja-deuda-usd">
-                {formatUsd(summary.deuda.usd)}
+              <td
+                className={`num-col closure-num ${!showDebt ? 'masked-value' : ''}`}
+                id="caja-deuda-usd"
+              >
+                {displayUsd(summary.deuda.usd, showDebt)}
               </td>
-              <td className="num-col closure-num" id="caja-deuda-bs">
-                {formatBs(summary.deuda.bs)}
+              <td
+                className={`num-col closure-num ${!showDebt ? 'masked-value' : ''}`}
+                id="caja-deuda-bs"
+              >
+                {displayBs(summary.deuda.bs, showDebt)}
               </td>
             </tr>
 
             {/* Total Ventas = Total Cobrado + Deuda */}
             <tr className="row-ventas" id="closure-row-total-ventas">
               <td className="concept-col">Total Ventas</td>
-              <td className="num-col closure-num usd-val" id="caja-total-ventas-usd">
-                {formatUsd(summary.totalVentas.usd)}
+              <td
+                className={`num-col closure-num usd-val ${!showRevenue ? 'masked-value' : ''}`}
+                id="caja-total-ventas-usd"
+              >
+                {displayUsd(summary.totalVentas.usd, showRevenue)}
               </td>
-              <td className="num-col closure-num bs-val" id="caja-total-ventas-bs">
-                {formatBs(summary.totalVentas.bs)}
+              <td
+                className={`num-col closure-num bs-val ${!showRevenue ? 'masked-value' : ''}`}
+                id="caja-total-ventas-bs"
+              >
+                {displayBs(summary.totalVentas.bs, showRevenue)}
               </td>
             </tr>
           </tbody>
@@ -805,11 +1020,19 @@ export function CajaView({
           </div>
         </div>
         <div className="propinas-values">
-          <strong id="caja-propinas-usd" style={{ fontSize: '1rem', color: 'var(--accent-strong)' }}>
-            {formatUsd(summary.propinas.usd)}
+          <strong
+            id="caja-propinas-usd"
+            className={!showTips ? 'masked-value' : ''}
+            style={{ fontSize: '1rem', color: 'var(--accent-strong)' }}
+          >
+            {displayUsd(summary.propinas.usd, showTips)}
           </strong>
-          <span id="caja-propinas-bs" style={{ fontSize: '0.86rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
-            {formatBs(summary.propinas.bs)}
+          <span
+            id="caja-propinas-bs"
+            className={!showTips ? 'masked-value' : ''}
+            style={{ fontSize: '0.86rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}
+          >
+            {displayBs(summary.propinas.bs, showTips)}
           </span>
         </div>
       </section>
@@ -825,7 +1048,7 @@ export function CajaView({
             <span>Copiar cierre para WhatsApp</span>
           </button>
 
-          {canTurnOffStaff && onCloseShiftTurnOffStaff && (
+          {(canCloseShift || canTurnOffStaff) && onCloseShift && (
             <button
               type="button"
               id="btn-formal-close-shift"
@@ -998,7 +1221,8 @@ export function CajaView({
       <section aria-label="Cuentas cerradas">
         <div className="section-header" style={{ marginBottom: 8 }}>
           <h3 className="section-title" style={{ fontSize: '0.94rem' }}>
-            Cuentas cerradas ({visibleTabs.length})
+            Cuentas cerradas ({filteredHistoryTabs.length}
+            {filteredHistoryTabs.length !== visibleTabs.length ? ` / ${visibleTabs.length}` : ''})
           </h3>
           {canClearCaja && visibleTabs.length > 0 && (
             <button
@@ -1014,16 +1238,55 @@ export function CajaView({
           )}
         </div>
 
+        {visibleTabs.length > 0 && (
+          <div className="caja-history-toolbar">
+            <SearchInput
+              id="caja-history-search"
+              value={historyQuery}
+              onChange={setHistoryQuery}
+              placeholder="Buscar mesa, cliente, canal o ref..."
+            />
+            <div className="chips-scroll" role="tablist" aria-label="Filtrar cuentas cerradas">
+              {(
+                [
+                  { id: 'all', label: 'Todas' },
+                  { id: 'paid', label: 'Pagas' },
+                  { id: 'debt', label: 'Deuda' },
+                  { id: 'detailed', label: 'Detallado' },
+                  { id: 'mixed', label: 'Mixto' },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  role="tab"
+                  id={`caja-history-filter-${chip.id}`}
+                  aria-selected={historyFilter === chip.id}
+                  className={`filter-chip ${historyFilter === chip.id ? 'active' : ''}`}
+                  onClick={() => setHistoryFilter(chip.id)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {visibleTabs.length === 0 ? (
           <div className="empty-state">
             <h4 className="empty-state-title">
               {selectedPeriod === 'all' ? 'Sin historial' : 'Sin cobros en este turno'}
             </h4>
           </div>
+        ) : filteredHistoryTabs.length === 0 ? (
+          <div className="empty-state">
+            <h4 className="empty-state-title">Sin resultados con ese filtro</h4>
+          </div>
         ) : (
           <div className="order-lines" id="caja-closed-list">
-            {visibleTabs.map((tab) => {
+            {filteredHistoryTabs.map((tab) => {
               const isExpanded = expandedId === tab.id;
+              const showCardAmount = showTicketHeader || isExpanded;
               const paymentSummaryLabel =
                 tab.status === 'debt'
                   ? 'Deuda'
@@ -1052,7 +1315,7 @@ export function CajaView({
                         >
                           {paymentSummaryLabel}
                         </span>
-                        {tab.tipUsd > 0 && (
+                        {tab.tipUsd > 0 && showCardAmount && (
                           <span className="status-pill neutral tabular">
                             +{formatUsd(tab.tipUsd)} propina
                           </span>
@@ -1069,11 +1332,17 @@ export function CajaView({
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexShrink: 0 }}>
                       <div className="tabular" style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: '0.96rem', fontWeight: 800 }}>
-                          {formatUsd(tab.totalUsd)}
+                        <div
+                          className={!showCardAmount ? 'masked-value' : ''}
+                          style={{ fontSize: '0.96rem', fontWeight: 800 }}
+                        >
+                          {displayUsd(tab.totalUsd, showCardAmount)}
                         </div>
-                        <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
-                          {formatBs(tab.totalBs)}
+                        <div
+                          className={!showCardAmount ? 'masked-value' : ''}
+                          style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}
+                        >
+                          {displayBs(tab.totalBs, showCardAmount)}
                         </div>
                       </div>
                       <IconChevronDown
@@ -1297,30 +1566,33 @@ export function CajaView({
       >
         <div className="form-stack">
           <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Copia el cierre completo para WhatsApp (ventas, mermas y consumo interno) y decide si deseas apagar el acceso <strong>En turno</strong> del equipo operativo hasta la próxima jornada.
+            Marca este turno como cerrado, copia el cierre completo para WhatsApp y decide si deseas apagar el acceso <strong>En turno</strong> del equipo operativo hasta la próxima jornada.
           </p>
+          {canTurnOffStaff && (
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              onClick={async () => {
+                await handleCopyWhatsApp();
+                onCloseShift?.(activeDayKey, true);
+                setCloseShiftOpen(false);
+              }}
+            >
+              <IconCheck size={17} />
+              <span>Cerrar turno, copiar y apagar equipo</span>
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-primary btn-block"
+            className={`btn ${canTurnOffStaff ? 'btn-secondary' : 'btn-primary'} btn-block`}
             onClick={async () => {
               await handleCopyWhatsApp();
-              onCloseShiftTurnOffStaff?.();
-              setCloseShiftOpen(false);
-            }}
-          >
-            <IconCheck size={17} />
-            <span>Copiar cierre y apagar turno al equipo</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-block"
-            onClick={async () => {
-              await handleCopyWhatsApp();
+              onCloseShift?.(activeDayKey, false);
               setCloseShiftOpen(false);
             }}
           >
             <IconCopy size={17} />
-            <span>Solo copiar cierre</span>
+            <span>Cerrar turno y copiar cierre</span>
           </button>
         </div>
       </BottomSheet>

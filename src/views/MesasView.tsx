@@ -14,6 +14,12 @@ import type {
 } from '../types.ts';
 import { copyPlainText } from '../utils/clipboard.ts';
 import {
+  displayBs,
+  displayUsd,
+  isScopeVisible,
+  type AmountVisibilityMode,
+} from '../utils/privacy.ts';
+import {
   formatBs,
   formatDayLabel,
   formatRate,
@@ -34,6 +40,8 @@ interface MesasViewProps {
   bcvRate: number;
   paymentChannels: PaymentChannelConfig[];
   canCharge?: boolean;
+  amountVisibility?: AmountVisibilityMode;
+  onChangeAmountVisibility?: (mode: AmountVisibilityMode) => void;
   onOpenTabInComanda: (tabId: string) => void;
   onCreateTabAndOpen: (name: string) => void;
   onOpenDetailedSale: () => void;
@@ -82,6 +90,8 @@ export function MesasView({
   bcvRate,
   paymentChannels,
   canCharge = true,
+  amountVisibility = 'hidden',
+  onChangeAmountVisibility,
   onOpenTabInComanda,
   onCreateTabAndOpen,
   onOpenDetailedSale,
@@ -97,6 +107,10 @@ export function MesasView({
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
   const [settlingBusy, setSettlingBusy] = useState(false);
   const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
+
+  const showRevenue = isScopeVisible(amountVisibility, 'aggregate_revenue');
+  const showOpenOperational = isScopeVisible(amountVisibility, 'operational_cash_fund');
+  const showDebt = isScopeVisible(amountVisibility, 'operational_debt');
 
   const todayKey = currentShiftDayKey;
 
@@ -262,43 +276,76 @@ export function MesasView({
 
       {/* Overview Summary in $ (with Bs reference) */}
       <section className="overview-summary-card" id="mesas-overview-summary" aria-label="Resumen de mesas">
-        <div className="overview-hero-row">
+        <div className="overview-hero-row" style={{ alignItems: 'flex-start', gap: 10 }}>
           <div>
             <div className="checkout-label">Total del turno</div>
-            <div className="overview-hero-usd" id="overview-grand-usd">
-              {formatUsd(totals.grandUsd)}
+            <div
+              className={`overview-hero-usd ${!showRevenue ? 'masked-value' : ''}`}
+              id="overview-grand-usd"
+            >
+              {displayUsd(totals.grandUsd, showRevenue)}
             </div>
           </div>
-          <div style={{ textAlign: 'right' }}>
-            <div className="overview-hero-bs">{formatBs(totals.grandBs)}</div>
+          <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+            <div className={`overview-hero-bs ${!showRevenue ? 'masked-value' : ''}`}>
+              {displayBs(totals.grandBs, showRevenue)}
+            </div>
             <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
               {formatDayLabel(todayKey)}
             </div>
           </div>
         </div>
 
+        {onChangeAmountVisibility && (
+          <div className="privacy-inline-pills" role="group" aria-label="Visibilidad de montos en mesas">
+            {(
+              [
+                { id: 'hidden', label: '**' },
+                { id: 'partial', label: 'Parcial' },
+                { id: 'full', label: 'Completa' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                id={`mesas-visibility-${opt.id}`}
+                aria-pressed={amountVisibility === opt.id}
+                className={`privacy-inline-btn ${amountVisibility === opt.id ? 'active' : ''}`}
+                onClick={() => onChangeAmountVisibility(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="overview-kpi-grid">
           <div className="overview-kpi-box" id="overview-kpi-open">
             <span className="overview-kpi-label">Abiertas</span>
-            <span className="overview-kpi-val" style={{ color: 'var(--lagoon-strong)' }}>
-              {formatUsd(totals.openUsd)}
+            <span
+              className={`overview-kpi-val ${!showOpenOperational ? 'masked-value' : ''}`}
+              style={{ color: 'var(--lagoon-strong)' }}
+            >
+              {displayUsd(totals.openUsd, showOpenOperational)}
             </span>
             <span className="overview-kpi-sub">{openCards.length} cuentas</span>
           </div>
 
           <div className="overview-kpi-box" id="overview-kpi-paid">
             <span className="overview-kpi-label">Pagas</span>
-            <span className="overview-kpi-val">{formatUsd(totals.paidUsd)}</span>
+            <span className={`overview-kpi-val ${!showRevenue ? 'masked-value' : ''}`}>
+              {displayUsd(totals.paidUsd, showRevenue)}
+            </span>
             <span className="overview-kpi-sub">{paidTodayTabs.length} hoy</span>
           </div>
 
           <div className="overview-kpi-box" id="overview-kpi-debt">
             <span className="overview-kpi-label">Deuda</span>
             <span
-              className="overview-kpi-val"
+              className={`overview-kpi-val ${!showDebt ? 'masked-value' : ''}`}
               style={{ color: debtTabs.length > 0 ? 'var(--accent-strong)' : 'var(--text-primary)' }}
             >
-              {formatUsd(totals.debtUsd)}
+              {displayUsd(totals.debtUsd, showDebt)}
             </span>
             <span className="overview-kpi-sub">{debtTabs.length} pend.</span>
           </div>

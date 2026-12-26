@@ -101,6 +101,7 @@ import {
   usdToBs,
 } from './utils/format.ts';
 import { isAlertsMuted, setAlertsMuted } from './utils/sound.ts';
+import type { AmountVisibilityMode } from './utils/privacy.ts';
 import { matchesTabItemKey, splitTabItemsByLineKey } from './utils/tabSplit.ts';
 import { AjustesView } from './views/AjustesView';
 import { AuthGateView } from './views/AuthGateView';
@@ -186,6 +187,7 @@ export default function App() {
     handleSignInGoogle,
     handleSignOut,
     retryProfile,
+    loadAllClosedTabs,
   } = useCloudSync();
 
   const readLocalJson = <T,>(key: string, fallback: T): T => {
@@ -230,6 +232,7 @@ export default function App() {
   const [inboxSheetOpen, setInboxSheetOpen] = useState(false);
   const [availabilitySheetOpen, setAvailabilitySheetOpen] = useState(false);
   const [alertsMutedState, setAlertsMutedState] = useState<boolean>(() => isAlertsMuted());
+  const [amountVisibility, setAmountVisibility] = useState<AmountVisibilityMode>('hidden');
   const [toast, setToast] = useState<ToastState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [applyUpdateFn, setApplyUpdateFn] = useState<(() => void) | null>(null);
@@ -2551,6 +2554,42 @@ export default function App() {
     }
   };
 
+  const handleCloseShift = async (dayKey: string, turnOffStaff: boolean) => {
+    const nowIso = new Date().toISOString();
+    const baseFund = cashFundsByDay[dayKey] ?? settings.defaultCashFund;
+    const stampedFund: ShiftCashFund = {
+      usd: baseFund.usd,
+      bs: baseFund.bs,
+      closedAt: nowIso,
+      closedByName: actorName,
+    };
+
+    if (useCloud) {
+      if (permissions.isAdmin) {
+        try {
+          await saveCashFundDoc(dayKey, stampedFund);
+        } catch {
+          showToast('No se pudo marcar el turno como cerrado.', 'danger');
+        }
+      }
+      if (turnOffStaff && permissions.canManageTeam) {
+        await handleTurnOffAllStaffShift();
+      } else {
+        showToast('Turno cerrado.', 'success');
+      }
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        cashFundsByDay: {
+          ...prev.cashFundsByDay,
+          [dayKey]: stampedFund,
+        },
+      }));
+      showToast('Turno cerrado.', 'success');
+    }
+  };
+
   const handleSaveAdminPin = (pin: string) => {
     const cleanPin = pin.trim();
     if (useCloud) {
@@ -2997,6 +3036,8 @@ export default function App() {
             bcvRate={settings.bcvRate}
             paymentChannels={settings.paymentChannels}
             canCharge={permissions.canCharge}
+            amountVisibility={amountVisibility}
+            onChangeAmountVisibility={setAmountVisibility}
             onOpenTabInComanda={handleOpenTabInComanda}
             onCreateTabAndOpen={handleCreateTabAndOpen}
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
@@ -3091,13 +3132,17 @@ export default function App() {
             wasteLogs={wasteLogs}
             internalConsumption={internalConsumption}
             canTurnOffStaff={useCloud && permissions.canManageTeam}
+            canCloseShift={permissions.isAdmin}
             canClearCaja={permissions.isAdmin}
             canToggleProducts={permissions.canToggleProducts}
             offProductsCount={offProductsCount}
+            amountVisibility={amountVisibility}
+            onChangeAmountVisibility={setAmountVisibility}
             onOpenAvailability={() => setAvailabilitySheetOpen(true)}
             onFetchReceipt={handleFetchReceipt}
-            onCloseShiftTurnOffStaff={() => {
-              void handleTurnOffAllStaffShift();
+            onLoadAllHistory={useCloud ? loadAllClosedTabs : undefined}
+            onCloseShift={(dayKey, turnOffStaff) => {
+              void handleCloseShift(dayKey, turnOffStaff);
             }}
             onUpdateTodayCashFund={handleUpdateTodayCashFund}
             onSettleDebt={handleSettleDebt}
