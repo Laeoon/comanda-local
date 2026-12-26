@@ -28,21 +28,24 @@ import {
   serializeBackup,
 } from './data/storage.ts';
 import {
+  adjustProductStockTx,
   clearClosedTabsByDay,
   closeOpenTabAtomicDoc,
+  decrementProductsStockTx,
   deleteOpenTabDoc,
   deleteProductDoc,
   deleteStockItemDoc,
   fetchPaymentReceiptDoc,
   incrementProductUsageDoc,
   replaceAllMenuProducts,
+  replaceCashFundsDocs,
+  replaceCollectionDocs,
   saveAdminSecurityDoc,
   saveBossInboxItemDoc,
   saveCashFundDoc,
   saveClosedTabDoc,
   saveInternalConsumptionDoc,
   saveJuridicoCheckDoc,
-  savePaymentReceiptDoc,
   saveSettingsDoc,
   saveWasteLogDoc,
   setOperationalStaffOffShift,
@@ -98,6 +101,7 @@ import {
   usdToBs,
 } from './utils/format.ts';
 import { isAlertsMuted, setAlertsMuted } from './utils/sound.ts';
+import { matchesTabItemKey, splitTabItemsByLineKey } from './utils/tabSplit.ts';
 import { AjustesView } from './views/AjustesView';
 import { AuthGateView } from './views/AuthGateView';
 import { BossInboxSheet } from './views/BossInboxSheet';
@@ -167,11 +171,7 @@ function buildItemNoteSummary(item: TabItem): string | undefined {
   return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
-function matchesItemKey(item: TabItem, idx: number, key: string): boolean {
-  if (item.lineId && item.lineId === key) return true;
-  if (`${item.productId}_${idx}` === key) return true;
-  return !item.lineId && item.productId === key;
-}
+const matchesItemKey = matchesTabItemKey;
 
 export default function App() {
   const {
@@ -185,29 +185,38 @@ export default function App() {
     cloud,
     handleSignInGoogle,
     handleSignOut,
+    retryProfile,
   } = useCloudSync();
+
+  const readLocalJson = <T,>(key: string, fallback: T): T => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
 
   const [localFallbackMode, setLocalFallbackMode] = useState(false);
   const [localState, setLocalState] = useState<AppState>(() => loadState());
-  const [localStockItems, setLocalStockItems] = useState<StockItem[]>([]);
-  const [localWasteLogs, setLocalWasteLogs] = useState<WasteLog[]>([]);
-  const [localInternalConsumption, setLocalInternalConsumption] = useState<InternalConsumption[]>(
-    [],
+  const [localStockItems, setLocalStockItems] = useState<StockItem[]>(() =>
+    readLocalJson<StockItem[]>('comanda_local_stock_items_v1', []),
   );
-  const [localBossInbox, setLocalBossInbox] = useState<BossInboxItem[]>([]);
+  const [localWasteLogs, setLocalWasteLogs] = useState<WasteLog[]>(() =>
+    readLocalJson<WasteLog[]>('comanda_local_waste_logs_v1', []),
+  );
+  const [localInternalConsumption, setLocalInternalConsumption] = useState<InternalConsumption[]>(
+    () => readLocalJson<InternalConsumption[]>('comanda_local_internal_v1', []),
+  );
+  const [localBossInbox, setLocalBossInbox] = useState<BossInboxItem[]>(() =>
+    readLocalJson<BossInboxItem[]>('comanda_local_boss_inbox_v1', []),
+  );
   const [localReceipts, setLocalReceipts] = useState<Record<string, PaymentReceipt>>({});
   const [localJuridicoChecks, setLocalJuridicoChecks] = useState<Record<string, JuridicoCheck>>(
-    () => {
-      try {
-        const raw = window.localStorage.getItem('comanda_local_juridico_checks_v1');
-        return raw ? (JSON.parse(raw) as Record<string, JuridicoCheck>) : {};
-      } catch {
-        return {};
-      }
-    },
+    () => readLocalJson<Record<string, JuridicoCheck>>('comanda_local_juridico_checks_v1', {}),
   );
 
-  const [selectedTabId, setSelectedTabId] = useState<string | null>(() => loadState().activeTabId);
+  const [selectedTabId, setSelectedTabId] = useState<string | null>(() => localState.activeTabId);
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
   const [rolePreview, setRolePreview] = useState<RolePreviewMode>('actual');
   const [rolePreviewOpen, setRolePreviewOpen] = useState(false);
@@ -228,6 +237,39 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const activeNavRef = useRef<NavTab>('mesas');
   const navFromPopRef = useRef(false);
+  const closingTabIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('comanda_local_stock_items_v1', JSON.stringify(localStockItems));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [localStockItems]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('comanda_local_waste_logs_v1', JSON.stringify(localWasteLogs));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [localWasteLogs]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('comanda_local_internal_v1', JSON.stringify(localInternalConsumption));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [localInternalConsumption]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('comanda_local_boss_inbox_v1', JSON.stringify(localBossInbox));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [localBossInbox]);
 
   const useCloud = isAuthorizedInCloud && !localFallbackMode;
 
@@ -527,22 +569,25 @@ export default function App() {
     [toggleableProducts],
   );
 
-  // --- Helper for saving Pago Móvil receipts ---
-  const attachAndPersistReceipts = (
+  // --- Pure helper for linking Pago Móvil receipts to payments (committed atomically with tab write) ---
+  const prepareReceipts = (
     payments: PaymentAllocation[],
     receiptUploads: PendingReceiptUpload[] | undefined,
     meta: { dayKey: string; tabName: string; nowIso: string },
-  ): PaymentAllocation[] => {
-    if (!receiptUploads || receiptUploads.length === 0) return payments;
+  ): { linkedPayments: PaymentAllocation[]; receipts: PaymentReceipt[] } => {
+    if (!receiptUploads || receiptUploads.length === 0) {
+      return { linkedPayments: payments, receipts: [] };
+    }
     const uploadByChannel = new Map<PaymentChannelId, PendingReceiptUpload>();
     for (const u of receiptUploads) {
       uploadByChannel.set(u.channelId, u);
     }
-    return payments.map((p) => {
+    const receipts: PaymentReceipt[] = [];
+    const linkedPayments = payments.map((p) => {
       const upload = uploadByChannel.get(p.channelId);
       if (!upload) return p;
       const receiptId = generateId('rcpt');
-      const receipt: PaymentReceipt = {
+      receipts.push({
         id: receiptId,
         dayKey: meta.dayKey,
         tabName: meta.tabName,
@@ -555,20 +600,14 @@ export default function App() {
         uploadedByUid: actorUid,
         uploadedByName: actorName,
         createdAt: meta.nowIso,
-      };
-      if (useCloud) {
-        void savePaymentReceiptDoc(receipt).catch(() => {
-          showToast('No se pudo guardar el comprobante.', 'danger');
-        });
-      } else {
-        setLocalReceipts((prev) => ({ ...prev, [receiptId]: receipt }));
-      }
+      });
       return {
         ...p,
         receiptId,
         reference: upload.reference || p.reference,
       };
     });
+    return { linkedPayments, receipts };
   };
 
   const handleFetchReceipt = async (receiptId: string): Promise<PaymentReceipt | null> => {
@@ -1397,39 +1436,17 @@ export default function App() {
 
   const handleSplitTabItems = (
     fromTabId: string,
-    moves: ReadonlyArray<{ productId: string; quantity: number }>,
+    moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
     target: { kind: 'existing'; tabId: string } | { kind: 'new'; name: string },
   ) => {
     const now = new Date().toISOString();
-    const moveMap = new Map<string, number>();
-    for (const m of moves) {
-      const q = Math.max(0, Math.floor(m.quantity));
-      if (q > 0) {
-        moveMap.set(m.productId, (moveMap.get(m.productId) ?? 0) + q);
-      }
-    }
-    if (moveMap.size === 0) return;
-
     const sourceTab = openTabs.find((t) => t.id === fromTabId);
     if (!sourceTab) return;
 
-    let totalMoved = 0;
-    const movedItems: OpenTab['items'] = [];
-    const nextSourceItems: OpenTab['items'] = [];
-
-    for (const item of sourceTab.items) {
-      const req = moveMap.get(item.productId) ?? 0;
-      const actual = Math.min(req, item.cantidad);
-      if (actual > 0) {
-        movedItems.push({ ...item, cantidad: actual });
-        moveMap.set(item.productId, req - actual);
-        totalMoved += actual;
-      }
-      const remaining = item.cantidad - actual;
-      if (remaining > 0) {
-        nextSourceItems.push({ ...item, cantidad: remaining });
-      }
-    }
+    const { movedItems, nextSourceItems, totalMoved } = splitTabItemsByLineKey(
+      sourceTab.items,
+      moves,
+    );
 
     if (movedItems.length === 0) return;
 
@@ -1611,11 +1628,21 @@ export default function App() {
         showToast('No se pudo quitar el producto de la cuenta.', 'danger');
       });
       void saveWasteLogDoc(log).catch(() => { showToast('No se pudo registrar la merma.', 'danger'); });
+      const txItems: Array<{ productId: string; sold: number }> = [];
       for (const [prodId, qty] of deductions.entries()) {
         const prod = products.find((p) => p.id === prodId);
-        if (prod) {
-          void updateProductStockDoc(prod.id, Math.max(0, prod.stock - qty)).catch(() => undefined);
+        if (!prod) continue;
+        const canAdjustProd =
+          permissions.isAdmin ||
+          permissions.canCharge ||
+          (permissions.canCocinero && prod.station === 'cocina') ||
+          (permissions.canBartender && prod.station !== 'cocina');
+        if (canAdjustProd) {
+          txItems.push({ productId: prod.id, sold: qty });
         }
+      }
+      if (txItems.length > 0) {
+        void decrementProductsStockTx(txItems).catch(() => undefined);
       }
     } else {
       setLocalState((prev) => ({
@@ -1634,7 +1661,7 @@ export default function App() {
   };
 
   // --- Shared Closing Helper (Paid or Debt) ---
-  const closeTabInternal = (
+  const closeTabInternal = async (
     tabId: string,
     payload:
       | {
@@ -1649,132 +1676,136 @@ export default function App() {
           status: 'debt';
           debtNote: string;
         },
-  ) => {
+  ): Promise<boolean> => {
+    if (closingTabIdsRef.current.has(tabId)) return false;
     const tab = openTabs.find((t) => t.id === tabId);
-    if (!tab || tab.items.length === 0) return;
+    if (!tab || tab.items.length === 0) return false;
 
-    const now = new Date();
-    const nowIso = now.toISOString();
-    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
-    const rateSnapshot = settings.bcvRate;
-    const productMap = new Map(products.map((p) => [p.id, p]));
+    closingTabIdsRef.current.add(tabId);
+    try {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+      const rateSnapshot = settings.bcvRate;
+      const productMap = new Map(products.map((p) => [p.id, p]));
 
-    const closedItems = tab.items.map((item) => {
-      const liveProduct = productMap.get(item.productId);
-      const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
-      const unitUsd = liveProduct ? round2(liveProduct.precioUsd + extrasSum) : item.precioUsd;
-      const nombre = liveProduct ? liveProduct.nombre : item.nombre;
-      const subtotalUsd = round2(unitUsd * item.cantidad);
-      const subtotalBs = usdToBs(subtotalUsd, rateSnapshot);
-      const noteSummary = buildItemNoteSummary(item);
-      return {
-        productId: item.productId,
-        nombre,
-        cantidad: item.cantidad,
-        precioUnitarioUsd: unitUsd,
-        subtotalUsd,
-        subtotalBs,
-        ...(noteSummary ? { noteSummary } : {}),
-      };
-    });
+      const closedItems = tab.items.map((item) => {
+        const liveProduct = productMap.get(item.productId);
+        const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
+        const unitUsd = liveProduct ? round2(liveProduct.precioUsd + extrasSum) : item.precioUsd;
+        const nombre = liveProduct ? liveProduct.nombre : item.nombre;
+        const subtotalUsd = round2(unitUsd * item.cantidad);
+        const subtotalBs = usdToBs(subtotalUsd, rateSnapshot);
+        const noteSummary = buildItemNoteSummary(item);
+        return {
+          productId: item.productId,
+          nombre,
+          cantidad: item.cantidad,
+          precioUnitarioUsd: unitUsd,
+          subtotalUsd,
+          subtotalBs,
+          ...(noteSummary ? { noteSummary } : {}),
+        };
+      });
 
-    const deliveryFeeUsd =
-      tab.serviceType === 'delivery' ? round2(Math.max(0, tab.deliveryFeeUsd ?? 0)) : 0;
-    const totalUsd = round2(
-      closedItems.reduce((sum, i) => sum + i.subtotalUsd, 0) + deliveryFeeUsd,
-    );
-    const totalBs = usdToBs(totalUsd, rateSnapshot);
+      const deliveryFeeUsd =
+        tab.serviceType === 'delivery' ? round2(Math.max(0, tab.deliveryFeeUsd ?? 0)) : 0;
+      const totalUsd = round2(
+        closedItems.reduce((sum, i) => sum + i.subtotalUsd, 0) + deliveryFeeUsd,
+      );
+      const totalBs = usdToBs(totalUsd, rateSnapshot);
 
-    const inheritedKind =
-      tab.kind === 'detallado' || normalizeText(tab.nombre).startsWith('detallado')
-        ? ('detallado' as const)
-        : undefined;
+      const inheritedKind =
+        tab.kind === 'detallado' || normalizeText(tab.nombre).startsWith('detallado')
+          ? ('detallado' as const)
+          : undefined;
 
-    const linkedPayments =
-      payload.status === 'paid'
-        ? attachAndPersistReceipts(payload.payments, payload.receiptUploads, {
-            dayKey,
-            tabName: tab.nombre,
-            nowIso,
-          })
-        : [];
+      const { linkedPayments, receipts } =
+        payload.status === 'paid'
+          ? prepareReceipts(payload.payments, payload.receiptUploads, {
+              dayKey,
+              tabName: tab.nombre,
+              nowIso,
+            })
+          : { linkedPayments: [], receipts: [] };
 
-    const closedRecord: ClosedTab =
-      payload.status === 'debt'
-        ? {
-            id: generateId('debt'),
-            nombre: tab.nombre,
-            ...(inheritedKind ? { kind: inheritedKind } : {}),
-            ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
-            ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
-            closedAt: nowIso,
-            dayKey,
-            bcvRateSnapshot: rateSnapshot,
-            status: 'debt',
-            payments: [],
-            tipUsd: 0,
-            tipBs: 0,
-            debtNote: payload.debtNote || undefined,
-            closedByUid: actorUid,
-            closedByName: actorName,
-            totalUsd,
-            totalBs,
-            items: closedItems,
-          }
-        : {
-            id: generateId('sale'),
-            nombre: tab.nombre,
-            ...(inheritedKind ? { kind: inheritedKind } : {}),
-            ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
-            ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
-            closedAt: nowIso,
-            dayKey,
-            bcvRateSnapshot: rateSnapshot,
-            status: 'paid',
-            payments: linkedPayments,
-            tipUsd: round2(payload.tipUsd),
-            tipBs: round2(payload.tipBs),
-            tipChannelId: payload.tipChannelId,
-            closedByUid: actorUid,
-            closedByName: actorName,
-            totalUsd,
-            totalBs,
-            items: closedItems,
-          };
-
-    // Deduct stock ONLY on closing (paid or debt) — including bottle service mixers!
-    const soldQuantities = new Map<string, number>();
-    for (const item of tab.items) {
-      soldQuantities.set(item.productId, (soldQuantities.get(item.productId) ?? 0) + item.cantidad);
-      for (const md of item.mixerDeductions ?? []) {
-        soldQuantities.set(
-          md.productId,
-          (soldQuantities.get(md.productId) ?? 0) + md.qty * item.cantidad,
-        );
-      }
-    }
-
-    const remainingOpenTabs = openTabs.filter((t) => t.id !== tabId);
-    const nextActiveTabId = remainingOpenTabs[0]?.id ?? null;
-    const doneMsg =
-      payload.status === 'debt'
-        ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
-        : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`;
-    const doneTone = payload.status === 'debt' ? 'warn' : 'success';
-
-    if (useCloud) {
-      void closeOpenTabAtomicDoc(closedRecord, tabId)
-        .then(() => {
-          setSelectedTabId(nextActiveTabId);
-          for (const [prodId, sold] of soldQuantities.entries()) {
-            const p = products.find((item) => item.id === prodId);
-            if (p) {
-              void updateProductStockDoc(p.id, Math.max(0, p.stock - sold)).catch(() => undefined);
+      const closedRecord: ClosedTab =
+        payload.status === 'debt'
+          ? {
+              id: generateId('debt'),
+              nombre: tab.nombre,
+              ...(inheritedKind ? { kind: inheritedKind } : {}),
+              ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
+              ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
+              closedAt: nowIso,
+              dayKey,
+              bcvRateSnapshot: rateSnapshot,
+              status: 'debt',
+              payments: [],
+              tipUsd: 0,
+              tipBs: 0,
+              debtNote: payload.debtNote || undefined,
+              closedByUid: actorUid,
+              closedByName: actorName,
+              totalUsd,
+              totalBs,
+              items: closedItems,
             }
+          : {
+              id: generateId('sale'),
+              nombre: tab.nombre,
+              ...(inheritedKind ? { kind: inheritedKind } : {}),
+              ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
+              ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
+              closedAt: nowIso,
+              dayKey,
+              bcvRateSnapshot: rateSnapshot,
+              status: 'paid',
+              payments: linkedPayments,
+              tipUsd: round2(payload.tipUsd),
+              tipBs: round2(payload.tipBs),
+              tipChannelId: payload.tipChannelId,
+              closedByUid: actorUid,
+              closedByName: actorName,
+              totalUsd,
+              totalBs,
+              items: closedItems,
+            };
+
+      // Deduct stock ONLY on closing (paid or debt) — including bottle service mixers!
+      const soldQuantities = new Map<string, number>();
+      for (const item of tab.items) {
+        soldQuantities.set(item.productId, (soldQuantities.get(item.productId) ?? 0) + item.cantidad);
+        for (const md of item.mixerDeductions ?? []) {
+          soldQuantities.set(
+            md.productId,
+            (soldQuantities.get(md.productId) ?? 0) + md.qty * item.cantidad,
+          );
+        }
+      }
+
+      const remainingOpenTabs = openTabs.filter((t) => t.id !== tabId);
+      const nextActiveTabId = remainingOpenTabs[0]?.id ?? null;
+      const doneMsg =
+        payload.status === 'debt'
+          ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
+          : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`;
+      const doneTone = payload.status === 'debt' ? 'warn' : 'success';
+
+      if (useCloud) {
+        try {
+          await closeOpenTabAtomicDoc(closedRecord, tabId, receipts);
+          setSelectedTabId(nextActiveTabId);
+          const txItems = Array.from(soldQuantities.entries()).map(([productId, sold]) => ({
+            productId,
+            sold,
+          }));
+          if (txItems.length > 0) {
+            void decrementProductsStockTx(txItems).catch(() => undefined);
           }
           showToast(doneMsg, doneTone);
-        })
-        .catch((err: unknown) => {
+          return true;
+        } catch (err: unknown) {
           console.error('[Comanda] closeOpenTabAtomicDoc:', err);
           const code =
             err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
@@ -1782,8 +1813,17 @@ export default function App() {
             code ? `No se pudo cerrar la cuenta (${code}).` : 'No se pudo cerrar la cuenta.',
             'danger',
           );
+          return false;
+        }
+      }
+
+      if (receipts.length > 0) {
+        setLocalReceipts((prev) => {
+          const next = { ...prev };
+          for (const r of receipts) next[r.id] = r;
+          return next;
         });
-    } else {
+      }
       setSelectedTabId(nextActiveTabId);
       setLocalState((prev) => ({
         ...prev,
@@ -1797,6 +1837,9 @@ export default function App() {
         activeTabId: nextActiveTabId,
       }));
       showToast(doneMsg, doneTone);
+      return true;
+    } finally {
+      closingTabIdsRef.current.delete(tabId);
     }
   };
 
@@ -1807,7 +1850,7 @@ export default function App() {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => {
+  ): Promise<boolean> =>
     closeTabInternal(tabId, {
       status: 'paid',
       payments,
@@ -1816,11 +1859,9 @@ export default function App() {
       tipChannelId,
       receiptUploads,
     });
-  };
 
-  const handleCloseTabAsDebt = (tabId: string, debtNote: string) => {
+  const handleCloseTabAsDebt = (tabId: string, debtNote: string): Promise<boolean> =>
     closeTabInternal(tabId, { status: 'debt', debtNote });
-  };
 
   // Immediate walk-up sale ("Detallado")
   const handleQuickDetailedSale = async (
@@ -1865,14 +1906,14 @@ export default function App() {
         ? []
         : normalizeBalancedAllocations(payments, totalUsd, totalBs);
 
-    const linkedPayments =
+    const { linkedPayments, receipts } =
       sanitizedPayments.length > 0
-        ? attachAndPersistReceipts(sanitizedPayments, receiptUploads, {
+        ? prepareReceipts(sanitizedPayments, receiptUploads, {
             dayKey,
             tabName: label,
             nowIso,
           })
-        : [];
+        : { linkedPayments: [], receipts: [] };
 
     const closedRecord: ClosedTab = {
       id: generateId('det'),
@@ -1900,12 +1941,14 @@ export default function App() {
 
     if (useCloud) {
       try {
-        await saveClosedTabDoc(closedRecord);
-        for (const [prodId, sold] of soldQty.entries()) {
-          const p = products.find((item) => item.id === prodId);
-          if (p) {
-            void updateProductStockDoc(p.id, Math.max(0, p.stock - sold), sold).catch(() => undefined);
-          }
+        await saveClosedTabDoc(closedRecord, receipts);
+        const txItems = Array.from(soldQty.entries()).map(([productId, sold]) => ({
+          productId,
+          sold,
+          usageDelta: sold,
+        }));
+        if (txItems.length > 0) {
+          void decrementProductsStockTx(txItems).catch(() => undefined);
         }
         showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success');
         return true;
@@ -1921,6 +1964,14 @@ export default function App() {
         );
         return false;
       }
+    }
+
+    if (receipts.length > 0) {
+      setLocalReceipts((prev) => {
+        const next = { ...prev };
+        for (const r of receipts) next[r.id] = r;
+        return next;
+      });
     }
 
     const prevProducts = localState.products;
@@ -1994,67 +2045,90 @@ export default function App() {
   };
 
   // Settle an existing debt
-  const handleSettleDebt = (
+  const handleSettleDebt = async (
     tabId: string,
     payments: PaymentAllocation[],
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => {
+  ): Promise<boolean> => {
+    if (closingTabIdsRef.current.has(tabId)) return false;
     const target = closedTabs.find((t) => t.id === tabId && t.status === 'debt');
-    if (!target) return;
-    const nowIso = new Date().toISOString();
-    const linkedPayments = attachAndPersistReceipts(payments, receiptUploads, {
-      dayKey: target.dayKey,
-      tabName: target.nombre,
-      nowIso,
-    });
-
-    const settled: ClosedTab = {
-      ...target,
-      status: 'paid',
-      payments: linkedPayments,
-      tipUsd: round2(target.tipUsd + tipUsd),
-      tipBs: round2(target.tipBs + tipBs),
-      tipChannelId: tipUsd > 0 ? tipChannelId : target.tipChannelId,
-      settledAt: nowIso,
-    };
-
-    if (useCloud) {
-      void settleClosedTabDebtDoc(tabId, {
-        payments: linkedPayments,
-        tipUsd: settled.tipUsd,
-        tipBs: settled.tipBs,
-        tipChannelId: settled.tipChannelId,
-        settledAt: nowIso,
-      }).catch(() => {
-        showToast('No se pudo liquidar la deuda.', 'danger');
+    if (!target) return false;
+    closingTabIdsRef.current.add(tabId);
+    try {
+      const nowIso = new Date().toISOString();
+      const { linkedPayments, receipts } = prepareReceipts(payments, receiptUploads, {
+        dayKey: target.dayKey,
+        tabName: target.nombre,
+        nowIso,
       });
-    } else {
+
+      const settled: ClosedTab = {
+        ...target,
+        status: 'paid',
+        payments: linkedPayments,
+        tipUsd: round2(target.tipUsd + tipUsd),
+        tipBs: round2(target.tipBs + tipBs),
+        tipChannelId: tipUsd > 0 ? tipChannelId : target.tipChannelId,
+        settledAt: nowIso,
+      };
+
+      if (useCloud) {
+        try {
+          await settleClosedTabDebtDoc(
+            tabId,
+            {
+              payments: linkedPayments,
+              tipUsd: settled.tipUsd,
+              tipBs: settled.tipBs,
+              tipChannelId: settled.tipChannelId,
+              settledAt: nowIso,
+            },
+            receipts,
+          );
+          showToast(`Deuda liquidada: ${target.nombre}.`, 'success');
+          return true;
+        } catch {
+          showToast('No se pudo liquidar la deuda.', 'danger');
+          return false;
+        }
+      }
+
+      if (receipts.length > 0) {
+        setLocalReceipts((prev) => {
+          const next = { ...prev };
+          for (const r of receipts) next[r.id] = r;
+          return next;
+        });
+      }
       setLocalState((prev) => ({
         ...prev,
         updatedAt: nowIso,
         closedTabs: prev.closedTabs.map((t) => (t.id === tabId ? settled : t)),
       }));
+      showToast(`Deuda liquidada: ${target.nombre}.`, 'success');
+      return true;
+    } finally {
+      closingTabIdsRef.current.delete(tabId);
     }
-    showToast(`Deuda liquidada: ${target.nombre}.`, 'success');
   };
 
   // Edit payment channel(s) on an already-paid closed tab (Boss/Admin or local mode)
-  const handleUpdateClosedTabPayments = (
+  const handleUpdateClosedTabPayments = async (
     tabId: string,
     payments: PaymentAllocation[],
     tipUsd: number,
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => {
-    if (!permissions.isAdmin) return;
+  ): Promise<boolean> => {
+    if (!permissions.isAdmin) return false;
     const target = closedTabs.find((t) => t.id === tabId && t.status === 'paid');
-    if (!target) return;
+    if (!target) return false;
     const nowIso = new Date().toISOString();
-    const linkedPayments = attachAndPersistReceipts(payments, receiptUploads, {
+    const { linkedPayments, receipts } = prepareReceipts(payments, receiptUploads, {
       dayKey: target.dayKey,
       tabName: target.nombre,
       nowIso,
@@ -2066,17 +2140,30 @@ export default function App() {
     });
 
     if (useCloud) {
-      void saveClosedTabDoc(updated)
-        .then(() => showToast(`Forma de pago actualizada: ${target.nombre}.`, 'success'))
-        .catch(() => showToast('No se pudo guardar el cambio de pago.', 'danger'));
-    } else {
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: nowIso,
-        closedTabs: prev.closedTabs.map((t) => (t.id === tabId ? updated : t)),
-      }));
-      showToast(`Forma de pago actualizada: ${target.nombre}.`, 'success');
+      try {
+        await saveClosedTabDoc(updated, receipts);
+        showToast(`Forma de pago actualizada: ${target.nombre}.`, 'success');
+        return true;
+      } catch {
+        showToast('No se pudo guardar el cambio de pago.', 'danger');
+        return false;
+      }
     }
+
+    if (receipts.length > 0) {
+      setLocalReceipts((prev) => {
+        const next = { ...prev };
+        for (const r of receipts) next[r.id] = r;
+        return next;
+      });
+    }
+    setLocalState((prev) => ({
+      ...prev,
+      updatedAt: nowIso,
+      closedTabs: prev.closedTabs.map((t) => (t.id === tabId ? updated : t)),
+    }));
+    showToast(`Forma de pago actualizada: ${target.nombre}.`, 'success');
+    return true;
   };
 
   // --- Inventory CRUD (Menu Products + Role-Scoped StockItems + Waste + Internal) ---
@@ -2108,9 +2195,38 @@ export default function App() {
     if (!existing) return;
     const updatedProduct: Product = { ...existing, ...data };
     if (useCloud) {
-      void upsertProductDoc(updatedProduct).catch(() => {
-        showToast('No se pudo actualizar el producto.', 'danger');
-      });
+      void upsertProductDoc(updatedProduct)
+        .then(() => {
+          // Keep open tabs / station queues in sync when a product is renamed or repriced
+          for (const tab of openTabs) {
+            const hasMatch =
+              tab.items.some((i) => i.productId === id) ||
+              Boolean(tab.draftItems?.some((i) => i.productId === id));
+            if (!hasMatch) continue;
+            const syncedTab: OpenTab = {
+              ...tab,
+              updatedAt: now,
+              items: tab.items.map((item) =>
+                item.productId === id
+                  ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
+                  : item,
+              ),
+              ...(tab.draftItems
+                ? {
+                    draftItems: tab.draftItems.map((item) =>
+                      item.productId === id
+                        ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
+                        : item,
+                    ),
+                  }
+                : {}),
+            };
+            void upsertOpenTabDoc(syncedTab).catch(() => undefined);
+          }
+        })
+        .catch(() => {
+          showToast('No se pudo actualizar el producto.', 'danger');
+        });
     } else {
       setLocalState((prev) => ({
         ...prev,
@@ -2157,12 +2273,12 @@ export default function App() {
   const handleAdjustStock = (id: string, delta: number) => {
     const existing = products.find((p) => p.id === id);
     if (!existing) return;
-    const nextStock = Math.max(0, existing.stock + delta);
     if (useCloud) {
-      void updateProductStockDoc(existing.id, nextStock).catch(() => {
+      void adjustProductStockTx(existing.id, delta).catch(() => {
         showToast('No se pudo ajustar el stock.', 'danger');
       });
     } else {
+      const nextStock = Math.max(0, existing.stock + delta);
       const now = new Date().toISOString();
       setLocalState((prev) => ({
         ...prev,
@@ -2509,9 +2625,9 @@ export default function App() {
       const tasks: Array<Promise<unknown>> = [
         saveSettingsDoc(nextState.settings),
         replaceAllMenuProducts(nextState.products),
-        ...nextState.openTabs.map((t) => upsertOpenTabDoc(t)),
-        ...nextState.closedTabs.map((c) => saveClosedTabDoc(c)),
-        ...Object.entries(nextState.cashFundsByDay).map(([k, f]) => saveCashFundDoc(k, f)),
+        replaceCollectionDocs('openTabs', nextState.openTabs),
+        replaceCollectionDocs('closedTabs', nextState.closedTabs),
+        replaceCashFundsDocs(nextState.cashFundsByDay),
       ];
       void Promise.all(tasks)
         .then(() => showToast('Respaldo importado.', 'success'))
@@ -2626,6 +2742,20 @@ export default function App() {
           busy={authBusy}
           onSignInGoogle={handleSignInGoogle}
           onSignOut={handleSignOutClean}
+          onContinueLocal={() => setLocalFallbackMode(true)}
+        />
+      );
+    }
+
+    if (!userProfile && authError) {
+      return (
+        <AuthGateView
+          mode="profile_error"
+          email={firebaseUser.email}
+          error={authError}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOut={handleSignOutClean}
+          onRetryProfile={retryProfile}
           onContinueLocal={() => setLocalFallbackMode(true)}
         />
       );

@@ -1866,6 +1866,32 @@ button:focus-visible {
 }
 
 /* Mixed Payment Split Rows */
+.mixed-split-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+
+.mixed-split-card .mixed-split-row {
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+.mixed-pm-receipt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
 .mixed-split-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

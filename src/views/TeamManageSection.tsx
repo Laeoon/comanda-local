@@ -29,7 +29,8 @@ export function TeamManageSection({
   onTurnOffAllShift,
   onSaveAdminPin,
 }: TeamManageSectionProps) {
-  const [pinDraft, setPinDraft] = useState(adminPin);
+  const [pinDraft, setPinDraft] = useState<string | null>(null);
+  const pinValue = pinDraft ?? adminPin;
 
   const pendingUsers = users.filter((u) => u.status === 'pending');
   const approvedUsers = users
@@ -224,14 +225,17 @@ export function TeamManageSection({
               maxLength={6}
               className="field-input tabular"
               style={{ flex: 1 }}
-              value={pinDraft}
+              value={pinValue}
               onChange={(e) => setPinDraft(e.target.value.replace(/[^0-9]/g, ''))}
               placeholder="Dejar vacío para sin PIN"
             />
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => onSaveAdminPin(pinDraft)}
+              onClick={() => {
+                onSaveAdminPin(pinValue);
+                setPinDraft(null);
+              }}
             >
               Guardar PIN
             </button>

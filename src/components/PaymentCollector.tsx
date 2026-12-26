@@ -36,6 +36,7 @@ interface PaymentCollectorProps {
   totalBs: number;
   bcvRate: number;
   allowDebt?: boolean;
+  busy?: boolean;
   confirmPaidLabel: string;
   onConfirmPaid: (
     payments: PaymentAllocation[],
@@ -53,6 +54,7 @@ export function PaymentCollector({
   totalBs,
   bcvRate,
   allowDebt = false,
+  busy = false,
   confirmPaidLabel,
   onConfirmPaid,
   onConfirmDebt,
@@ -498,14 +500,6 @@ export function PaymentCollector({
               )}
             </div>
           )}
-
-          <input
-            ref={receiptFileRef}
-            type="file"
-            accept="image/*"
-            style={{ display: 'none' }}
-            onChange={handleReceiptFileChange}
-          />
         </div>
       )}
 
@@ -537,38 +531,108 @@ export function PaymentCollector({
               const ch = channelMap.get(id);
               if (!ch) return null;
               const alloc = mixedAllocations.find((a) => a.channelId === id);
+              const isPm = PAGO_MOVIL_CHANNEL_IDS.has(ch.id);
               return (
-                <div key={id} className="mixed-split-row" id={`mix-row-${id}`}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>{ch.label}</div>
-                    <div className="tabular" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                      {ch.nativeCurrency === 'USD'
-                        ? formatBs(alloc?.amountBs ?? 0)
-                        : formatUsd(alloc?.amountUsd ?? 0)}
+                <div key={id} className="mixed-split-card" id={`mix-row-${id}`}>
+                  <div className="mixed-split-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>{ch.label}</div>
+                      <div className="tabular" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                        {ch.nativeCurrency === 'USD'
+                          ? formatBs(alloc?.amountBs ?? 0)
+                          : formatUsd(alloc?.amountUsd ?? 0)}
+                      </div>
+                    </div>
+                    <div className="mixed-split-controls">
+                      <input
+                        id={`mix-input-${id}`}
+                        type="text"
+                        inputMode="decimal"
+                        className="mixed-amount-input"
+                        value={mixedInputs[id] ?? ''}
+                        onChange={(e) =>
+                          setMixedInputs((prev) => ({ ...prev, [id]: e.target.value }))
+                        }
+                        placeholder={ch.nativeCurrency === 'USD' ? '$ 0.00' : '0.00 Bs'}
+                        aria-label={`Monto en ${ch.label}`}
+                      />
+                      <button
+                        type="button"
+                        id={`mix-fill-${id}`}
+                        className="btn btn-xs btn-lagoon"
+                        onClick={() => handleFillRemaining(ch)}
+                      >
+                        Restante
+                      </button>
                     </div>
                   </div>
-                  <div className="mixed-split-controls">
-                    <input
-                      id={`mix-input-${id}`}
-                      type="text"
-                      inputMode="decimal"
-                      className="mixed-amount-input"
-                      value={mixedInputs[id] ?? ''}
-                      onChange={(e) =>
-                        setMixedInputs((prev) => ({ ...prev, [id]: e.target.value }))
-                      }
-                      placeholder={ch.nativeCurrency === 'USD' ? '$ 0.00' : '0.00 Bs'}
-                      aria-label={`Monto en ${ch.label}`}
-                    />
-                    <button
-                      type="button"
-                      id={`mix-fill-${id}`}
-                      className="btn btn-xs btn-lagoon"
-                      onClick={() => handleFillRemaining(ch)}
-                    >
-                      Restante
-                    </button>
-                  </div>
+                  {isPm && (
+                    <div className="mixed-pm-receipt-row">
+                      <input
+                        id={`mix-pm-ref-${ch.id}`}
+                        type="text"
+                        inputMode="numeric"
+                        className="field-input tabular"
+                        style={{ flex: 1, minHeight: 36, fontSize: '0.82rem' }}
+                        maxLength={16}
+                        value={pmReferences[ch.id] ?? ''}
+                        onChange={(e) =>
+                          setPmReferences((prev) => ({
+                            ...prev,
+                            [ch.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Ref. Pago Móvil (opcional)"
+                        aria-label={`Referencia Pago Móvil para ${ch.label}`}
+                      />
+                      <button
+                        type="button"
+                        id={`mix-pm-photo-${ch.id}`}
+                        className={`btn btn-xs ${pmCaptures[ch.id] ? 'btn-lagoon' : 'btn-secondary'}`}
+                        disabled={compressingReceipt}
+                        onClick={() => {
+                          setReceiptTargetChannel(ch.id);
+                          receiptFileRef.current?.click();
+                        }}
+                      >
+                        {compressingReceipt && receiptTargetChannel === ch.id
+                          ? 'Procesando…'
+                          : pmCaptures[ch.id]
+                            ? 'Foto lista'
+                            : 'Capture'}
+                      </button>
+                      {pmCaptures[ch.id] && (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          style={{ color: 'var(--danger-text)' }}
+                          onClick={() =>
+                            setPmCaptures((prev) => {
+                              const next = { ...prev };
+                              delete next[ch.id];
+                              return next;
+                            })
+                          }
+                        >
+                          Quitar
+                        </button>
+                      )}
+                      {pmCaptures[ch.id] && (
+                        <img
+                          src={pmCaptures[ch.id]}
+                          alt={`Comprobante Pago Móvil ${ch.label}`}
+                          style={{
+                            width: '100%',
+                            maxHeight: 120,
+                            objectFit: 'contain',
+                            borderRadius: 8,
+                            border: '1px solid var(--border-subtle)',
+                            background: 'var(--bg-input)',
+                          }}
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -673,6 +737,14 @@ export function PaymentCollector({
         </div>
       )}
 
+      <input
+        ref={receiptFileRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={handleReceiptFileChange}
+      />
+
       {/* Sticky Confirm CTA — always reachable without clipping */}
       <div className="collector-sticky-cta">
         {mode === 'debt' && allowDebt ? (
@@ -680,21 +752,22 @@ export function PaymentCollector({
             type="button"
             id="btn-confirm-debt"
             className="btn btn-lg btn-primary btn-block"
+            disabled={busy}
             onClick={() => onConfirmDebt?.(debtNote.trim())}
           >
             <IconCheck size={20} />
-            <span>Registrar deuda</span>
+            <span>{busy ? 'Guardando…' : 'Registrar deuda'}</span>
           </button>
         ) : (
           <button
             type="button"
             id="btn-confirm-checkout"
             className="btn btn-lg btn-primary btn-block"
-            disabled={mode === 'mixed' && !mixedBalance.isBalanced}
+            disabled={busy || (mode === 'mixed' && !mixedBalance.isBalanced)}
             onClick={handleSubmitPaid}
           >
             <IconCheck size={20} />
-            <span>{confirmPaidLabel}</span>
+            <span>{busy ? 'Guardando…' : confirmPaidLabel}</span>
           </button>
         )}
       </div>

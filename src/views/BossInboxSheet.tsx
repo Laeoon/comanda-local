@@ -51,7 +51,9 @@ export function BossInboxSheet({
   onUpdateStatus,
 }: BossInboxSheetProps) {
   const [tab, setTab] = useState<'inbox' | 'send'>(canViewBossInbox ? 'inbox' : 'send');
-  const [area, setArea] = useState<InboxArea>(defaultArea);
+  const [areaOverride, setAreaOverride] = useState<InboxArea | null>(null);
+  const area = areaOverride ?? defaultArea;
+  const setArea = (next: InboxArea) => setAreaOverride(next);
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
   const [urgency, setUrgency] = useState<'normal' | 'urgente'>('normal');

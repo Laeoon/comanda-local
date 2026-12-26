@@ -69,7 +69,7 @@ interface CajaViewProps {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
   canEditClosedPayment?: boolean;
   onUpdateClosedTabPayments?: (
     tabId: string,
@@ -78,7 +78,7 @@ interface CajaViewProps {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
   onExportBackup: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
   onClearToday: (dayKey: string) => void;
@@ -121,6 +121,7 @@ export function CajaView({
   const [clearSheetOpen, setClearSheetOpen] = useState(false);
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
+  const [settlingBusy, setSettlingBusy] = useState(false);
   const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<PaymentReceipt | null>(null);
   const [loadingReceiptId, setLoadingReceiptId] = useState<string | null>(null);
@@ -1183,17 +1184,26 @@ export function CajaView({
               totalBs={settlingDebtTab.totalBs}
               bcvRate={settlingDebtTab.bcvRateSnapshot}
               allowDebt={false}
+              busy={settlingBusy}
               confirmPaidLabel="Liquidar deuda"
-              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
-                onSettleDebt(
-                  settlingDebtTab.id,
-                  payments,
-                  tipUsd,
-                  tipBs,
-                  tipChannelId,
-                  receiptUploads,
-                );
-                setSettlingDebtTab(null);
+              onConfirmPaid={async (payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+                if (settlingBusy) return;
+                setSettlingBusy(true);
+                try {
+                  const ok = await onSettleDebt(
+                    settlingDebtTab.id,
+                    payments,
+                    tipUsd,
+                    tipBs,
+                    tipChannelId,
+                    receiptUploads,
+                  );
+                  if (ok !== false) {
+                    setSettlingDebtTab(null);
+                  }
+                } finally {
+                  setSettlingBusy(false);
+                }
               }}
             />
           </div>
@@ -1331,8 +1341,8 @@ export function CajaView({
         tab={editingPaymentTab}
         channels={paymentChannels}
         onClose={() => setEditingPaymentTab(null)}
-        onSave={(tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
-          onUpdateClosedTabPayments?.(
+        onSave={async (tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+          const res = await onUpdateClosedTabPayments?.(
             tabId,
             payments,
             tipUsd,
@@ -1340,7 +1350,7 @@ export function CajaView({
             tipChannelId,
             receiptUploads,
           );
-          setEditingPaymentTab(null);
+          return res !== false;
         }}
       />
     </div>

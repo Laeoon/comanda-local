@@ -7,8 +7,11 @@ import {
   getDocs,
   increment,
   onSnapshot,
+  query,
+  runTransaction,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { createDefaultMenuProducts } from '../data/menuCatalog.ts';
@@ -403,6 +406,95 @@ export async function updateProductStockDoc(
   await updateDoc(doc(db, 'products', productId), payload);
 }
 
+/**
+ * Atomically decrements stock (clamped at >= 0) and optionally increments usageCount
+ * inside a Firestore transaction so concurrent checkouts never overwrite each other.
+ */
+export async function decrementProductsStockTx(
+  items: ReadonlyArray<{ productId: string; sold: number; usageDelta?: number }>,
+): Promise<void> {
+  const targets = items.filter((item) => Number.isFinite(item.sold) && item.sold > 0);
+  if (targets.length === 0) return;
+
+  await runTransaction(db, async (tx) => {
+    const snapshots = await Promise.all(
+      targets.map((item) => tx.get(doc(db, 'products', item.productId))),
+    );
+    targets.forEach((item, idx) => {
+      const snap = snapshots[idx];
+      if (!snap.exists()) return;
+      const data = snap.data() as Product;
+      const currentStock = Number.isFinite(data.stock) ? data.stock : 0;
+      const currentUsage = Number.isFinite(data.usageCount) ? Math.floor(data.usageCount) : 0;
+      const nextStock = Math.max(0, Math.floor(currentStock - Math.min(500, item.sold)));
+      const hasUsageDelta =
+        item.usageDelta !== undefined &&
+        Number.isFinite(item.usageDelta) &&
+        Math.min(100, Math.floor(item.usageDelta)) > 0;
+      if (nextStock === currentStock && !hasUsageDelta) return;
+      const payload: Record<string, unknown> = { stock: nextStock };
+      if (hasUsageDelta) {
+        const safeDelta = Math.min(100, Math.floor(item.usageDelta!));
+        payload.usageCount = currentUsage + safeDelta;
+      }
+      tx.update(snap.ref, payload);
+    });
+  });
+}
+
+/**
+ * Atomically applies a relative stock delta (+1 / -1 / etc.) clamped at >= 0.
+ */
+export async function adjustProductStockTx(productId: string, delta: number): Promise<void> {
+  if (!Number.isFinite(delta) || delta === 0) return;
+  const ref = doc(db, 'products', productId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const data = snap.data() as Product;
+    const currentStock = Number.isFinite(data.stock) ? data.stock : 0;
+    const nextStock = Math.max(0, Math.floor(currentStock + delta));
+    tx.update(ref, { stock: nextStock });
+  });
+}
+
+export async function replaceCollectionDocs<T extends { id: string }>(
+  collectionName: string,
+  docs: ReadonlyArray<T>,
+): Promise<void> {
+  const existing = await getDocs(collection(db, collectionName));
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const d of existing.docs) {
+    ops.push((batch) => batch.delete(d.ref));
+  }
+  for (const item of docs) {
+    ops.push((batch) => batch.set(doc(db, collectionName, item.id), stripUndefined(item)));
+  }
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) op(batch);
+    await batch.commit();
+  }
+}
+
+export async function replaceCashFundsDocs(
+  fundsByDay: Record<string, ShiftCashFund>,
+): Promise<void> {
+  const existing = await getDocs(collection(db, 'cashFunds'));
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const d of existing.docs) {
+    ops.push((batch) => batch.delete(d.ref));
+  }
+  for (const [dayKey, fund] of Object.entries(fundsByDay)) {
+    ops.push((batch) => batch.set(doc(db, 'cashFunds', dayKey), stripUndefined(fund)));
+  }
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) op(batch);
+    await batch.commit();
+  }
+}
+
 export async function updateBcvRateDoc(bcvRate: number, bcvUpdatedAt: string): Promise<void> {
   await updateDoc(doc(db, 'settings', 'business'), { bcvRate, bcvUpdatedAt });
 }
@@ -454,8 +546,20 @@ export async function deleteOpenTabDoc(tabId: string): Promise<void> {
   await deleteDoc(doc(db, 'openTabs', tabId));
 }
 
-export async function saveClosedTabDoc(tab: ClosedTab): Promise<void> {
-  await setDoc(doc(db, 'closedTabs', tab.id), stripUndefined(tab));
+export async function saveClosedTabDoc(
+  tab: ClosedTab,
+  receipts: ReadonlyArray<PaymentReceipt> = [],
+): Promise<void> {
+  if (receipts.length === 0) {
+    await setDoc(doc(db, 'closedTabs', tab.id), stripUndefined(tab));
+    return;
+  }
+  const batch = writeBatch(db);
+  for (const receipt of receipts) {
+    batch.set(doc(db, 'paymentReceipts', receipt.id), stripUndefined(receipt));
+  }
+  batch.set(doc(db, 'closedTabs', tab.id), stripUndefined(tab));
+  await batch.commit();
 }
 
 export async function settleClosedTabDebtDoc(
@@ -467,18 +571,26 @@ export async function settleClosedTabDebtDoc(
     tipChannelId?: ClosedTab['tipChannelId'];
     settledAt: string;
   },
+  receipts: ReadonlyArray<PaymentReceipt> = [],
 ): Promise<void> {
-  await updateDoc(
-    doc(db, 'closedTabs', tabId),
-    stripUndefined({
-      status: 'paid',
-      payments: patch.payments,
-      tipUsd: patch.tipUsd,
-      tipBs: patch.tipBs,
-      ...(patch.tipChannelId ? { tipChannelId: patch.tipChannelId } : {}),
-      settledAt: patch.settledAt,
-    }),
-  );
+  const updatePayload = stripUndefined({
+    status: 'paid',
+    payments: patch.payments,
+    tipUsd: patch.tipUsd,
+    tipBs: patch.tipBs,
+    ...(patch.tipChannelId ? { tipChannelId: patch.tipChannelId } : {}),
+    settledAt: patch.settledAt,
+  });
+  if (receipts.length === 0) {
+    await updateDoc(doc(db, 'closedTabs', tabId), updatePayload);
+    return;
+  }
+  const batch = writeBatch(db);
+  for (const receipt of receipts) {
+    batch.set(doc(db, 'paymentReceipts', receipt.id), stripUndefined(receipt));
+  }
+  batch.update(doc(db, 'closedTabs', tabId), updatePayload);
+  await batch.commit();
 }
 
 export async function deleteClosedTabDoc(tabId: string): Promise<void> {
@@ -486,15 +598,17 @@ export async function deleteClosedTabDoc(tabId: string): Promise<void> {
 }
 
 export async function clearClosedTabsByDay(dayKey?: string): Promise<void> {
-  const snap = await getDocs(collection(db, 'closedTabs'));
-  const targets = snap.docs.filter((d) => {
-    const data = d.data() as ClosedTab;
-    return !dayKey || data.dayKey === dayKey;
-  });
-  for (let i = 0; i < targets.length; i += 400) {
+  const tabsSnap = dayKey
+    ? await getDocs(query(collection(db, 'closedTabs'), where('dayKey', '==', dayKey)))
+    : await getDocs(collection(db, 'closedTabs'));
+  const checksSnap = dayKey
+    ? await getDocs(query(collection(db, 'juridicoChecks'), where('dayKey', '==', dayKey)))
+    : await getDocs(collection(db, 'juridicoChecks'));
+  const refs = [...tabsSnap.docs.map((d) => d.ref), ...checksSnap.docs.map((d) => d.ref)];
+  for (let i = 0; i < refs.length; i += 400) {
     const batch = writeBatch(db);
-    for (const d of targets.slice(i, i + 400)) {
-      batch.delete(d.ref);
+    for (const ref of refs.slice(i, i + 400)) {
+      batch.delete(ref);
     }
     await batch.commit();
   }
@@ -542,8 +656,12 @@ export async function updateBossInboxStatusDoc(
 export async function closeOpenTabAtomicDoc(
   closedRecord: ClosedTab,
   openTabId: string,
+  receipts: ReadonlyArray<PaymentReceipt> = [],
 ): Promise<void> {
   const batch = writeBatch(db);
+  for (const receipt of receipts) {
+    batch.set(doc(db, 'paymentReceipts', receipt.id), stripUndefined(receipt));
+  }
   batch.set(doc(db, 'closedTabs', closedRecord.id), stripUndefined(closedRecord));
   batch.delete(doc(db, 'openTabs', openTabId));
   await batch.commit();

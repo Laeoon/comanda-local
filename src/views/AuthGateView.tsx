@@ -25,13 +25,14 @@ function SlowLoadHelp({ onContinueLocal }: { onContinueLocal: () => void }) {
 }
 
 interface AuthGateViewProps {
-  mode: 'signed_out' | 'loading' | 'pending' | 'off_shift' | 'revoked';
+  mode: 'signed_out' | 'loading' | 'pending' | 'off_shift' | 'revoked' | 'profile_error';
   profile?: UserProfile | null;
   email?: string | null;
   error?: string;
   busy?: boolean;
   onSignInGoogle: () => void;
   onSignOut: () => void;
+  onRetryProfile?: () => void;
   onContinueLocal: () => void;
 }
 
@@ -43,6 +44,7 @@ export function AuthGateView({
   busy = false,
   onSignInGoogle,
   onSignOut,
+  onRetryProfile,
   onContinueLocal,
 }: AuthGateViewProps) {
   return (
@@ -99,6 +101,41 @@ export function AuthGateView({
               onClick={onContinueLocal}
             >
               Usar modo individual sin cuenta
+            </button>
+          </div>
+        )}
+
+        {mode === 'profile_error' && (
+          <div className="form-stack">
+            <div className="banner danger" role="alert">
+              <IconAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>
+                <strong>No se pudo verificar tu perfil.</strong>{' '}
+                {error || 'Revisa tu conexión e intenta de nuevo.'}
+              </span>
+            </div>
+            {email && (
+              <div className="card-elevated" style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                <strong>Correo:</strong> {email}
+              </div>
+            )}
+            <button
+              type="button"
+              id="btn-retry-profile"
+              className="btn btn-primary btn-block"
+              onClick={() => onRetryProfile?.()}
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              onClick={onContinueLocal}
+            >
+              Usar modo individual sin cuenta
+            </button>
+            <button type="button" className="btn btn-ghost btn-block" onClick={onSignOut}>
+              Cerrar sesión
             </button>
           </div>
         )}

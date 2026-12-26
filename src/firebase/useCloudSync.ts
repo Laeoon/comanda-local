@@ -67,6 +67,7 @@ export function useCloudSync() {
   const [authError, setAuthError] = useState('');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loadedUid, setLoadedUid] = useState<string | null>(null);
+  const [profileRetryTick, setProfileRetryTick] = useState(0);
   const profileLoading = Boolean(firebaseUser && loadedUid !== firebaseUser.uid);
 
   const [cloud, setCloud] = useState<CloudDataBundle>(EMPTY_CLOUD_BUNDLE);
@@ -131,7 +132,13 @@ export function useCloudSync() {
       active = false;
       unsubProfile?.();
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, profileRetryTick]);
+
+  const retryProfile = () => {
+    setAuthError('');
+    setLoadedUid(null);
+    setProfileRetryTick((n) => n + 1);
+  };
 
   const isAuthorizedInCloud = Boolean(
     firebaseUser &&
@@ -324,5 +331,6 @@ export function useCloudSync() {
     cloud,
     handleSignInGoogle,
     handleSignOut,
+    retryProfile,
   };
 }

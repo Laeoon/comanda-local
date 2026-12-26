@@ -45,7 +45,7 @@ interface MesasViewProps {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
   canEditClosedPayment?: boolean;
   onUpdateClosedTabPayments?: (
     tabId: string,
@@ -54,7 +54,7 @@ interface MesasViewProps {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
 }
 
 type StatusFilter = 'all' | 'open' | 'debt' | 'paid' | 'detailed';
@@ -95,6 +95,7 @@ export function MesasView({
   const [newTabName, setNewTabName] = useState('');
   const [expandedPaidId, setExpandedPaidId] = useState<string | null>(null);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
+  const [settlingBusy, setSettlingBusy] = useState(false);
   const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
 
   const todayKey = currentShiftDayKey;
@@ -703,17 +704,26 @@ export function MesasView({
               totalBs={settlingDebtTab.totalBs}
               bcvRate={settlingDebtTab.bcvRateSnapshot}
               allowDebt={false}
+              busy={settlingBusy}
               confirmPaidLabel="Liquidar deuda"
-              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
-                onSettleDebt(
-                  settlingDebtTab.id,
-                  payments,
-                  tipUsd,
-                  tipBs,
-                  tipChannelId,
-                  receiptUploads,
-                );
-                setSettlingDebtTab(null);
+              onConfirmPaid={async (payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+                if (settlingBusy) return;
+                setSettlingBusy(true);
+                try {
+                  const ok = await onSettleDebt(
+                    settlingDebtTab.id,
+                    payments,
+                    tipUsd,
+                    tipBs,
+                    tipChannelId,
+                    receiptUploads,
+                  );
+                  if (ok !== false) {
+                    setSettlingDebtTab(null);
+                  }
+                } finally {
+                  setSettlingBusy(false);
+                }
               }}
             />
           </div>
@@ -725,8 +735,8 @@ export function MesasView({
         tab={editingPaymentTab}
         channels={paymentChannels}
         onClose={() => setEditingPaymentTab(null)}
-        onSave={(tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
-          onUpdateClosedTabPayments?.(
+        onSave={async (tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+          const res = await onUpdateClosedTabPayments?.(
             tabId,
             payments,
             tipUsd,
@@ -734,7 +744,7 @@ export function MesasView({
             tipChannelId,
             receiptUploads,
           );
-          setEditingPaymentTab(null);
+          return res !== false;
         }}
       />
     </div>

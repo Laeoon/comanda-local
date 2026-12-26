@@ -77,7 +77,7 @@ interface ComandaViewProps {
   onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
   onSplitTabItems: (
     fromTabId: string,
-    moves: ReadonlyArray<{ productId: string; quantity: number }>,
+    moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
     target: { kind: 'existing'; tabId: string } | { kind: 'new'; name: string },
   ) => void;
   onCloseTabPaid: (
@@ -87,8 +87,8 @@ interface ComandaViewProps {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => void;
-  onCloseTabAsDebt: (tabId: string, debtNote: string) => void;
+  ) => Promise<boolean> | boolean | void;
+  onCloseTabAsDebt: (tabId: string, debtNote: string) => Promise<boolean> | boolean | void;
 }
 
 type ModifyingTarget =
@@ -170,9 +170,10 @@ export function ComandaView({
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [splitSheetState, setSplitSheetState] = useState<{
     open: boolean;
-    preselectProductId?: string;
+    preselectLineKey?: string;
   }>({ open: false });
 
   // Lightweight debounce (65ms) for smooth thumb typing
@@ -1078,12 +1079,12 @@ export function ComandaView({
                                 })()}
                                 <button
                                   type="button"
-                                  id={`qty-split-${line.productId}`}
+                                  id={`qty-split-${line.lineKey}`}
                                   className="btn btn-xs btn-ghost"
                                   onClick={() =>
                                     setSplitSheetState({
                                       open: true,
-                                      preselectProductId: line.productId,
+                                      preselectLineKey: line.lineKey,
                                     })
                                   }
                                 >
@@ -1282,11 +1283,11 @@ export function ComandaView({
       >
         {splitSheetState.open && activeTab && confirmedLines.length > 0 && (
           <SplitTabForm
-            key={`${activeTab.id}-${splitSheetState.preselectProductId ?? 'all'}`}
+            key={`${activeTab.id}-${splitSheetState.preselectLineKey ?? 'all'}`}
             lines={confirmedLines}
             otherTabs={otherOpenTabs}
             bcvRate={bcvRate}
-            preselectProductId={splitSheetState.preselectProductId}
+            preselectLineKey={splitSheetState.preselectLineKey}
             onCancel={() => setSplitSheetState({ open: false })}
             onConfirmSplit={(moves, target) => {
               onSplitTabItems(activeTab.id, moves, target);
@@ -1489,21 +1490,38 @@ export function ComandaView({
               totalBs={tabTotalBs}
               bcvRate={bcvRate}
               allowDebt
+              busy={checkoutBusy}
               confirmPaidLabel="Confirmar cobro"
-              onConfirmPaid={(payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
-                onCloseTabPaid(
-                  activeTab.id,
-                  payments,
-                  tipUsd,
-                  tipBs,
-                  tipChannelId,
-                  receiptUploads,
-                );
-                setCheckoutOpen(false);
+              onConfirmPaid={async (payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+                if (checkoutBusy) return;
+                setCheckoutBusy(true);
+                try {
+                  const ok = await onCloseTabPaid(
+                    activeTab.id,
+                    payments,
+                    tipUsd,
+                    tipBs,
+                    tipChannelId,
+                    receiptUploads,
+                  );
+                  if (ok !== false) {
+                    setCheckoutOpen(false);
+                  }
+                } finally {
+                  setCheckoutBusy(false);
+                }
               }}
-              onConfirmDebt={(debtNote) => {
-                onCloseTabAsDebt(activeTab.id, debtNote);
-                setCheckoutOpen(false);
+              onConfirmDebt={async (debtNote) => {
+                if (checkoutBusy) return;
+                setCheckoutBusy(true);
+                try {
+                  const ok = await onCloseTabAsDebt(activeTab.id, debtNote);
+                  if (ok !== false) {
+                    setCheckoutOpen(false);
+                  }
+                } finally {
+                  setCheckoutBusy(false);
+                }
               }}
             />
           </div>
@@ -1545,20 +1563,25 @@ export function ComandaView({
 }
 
 interface SplitLineInfo {
+  lineKey: string;
   productId: string;
   nombre: string;
   cantidad: number;
   unitUsd: number;
+  removed?: string[];
+  extras?: Array<{ label: string }>;
+  mixerLabel?: string;
+  note?: string;
 }
 
 interface SplitTabFormProps {
   lines: ReadonlyArray<SplitLineInfo>;
   otherTabs: OpenTab[];
   bcvRate: number;
-  preselectProductId?: string;
+  preselectLineKey?: string;
   onCancel: () => void;
   onConfirmSplit: (
-    moves: ReadonlyArray<{ productId: string; quantity: number }>,
+    moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
     target: { kind: 'existing'; tabId: string } | { kind: 'new'; name: string },
   ) => void;
 }
@@ -1567,16 +1590,16 @@ function SplitTabForm({
   lines,
   otherTabs,
   bcvRate,
-  preselectProductId,
+  preselectLineKey,
   onCancel,
   onConfirmSplit,
 }: SplitTabFormProps) {
   const [selectedMap, setSelectedMap] = useState<Record<string, number>>(() => {
     const initial: Record<string, number> = {};
-    if (preselectProductId) {
-      const found = lines.find((l) => l.productId === preselectProductId);
+    if (preselectLineKey) {
+      const found = lines.find((l) => l.lineKey === preselectLineKey);
       if (found && found.cantidad > 0) {
-        initial[found.productId] = 1;
+        initial[found.lineKey] = 1;
       }
     }
     return initial;
@@ -1585,21 +1608,21 @@ function SplitTabForm({
   const [destChoice, setDestChoice] = useState<string>(otherTabs[0]?.id ?? '__new__');
   const [newSplitName, setNewSplitName] = useState('Cuenta separada');
 
-  const setItemMoveQty = (productId: string, maxQty: number, next: number) => {
+  const setItemMoveQty = (lineKey: string, maxQty: number, next: number) => {
     const clamped = Math.max(0, Math.min(maxQty, next));
-    setSelectedMap((prev) => ({ ...prev, [productId]: clamped }));
+    setSelectedMap((prev) => ({ ...prev, [lineKey]: clamped }));
   };
 
   const summary = useMemo(() => {
     let units = 0;
     let usd = 0;
-    const moves: Array<{ productId: string; quantity: number }> = [];
+    const moves: Array<{ lineKey: string; quantity: number }> = [];
     for (const line of lines) {
-      const q = selectedMap[line.productId] ?? 0;
+      const q = selectedMap[line.lineKey] ?? 0;
       if (q > 0) {
         units += q;
         usd = round2(usd + round2(line.unitUsd * q));
-        moves.push({ productId: line.productId, quantity: q });
+        moves.push({ lineKey: line.lineKey, quantity: q });
       }
     }
     return { units, usd, bs: usdToBs(usd, bcvRate), moves };
@@ -1611,15 +1634,28 @@ function SplitTabForm({
         <span className="field-label">Elige qué productos y cantidades mover</span>
         <div className="order-lines" style={{ gap: 7 }}>
           {lines.map((line) => {
-            const qty = selectedMap[line.productId] ?? 0;
+            const qty = selectedMap[line.lineKey] ?? 0;
+            const modParts = [
+              line.mixerLabel ? `Con ${line.mixerLabel}` : '',
+              line.removed && line.removed.length > 0 ? `Sin ${line.removed.join(', ')}` : '',
+              line.extras && line.extras.length > 0
+                ? `+ ${line.extras.map((e) => e.label).join(', ')}`
+                : '',
+              line.note ? line.note : '',
+            ].filter(Boolean);
             return (
               <div
-                key={line.productId}
-                id={`split-row-${line.productId}`}
+                key={line.lineKey}
+                id={`split-row-${line.lineKey}`}
                 className={`split-item-row ${qty > 0 ? 'selected' : ''}`}
               >
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontSize: '0.9rem', fontWeight: 700 }}>{line.nombre}</div>
+                  {modParts.length > 0 && (
+                    <div style={{ fontSize: '0.73rem', color: 'var(--accent-strong)', marginTop: 1 }}>
+                      {modParts.join(' · ')}
+                    </div>
+                  )}
                   <div className="tabular" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                     En cuenta: {line.cantidad} · {formatUsd(line.unitUsd)} c/u
                   </div>
@@ -1628,23 +1664,23 @@ function SplitTabForm({
                   <div className="qty-stepper">
                     <button
                       type="button"
-                      id={`split-minus-${line.productId}`}
+                      id={`split-minus-${line.lineKey}`}
                       className="qty-btn"
                       style={{ width: 34, height: 34 }}
-                      onClick={() => setItemMoveQty(line.productId, line.cantidad, qty - 1)}
+                      onClick={() => setItemMoveQty(line.lineKey, line.cantidad, qty - 1)}
                       aria-label={`Restar ${line.nombre} a mover`}
                     >
                       −
                     </button>
-                    <span className="qty-value tabular" id={`split-val-${line.productId}`}>
+                    <span className="qty-value tabular" id={`split-val-${line.lineKey}`}>
                       {qty}
                     </span>
                     <button
                       type="button"
-                      id={`split-plus-${line.productId}`}
+                      id={`split-plus-${line.lineKey}`}
                       className="qty-btn plus"
                       style={{ width: 34, height: 34 }}
-                      onClick={() => setItemMoveQty(line.productId, line.cantidad, qty + 1)}
+                      onClick={() => setItemMoveQty(line.lineKey, line.cantidad, qty + 1)}
                       aria-label={`Sumar ${line.nombre} a mover`}
                     >
                       +
@@ -1652,11 +1688,11 @@ function SplitTabForm({
                   </div>
                   <button
                     type="button"
-                    id={`split-all-${line.productId}`}
+                    id={`split-all-${line.lineKey}`}
                     className="btn btn-xs btn-ghost"
                     onClick={() =>
                       setItemMoveQty(
-                        line.productId,
+                        line.lineKey,
                         line.cantidad,
                         qty === line.cantidad ? 0 : line.cantidad,
                       )

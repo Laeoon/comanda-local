@@ -22,7 +22,7 @@ interface EditClosedPaymentSheetProps {
     tipBs: number,
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
-  ) => void;
+  ) => Promise<boolean> | boolean | void;
 }
 
 type EditMode = 'switch' | 'mixed';
@@ -31,9 +31,10 @@ interface EditClosedPaymentFormProps {
   tab: ClosedTab;
   channels: PaymentChannelConfig[];
   onSave: EditClosedPaymentSheetProps['onSave'];
+  onDone: () => void;
 }
 
-function EditClosedPaymentForm({ tab, channels, onSave }: EditClosedPaymentFormProps) {
+function EditClosedPaymentForm({ tab, channels, onSave, onDone }: EditClosedPaymentFormProps) {
   const selectableChannels = useMemo(() => {
     const enabled = channels.filter((c) => c.enabled);
     const base = enabled.length > 0 ? [...enabled] : [...channels];
@@ -56,6 +57,7 @@ function EditClosedPaymentForm({ tab, channels, onSave }: EditClosedPaymentFormP
   );
 
   const [editMode, setEditMode] = useState<EditMode>('switch');
+  const [submitting, setSubmitting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<PaymentChannelId[]>(() =>
     tab.payments.map((p) => p.channelId),
   );
@@ -85,7 +87,8 @@ function EditClosedPaymentForm({ tab, channels, onSave }: EditClosedPaymentFormP
     setReferences((prev) => prev.map((ref, i) => (i === index ? value : ref)));
   };
 
-  const handleSaveSwitch = () => {
+  const handleSaveSwitch = async () => {
+    if (submitting) return;
     const updatedPayments: PaymentAllocation[] = tab.payments.map((p, idx) => {
       const nextId = selectedIds[idx] ?? p.channelId;
       const chosenChannel = channelMap.get(nextId) ?? channels.find((c) => c.id === nextId);
@@ -108,7 +111,15 @@ function EditClosedPaymentForm({ tab, channels, onSave }: EditClosedPaymentFormP
     });
 
     const nextTipChannel = tab.tipUsd > 0 ? tipChannelId : undefined;
-    onSave(tab.id, updatedPayments, tab.tipUsd, tab.tipBs, nextTipChannel, undefined);
+    setSubmitting(true);
+    try {
+      const result = await onSave(tab.id, updatedPayments, tab.tipUsd, tab.tipBs, nextTipChannel, undefined);
+      if (result !== false) {
+        onDone();
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -279,10 +290,13 @@ function EditClosedPaymentForm({ tab, channels, onSave }: EditClosedPaymentFormP
             type="button"
             id="btn-save-edit-payment"
             className="btn btn-primary btn-block"
-            onClick={handleSaveSwitch}
+            disabled={submitting}
+            onClick={() => {
+              void handleSaveSwitch();
+            }}
           >
             <IconCheck size={18} />
-            <span>Guardar cambio</span>
+            <span>{submitting ? 'Guardando…' : 'Guardar cambio'}</span>
           </button>
         </div>
       ) : (
@@ -293,9 +307,19 @@ function EditClosedPaymentForm({ tab, channels, onSave }: EditClosedPaymentFormP
           totalBs={tab.totalBs}
           bcvRate={tab.bcvRateSnapshot}
           allowDebt={false}
+          busy={submitting}
           confirmPaidLabel="Guardar nuevo cobro"
-          onConfirmPaid={(payments, tipUsd, tipBs, nextTipChannelId, receiptUploads) => {
-            onSave(tab.id, payments, tipUsd, tipBs, nextTipChannelId, receiptUploads);
+          onConfirmPaid={async (payments, tipUsd, tipBs, nextTipChannelId, receiptUploads) => {
+            if (submitting) return;
+            setSubmitting(true);
+            try {
+              const result = await onSave(tab.id, payments, tipUsd, tipBs, nextTipChannelId, receiptUploads);
+              if (result !== false) {
+                onDone();
+              }
+            } finally {
+              setSubmitting(false);
+            }
           }}
         />
       )}
@@ -317,7 +341,13 @@ export function EditClosedPaymentSheet({
       id="edit-closed-payment-sheet"
     >
       {tab && (
-        <EditClosedPaymentForm key={tab.id} tab={tab} channels={channels} onSave={onSave} />
+        <EditClosedPaymentForm
+          key={tab.id}
+          tab={tab}
+          channels={channels}
+          onSave={onSave}
+          onDone={onClose}
+        />
       )}
     </BottomSheet>
   );
