@@ -24,6 +24,8 @@ interface AjustesViewProps {
   onFactoryReset: () => void;
   teamSection?: ReactNode;
   authSection?: ReactNode;
+  sidebarCompact?: boolean;
+  onChangeSidebarCompact?: (compact: boolean) => void;
 }
 
 export function AjustesView({
@@ -38,6 +40,8 @@ export function AjustesView({
   onFactoryReset,
   teamSection,
   authSection,
+  sidebarCompact = false,
+  onChangeSidebarCompact,
 }: AjustesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draftRate, setDraftRate] = useState<string | null>(null);
@@ -241,6 +245,38 @@ export function AjustesView({
                 Claro
               </button>
             </div>
+
+            {onChangeSidebarCompact && (
+              <div className="field-group desktop-only-stack" style={{ marginTop: 4 }}>
+                <span className="field-label">Barra lateral</span>
+                <div className="segmented" role="radiogroup" aria-label="Estilo de barra lateral">
+                  <button
+                    type="button"
+                    role="radio"
+                    id="sidebar-mode-full"
+                    aria-checked={!sidebarCompact}
+                    className={`segmented-btn ${!sidebarCompact ? 'active' : ''}`}
+                    onClick={() => {
+                      if (sidebarCompact) onChangeSidebarCompact(false);
+                    }}
+                  >
+                    Completa
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    id="sidebar-mode-compact"
+                    aria-checked={Boolean(sidebarCompact)}
+                    className={`segmented-btn ${sidebarCompact ? 'active' : ''}`}
+                    onClick={() => {
+                      if (!sidebarCompact) onChangeSidebarCompact(true);
+                    }}
+                  >
+                    Solo íconos
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Corte de turno (jornada nocturna) */}

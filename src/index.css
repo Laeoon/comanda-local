@@ -347,6 +347,11 @@ button:focus-visible {
   gap: 3px;
 }
 
+.sidebar-brand-row,
+.desktop-only-stack {
+  display: none;
+}
+
 .nav-item {
   position: relative;
   min-height: 52px;
@@ -2818,6 +2823,10 @@ button:focus-visible {
     display: flex;
   }
 
+  .desktop-only-stack {
+    display: flex;
+  }
+
   .mobile-only {
     display: none !important;
   }
@@ -2830,6 +2839,11 @@ button:focus-visible {
     max-width: 1480px;
     padding-left: var(--sidebar-w);
     box-shadow: none;
+    transition: padding-left 0.18s ease;
+  }
+
+  .app-shell.sidebar-compact {
+    --sidebar-w: 72px;
   }
 
   .app-header {
@@ -2852,18 +2866,48 @@ button:focus-visible {
     justify-content: flex-start;
     gap: 6px;
     background: var(--bg-surface);
+    transition: width 0.18s ease, max-width 0.18s ease, padding 0.18s ease;
   }
 
-  .bottom-nav::before {
-    content: 'COMANDA LOCAL';
+  .sidebar-brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 6px 12px 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .sidebar-brand-label {
     font-family: var(--font-mono);
     font-size: 0.72rem;
     font-weight: 800;
     letter-spacing: 0.08em;
     color: var(--lagoon-strong);
-    padding: 8px 12px 14px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid var(--border-default);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sidebar-toggle-btn {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .sidebar-toggle-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+    border-color: var(--border-default);
   }
 
   .nav-item {
@@ -2879,6 +2923,46 @@ button:focus-visible {
     position: static;
     margin-left: auto;
     border: none;
+  }
+
+  .app-shell.sidebar-compact .bottom-nav {
+    padding: 14px 10px;
+    align-items: center;
+  }
+
+  .app-shell.sidebar-compact .sidebar-brand-row {
+    width: 100%;
+    justify-content: center;
+    padding: 4px 0 12px;
+  }
+
+  .app-shell.sidebar-compact .sidebar-brand-label {
+    display: none;
+  }
+
+  .app-shell.sidebar-compact .nav-item {
+    width: 48px;
+    height: 48px;
+    min-height: 48px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+
+  .app-shell.sidebar-compact .nav-item .nav-label {
+    display: none;
+  }
+
+  .app-shell.sidebar-compact .nav-badge {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    margin-left: 0;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    font-size: 0.64rem;
+    border: 2px solid var(--bg-surface);
   }
 
   .app-main,

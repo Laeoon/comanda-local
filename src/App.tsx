@@ -8,6 +8,8 @@ import {
   IconCash,
   IconClipboard,
   IconGrid,
+  IconPanelLeftClose,
+  IconPanelLeftOpen,
   IconQueue,
   IconSettings,
 } from './components/Icons';
@@ -130,6 +132,8 @@ interface ToastState {
   undoAction?: () => void;
 }
 
+const SIDEBAR_COMPACT_KEY = 'comanda_local_sidebar_compact_v1';
+
 const ROLE_PREVIEW_OPTIONS: Array<{ id: RolePreviewMode; label: string; desc: string }> = [
   { id: 'actual', label: 'Todos mis permisos', desc: 'Vista completa según tu cuenta' },
   { id: 'mesero', label: 'Mesero', desc: 'Toma rondas, separa cuentas, sin cobrar' },
@@ -228,6 +232,13 @@ export default function App() {
   const [inboxSheetOpen, setInboxSheetOpen] = useState(false);
   const [availabilitySheetOpen, setAvailabilitySheetOpen] = useState(false);
   const [alertsMutedState, setAlertsMutedState] = useState<boolean>(() => isAlertsMuted());
+  const [sidebarCompact, setSidebarCompact] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_COMPACT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [amountVisibility, setAmountVisibility] = useState<AmountVisibilityMode>('hidden');
   const [toast, setToast] = useState<ToastState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -383,6 +394,18 @@ export default function App() {
     setAlertsMuted(next);
     setAlertsMutedState(next);
     showToast(next ? 'Avisos silenciados en este dispositivo.' : 'Sonido y avisos activados.', 'neutral');
+  };
+
+  const handleSetSidebarCompact = (compact: boolean, showFeedback = false) => {
+    setSidebarCompact(compact);
+    try {
+      window.localStorage.setItem(SIDEBAR_COMPACT_KEY, compact ? '1' : '0');
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (showFeedback) {
+      showToast(compact ? 'Barra lateral: solo íconos.' : 'Barra lateral completa.', 'neutral');
+    }
   };
 
   useEffect(() => {
@@ -3093,7 +3116,7 @@ export default function App() {
 
   return (
     <div
-      className={`app-shell ${permissions.canCharge && detailedSheetOpen ? 'has-detailed-drawer' : ''}`}
+      className={`app-shell ${sidebarCompact ? 'sidebar-compact' : ''} ${permissions.canCharge && detailedSheetOpen ? 'has-detailed-drawer' : ''}`}
     >
       {/* Fixed Top Header */}
       <header className="app-header">
@@ -3340,6 +3363,8 @@ export default function App() {
             onFactoryReset={handleFactoryReset}
             teamSection={teamSection}
             authSection={authAccountSection}
+            sidebarCompact={sidebarCompact}
+            onChangeSidebarCompact={(compact) => handleSetSidebarCompact(compact, true)}
           />
         )}
       </main>
@@ -3349,6 +3374,25 @@ export default function App() {
         className={`bottom-nav nav-cols-${allowedNavs.length}`}
         aria-label="Navegación principal"
       >
+        <div className="sidebar-brand-row">
+          <span className="sidebar-brand-label">COMANDA LOCAL</span>
+          <button
+            type="button"
+            id="btn-toggle-sidebar"
+            className="sidebar-toggle-btn"
+            onClick={() => handleSetSidebarCompact(!sidebarCompact)}
+            aria-label={
+              sidebarCompact
+                ? 'Mostrar nombres en la barra lateral'
+                : 'Ocultar nombres y dejar solo íconos'
+            }
+            aria-pressed={sidebarCompact}
+            title={sidebarCompact ? 'Mostrar nombres' : 'Solo íconos'}
+          >
+            {sidebarCompact ? <IconPanelLeftOpen size={17} /> : <IconPanelLeftClose size={17} />}
+          </button>
+        </div>
+
         {allowedNavs.includes('mesas') && (
           <button
             type="button"
@@ -3356,9 +3400,11 @@ export default function App() {
             className={`nav-item ${resolvedNav === 'mesas' ? 'active' : ''}`}
             onClick={() => setActiveNav('mesas')}
             aria-current={resolvedNav === 'mesas' ? 'page' : undefined}
+            aria-label="Mesas"
+            title="Mesas"
           >
             <IconGrid size={20} />
-            <span>Mesas</span>
+            <span className="nav-label">Mesas</span>
             {openTabs.length > 0 && (
               <span
                 className="nav-badge warn tabular"
@@ -3377,9 +3423,11 @@ export default function App() {
             className={`nav-item ${resolvedNav === 'comanda' ? 'active' : ''}`}
             onClick={() => setActiveNav('comanda')}
             aria-current={resolvedNav === 'comanda' ? 'page' : undefined}
+            aria-label="Comanda"
+            title="Comanda"
           >
             <IconClipboard size={20} />
-            <span>Comanda</span>
+            <span className="nav-label">Comanda</span>
           </button>
         )}
 
@@ -3390,9 +3438,11 @@ export default function App() {
             className={`nav-item ${resolvedNav === 'colas' ? 'active' : ''}`}
             onClick={() => setActiveNav('colas')}
             aria-current={resolvedNav === 'colas' ? 'page' : undefined}
+            aria-label="Colas"
+            title="Colas"
           >
             <IconQueue size={20} />
-            <span>Colas</span>
+            <span className="nav-label">Colas</span>
             {pendingQueueCount > 0 && (
               <span
                 className="nav-badge tabular"
@@ -3411,9 +3461,11 @@ export default function App() {
             className={`nav-item ${resolvedNav === 'inventario' ? 'active' : ''}`}
             onClick={() => setActiveNav('inventario')}
             aria-current={resolvedNav === 'inventario' ? 'page' : undefined}
+            aria-label="Stock"
+            title="Stock"
           >
             <IconBox size={20} />
-            <span>Stock</span>
+            <span className="nav-label">Stock</span>
             {lowOrOutStockCount > 0 && (
               <span
                 className={`nav-badge tabular ${outStockCount === 0 ? 'warn' : ''}`}
@@ -3432,9 +3484,11 @@ export default function App() {
             className={`nav-item ${resolvedNav === 'caja' ? 'active' : ''}`}
             onClick={() => setActiveNav('caja')}
             aria-current={resolvedNav === 'caja' ? 'page' : undefined}
+            aria-label="Caja"
+            title="Caja"
           >
             <IconCash size={20} />
-            <span>Caja</span>
+            <span className="nav-label">Caja</span>
             {openDebtCount > 0 && (
               <span
                 className="nav-badge warn tabular"
@@ -3452,9 +3506,11 @@ export default function App() {
           className={`nav-item ${resolvedNav === 'ajustes' ? 'active' : ''}`}
           onClick={() => setActiveNav('ajustes')}
           aria-current={resolvedNav === 'ajustes' ? 'page' : undefined}
+          aria-label="Ajustes"
+          title="Ajustes"
         >
           <IconSettings size={20} />
-          <span>Ajustes</span>
+          <span className="nav-label">Ajustes</span>
         </button>
       </nav>
 
