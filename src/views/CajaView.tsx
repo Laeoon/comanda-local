@@ -17,8 +17,10 @@ import { PaymentCollector, type PendingReceiptUpload } from '../components/Payme
 import { SearchInput } from '../components/SearchInput';
 import {
   computeClosureSummary,
+  computeShiftInsights,
   extractJuridicoPayments,
   formatWhatsAppClosureText,
+  formatWhatsAppInsightsText,
   formatWhatsAppTabText,
   type JuridicoPaymentEntry,
 } from '../data/accounting.ts';
@@ -253,6 +255,8 @@ export function CajaView({
     () => computeClosureSummary(visibleTabs, paymentChannels, activeCashFund),
     [visibleTabs, paymentChannels, activeCashFund],
   );
+
+  const insights = useMemo(() => computeShiftInsights(visibleTabs), [visibleTabs]);
 
   // Display channels with movement by default once there are sales, or let user show all 9
   const effectiveChannelFilter =
@@ -1108,6 +1112,90 @@ export function CajaView({
         </div>
 
         <div className="caja-right-col">
+          {/* Shift Metrics & Top 5 Products — STRICTLY visible ONLY in Completa mode */}
+          {amountVisibility === 'full' && visibleTabs.length > 0 && (
+            <section
+              className="card shift-insights-card"
+              id="caja-shift-insights"
+              aria-label="Métricas del turno"
+            >
+              <div className="section-header" style={{ marginBottom: 10 }}>
+                <h3 className="section-title" style={{ fontSize: '0.94rem' }}>
+                  Métricas del turno
+                </h3>
+                <button
+                  type="button"
+                  id="btn-copy-insights"
+                  className="btn btn-xs btn-secondary"
+                  onClick={async () => {
+                    const ok = await copyPlainText(
+                      formatWhatsAppInsightsText({
+                        businessName,
+                        periodLabel: selectedPeriodLabel,
+                        insights,
+                      }),
+                    );
+                    onNotify(
+                      ok ? 'Métricas copiadas para WhatsApp.' : 'No se pudo copiar.',
+                      ok ? 'success' : 'warn',
+                    );
+                  }}
+                >
+                  <IconCopy size={14} />
+                  <span>Copiar</span>
+                </button>
+              </div>
+
+              <div className="insights-kpi-grid tabular">
+                <div className="insights-kpi-box">
+                  <span className="insights-kpi-label">Ticket prom.</span>
+                  <strong className="insights-kpi-val" style={{ color: 'var(--accent-strong)' }}>
+                    {formatUsd(insights.avgTicketUsd)}
+                  </strong>
+                  <span className="insights-kpi-sub">{formatBs(insights.avgTicketBs)}</span>
+                </div>
+                <div className="insights-kpi-box">
+                  <span className="insights-kpi-label">Unidades</span>
+                  <strong className="insights-kpi-val" style={{ color: 'var(--lagoon-strong)' }}>
+                    {insights.totalUnits} uds
+                  </strong>
+                  <span className="insights-kpi-sub">{insights.totalTickets} cuentas</span>
+                </div>
+                <div className="insights-kpi-box">
+                  <span className="insights-kpi-label">Hora pico</span>
+                  <strong className="insights-kpi-val" style={{ fontSize: '0.84rem' }}>
+                    {insights.peakHourLabel ?? '—'}
+                  </strong>
+                  <span className="insights-kpi-sub">{insights.detailedCount} det.</span>
+                </div>
+              </div>
+
+              {insights.topProducts.length > 0 && (
+                <div className="insights-top-list" aria-label="Top 5 productos">
+                  <div className="insights-top-title">Top productos</div>
+                  {insights.topProducts.map((item, idx) => {
+                    const maxQty = insights.topProducts[0]?.quantity || 1;
+                    const widthPct = Math.max(8, Math.round((item.quantity / maxQty) * 100));
+                    return (
+                      <div key={item.key} className="insights-top-row tabular">
+                        <div className="insights-top-head">
+                          <span className="insights-top-name">
+                            <span className="insights-rank">{idx + 1}.</span>{' '}
+                            <strong>{item.quantity}×</strong> {item.nombre}
+                          </span>
+                          <span className="insights-top-rev">{formatUsd(item.revenueUsd)}</span>
+                        </div>
+                        <div className="insights-bar-track" aria-hidden="true">
+                          <div className="insights-bar-fill" style={{ width: `${widthPct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Collapsible accounting guide for managers */}
           <details className="guide-details" id="caja-accounting-guide">
             <summary className="guide-summary">

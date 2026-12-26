@@ -562,4 +562,159 @@ export function extractJuridicoPayments(
   );
 }
 
+export interface TopProductMetric {
+  key: string;
+  nombre: string;
+  quantity: number;
+  revenueUsd: number;
+  revenueBs: number;
+}
+
+export interface ShiftInsights {
+  totalTickets: number;
+  paidCount: number;
+  debtCount: number;
+  detailedCount: number;
+  totalUnits: number;
+  avgTicketUsd: number;
+  avgTicketBs: number;
+  peakHourLabel: string | null;
+  topProducts: TopProductMetric[];
+}
+
+function formatHourRangeLabel(hour24: number): string {
+  const fmt = (h: number) => {
+    const normalized = ((h % 24) + 24) % 24;
+    if (normalized === 0) return '12:00 AM';
+    if (normalized === 12) return '12:00 PM';
+    return normalized > 12 ? `${normalized - 12}:00 PM` : `${normalized}:00 AM`;
+  };
+  return `${fmt(hour24)} – ${fmt(hour24 + 1)}`;
+}
+
+/**
+ * Computes shift metrics (ticket average, units, peak hour, top 5 products)
+ * intended strictly for Full View (`amountVisibility === 'full'`) inside Caja.
+ */
+export function computeShiftInsights(closedTabs: ReadonlyArray<ClosedTab>): ShiftInsights {
+  if (closedTabs.length === 0) {
+    return {
+      totalTickets: 0,
+      paidCount: 0,
+      debtCount: 0,
+      detailedCount: 0,
+      totalUnits: 0,
+      avgTicketUsd: 0,
+      avgTicketBs: 0,
+      peakHourLabel: null,
+      topProducts: [],
+    };
+  }
+
+  let paidCount = 0;
+  let debtCount = 0;
+  let detailedCount = 0;
+  let totalUnits = 0;
+  let totalUsd = 0;
+  let totalBs = 0;
+
+  const hourBuckets = new Map<number, { count: number; revenueUsd: number }>();
+  const productMap = new Map<string, TopProductMetric>();
+
+  for (const tab of closedTabs) {
+    if (tab.status === 'debt') debtCount += 1;
+    else paidCount += 1;
+    if (tab.kind === 'detallado') detailedCount += 1;
+
+    totalUsd = round2(totalUsd + tab.totalUsd);
+    totalBs = round2(totalBs + tab.totalBs);
+
+    const closedDate = new Date(tab.closedAt);
+    if (!Number.isNaN(closedDate.getTime())) {
+      const h = closedDate.getHours();
+      const prev = hourBuckets.get(h) ?? { count: 0, revenueUsd: 0 };
+      hourBuckets.set(h, {
+        count: prev.count + 1,
+        revenueUsd: round2(prev.revenueUsd + tab.totalUsd),
+      });
+    }
+
+    for (const item of tab.items) {
+      totalUnits += item.cantidad;
+      const key = item.productId || item.nombre.trim().toLowerCase();
+      const prev = productMap.get(key);
+      if (prev) {
+        prev.quantity += item.cantidad;
+        prev.revenueUsd = round2(prev.revenueUsd + item.subtotalUsd);
+        prev.revenueBs = round2(prev.revenueBs + item.subtotalBs);
+      } else {
+        productMap.set(key, {
+          key,
+          nombre: item.nombre,
+          quantity: item.cantidad,
+          revenueUsd: round2(item.subtotalUsd),
+          revenueBs: round2(item.subtotalBs),
+        });
+      }
+    }
+  }
+
+  let peakHour: number | null = null;
+  let peakStats: { count: number; revenueUsd: number } | null = null;
+  for (const [hour, stats] of hourBuckets.entries()) {
+    if (
+      !peakStats ||
+      stats.count > peakStats.count ||
+      (stats.count === peakStats.count && stats.revenueUsd > peakStats.revenueUsd)
+    ) {
+      peakHour = hour;
+      peakStats = stats;
+    }
+  }
+
+  const topProducts = Array.from(productMap.values())
+    .sort((a, b) => b.quantity - a.quantity || b.revenueUsd - a.revenueUsd)
+    .slice(0, 5);
+
+  const totalTickets = closedTabs.length;
+  return {
+    totalTickets,
+    paidCount,
+    debtCount,
+    detailedCount,
+    totalUnits,
+    avgTicketUsd: round2(totalUsd / totalTickets),
+    avgTicketBs: round2(totalBs / totalTickets),
+    peakHourLabel: peakHour === null ? null : formatHourRangeLabel(peakHour),
+    topProducts,
+  };
+}
+
+export function formatWhatsAppInsightsText(params: {
+  businessName: string;
+  periodLabel: string;
+  insights: ShiftInsights;
+}): string {
+  const { businessName, periodLabel, insights } = params;
+  const lines: string[] = [];
+  lines.push(`*MÉTRICAS DEL TURNO — ${businessName}*`);
+  lines.push(`Periodo: ${periodLabel}`);
+  lines.push(`• Cuentas: ${insights.totalTickets} (${insights.detailedCount} detallado)`);
+  lines.push(`• Unidades vendidas: ${insights.totalUnits} uds`);
+  lines.push(
+    `• Ticket promedio: ${formatUsd(insights.avgTicketUsd)} | ${formatBs(insights.avgTicketBs)}`,
+  );
+  if (insights.peakHourLabel) {
+    lines.push(`• Hora pico: ${insights.peakHourLabel}`);
+  }
+  if (insights.topProducts.length > 0) {
+    lines.push('');
+    lines.push('*Top productos:*');
+    insights.topProducts.forEach((p, idx) => {
+      lines.push(`${idx + 1}. ${p.quantity}× ${p.nombre} — ${formatUsd(p.revenueUsd)}`);
+    });
+  }
+  return lines.join('\n');
+}
+
 
