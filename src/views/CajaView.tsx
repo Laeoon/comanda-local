@@ -169,12 +169,15 @@ export function CajaView({
   const [optimisticFund, setOptimisticFund] = useState<{
     dayKey: string;
     fund: ShiftCashFund;
+    baseUsd: number;
+    baseBs: number;
     seq: number;
   } | null>(null);
   const fundTimerRef = useRef<number | null>(null);
   const pendingFundRef = useRef<{ dayKey: string; fund: ShiftCashFund } | null>(null);
   const saveSeqRef = useRef(0);
   const onUpdateFundRef = useRef(onUpdateTodayCashFund);
+  const storedCashFundRef = useRef<ShiftCashFund>(defaultCashFund);
   useEffect(() => {
     onUpdateFundRef.current = onUpdateTodayCashFund;
   }, [onUpdateTodayCashFund]);
@@ -189,7 +192,14 @@ export function CajaView({
       pendingFundRef.current = null;
       const seq = saveSeqRef.current + 1;
       saveSeqRef.current = seq;
-      setOptimisticFund({ dayKey: pending.dayKey, fund: pending.fund, seq });
+      const base = storedCashFundRef.current;
+      setOptimisticFund({
+        dayKey: pending.dayKey,
+        fund: pending.fund,
+        baseUsd: round2(base.usd),
+        baseBs: round2(base.bs),
+        seq,
+      });
       const result = onUpdateFundRef.current(pending.dayKey, pending.fund);
       if (result && typeof (result as Promise<boolean>).then === 'function') {
         void (result as Promise<boolean>).then((ok) => {
@@ -239,22 +249,22 @@ export function CajaView({
         : selectedPeriod;
 
   const storedCashFund = cashFundsByDay[activeDayKey];
-  const activeCashFund =
-    optimisticFund && optimisticFund.dayKey === activeDayKey
-      ? optimisticFund.fund
-      : (storedCashFund ?? defaultCashFund);
-
+  const resolvedStoredFund = storedCashFund ?? defaultCashFund;
   useEffect(() => {
-    if (!optimisticFund || optimisticFund.dayKey !== activeDayKey || !storedCashFund) {
-      return;
-    }
-    if (
-      round2(storedCashFund.usd) === round2(optimisticFund.fund.usd) &&
-      round2(storedCashFund.bs) === round2(optimisticFund.fund.bs)
-    ) {
-      setOptimisticFund(null);
-    }
-  }, [optimisticFund, activeDayKey, storedCashFund]);
+    storedCashFundRef.current = resolvedStoredFund;
+  }, [resolvedStoredFund]);
+
+  const storedChangedSinceOptimistic = Boolean(
+    optimisticFund &&
+      optimisticFund.dayKey === activeDayKey &&
+      storedCashFund &&
+      (round2(storedCashFund.usd) !== optimisticFund.baseUsd ||
+        round2(storedCashFund.bs) !== optimisticFund.baseBs),
+  );
+  const activeCashFund =
+    optimisticFund && optimisticFund.dayKey === activeDayKey && !storedChangedSinceOptimistic
+      ? optimisticFund.fund
+      : resolvedStoredFund;
 
   const fundUsdDisplay = draftFundUsd ?? String(activeCashFund.usd);
   const fundBsDisplay = draftFundBs ?? String(activeCashFund.bs);
