@@ -75,6 +75,7 @@ interface CajaViewProps {
   amountVisibility?: AmountVisibilityMode;
   onChangeAmountVisibility?: (mode: AmountVisibilityMode) => void;
   onOpenAvailability?: () => void;
+  onOpenDetailedSale?: () => void;
   onFetchReceipt?: (receiptId: string) => Promise<PaymentReceipt | null>;
   onLoadAllHistory?: () => Promise<number>;
   onCloseShift?: (dayKey: string, turnOffStaff: boolean) => void;
@@ -122,6 +123,7 @@ export function CajaView({
   amountVisibility = 'hidden',
   onChangeAmountVisibility,
   onOpenAvailability,
+  onOpenDetailedSale,
   onFetchReceipt,
   onLoadAllHistory,
   onCloseShift,
@@ -465,6 +467,16 @@ export function CajaView({
       <div className="section-header" style={{ gap: 10, flexWrap: 'wrap' }}>
         <h2 className="section-title">Caja</h2>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {onOpenDetailedSale && (
+            <button
+              type="button"
+              id="btn-caja-detallado"
+              className="btn btn-lagoon btn-sm"
+              onClick={onOpenDetailedSale}
+            >
+              <span>Detallado</span>
+            </button>
+          )}
           {canToggleProducts && onOpenAvailability && (
             <button
               type="button"

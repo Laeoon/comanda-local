@@ -3059,7 +3059,9 @@ export default function App() {
     ) : undefined;
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell ${permissions.canCharge && detailedSheetOpen ? 'has-detailed-drawer' : ''}`}
+    >
       {/* Fixed Top Header */}
       <header className="app-header">
         <div className="brand-block">
@@ -3273,6 +3275,9 @@ export default function App() {
             amountVisibility={amountVisibility}
             onChangeAmountVisibility={setAmountVisibility}
             onOpenAvailability={() => setAvailabilitySheetOpen(true)}
+            onOpenDetailedSale={
+              permissions.canCharge ? () => setDetailedSheetOpen((v) => !v) : undefined
+            }
             onFetchReceipt={handleFetchReceipt}
             onLoadAllHistory={useCloud ? loadAllClosedTabs : undefined}
             onCloseShift={(dayKey, turnOffStaff) => {
@@ -3429,13 +3434,14 @@ export default function App() {
         onSaveRate={handleSaveBcvRate}
       />
 
-      {/* Quick Detailed Sale Sheet ("Detallado") */}
+      {/* Quick Detailed Sale Lateral Drawer ("Detallado" — non-blocking) */}
       {permissions.canCharge && (
         <DetailedSaleSheet
           open={detailedSheetOpen}
           products={products}
           bcvRate={settings.bcvRate}
           paymentChannels={settings.paymentChannels}
+          onOpen={() => setDetailedSheetOpen(true)}
           onClose={() => setDetailedSheetOpen(false)}
           onConfirmDetailedSale={handleQuickDetailedSale}
         />
