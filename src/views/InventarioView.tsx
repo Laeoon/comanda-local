@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { IconEdit, IconPlus, IconTrash } from '../components/Icons';
 import { SearchInput } from '../components/SearchInput';
@@ -55,6 +55,44 @@ export function InventarioView({
   const [minStockRaw, setMinStockRaw] = useState('5');
   const [formError, setFormError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
+  const stockTimersRef = useRef<Map<string, number>>(new Map());
+  const stockPendingRef = useRef<Map<string, number>>(new Map());
+
+  const flushStockInput = (productId: string) => {
+    const timer = stockTimersRef.current.get(productId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      stockTimersRef.current.delete(productId);
+    }
+    const pendingVal = stockPendingRef.current.get(productId);
+    if (pendingVal !== undefined) {
+      stockPendingRef.current.delete(productId);
+      onSetStock(productId, pendingVal);
+    }
+  };
+
+  useEffect(() => {
+    const timers = stockTimersRef.current;
+    const pendings = stockPendingRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+      for (const [id, val] of pendings.entries()) onSetStock(id, val);
+      pendings.clear();
+    };
+  }, [onSetStock]);
+
+  const scheduleStockSave = (productId: string, val: number) => {
+    stockPendingRef.current.set(productId, val);
+    const prevTimer = stockTimersRef.current.get(productId);
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+    const nextTimer = window.setTimeout(() => {
+      flushStockInput(productId);
+    }, 450);
+    stockTimersRef.current.set(productId, nextTimer);
+  };
 
   const stats = useMemo(() => {
     let outCount = 0;
@@ -329,10 +367,25 @@ export function InventarioView({
                       inputMode="numeric"
                       min={0}
                       className="stock-direct-input tabular"
-                      value={product.stock}
+                      value={stockDrafts[product.id] ?? String(product.stock)}
                       onChange={(e) => {
-                        const val = Number.parseInt(e.target.value, 10);
-                        onSetStock(product.id, Number.isFinite(val) ? Math.max(0, val) : 0);
+                        const raw = e.target.value;
+                        setStockDrafts((prev) => ({ ...prev, [product.id]: raw }));
+                        const val = Number.parseInt(raw, 10);
+                        if (Number.isFinite(val)) {
+                          scheduleStockSave(product.id, Math.max(0, val));
+                        } else if (raw.trim() === '') {
+                          scheduleStockSave(product.id, 0);
+                        }
+                      }}
+                      onBlur={() => {
+                        flushStockInput(product.id);
+                        setStockDrafts((prev) => {
+                          if (!(product.id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[product.id];
+                          return next;
+                        });
                       }}
                       aria-label={`Stock de ${product.nombre}`}
                     />

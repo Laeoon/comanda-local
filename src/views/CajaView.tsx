@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import {
   IconCheck,
@@ -129,6 +129,43 @@ export function CajaView({
   // Independent draft strings for Fondo Caja ($ and Bs never auto-convert into each other)
   const [draftFundUsd, setDraftFundUsd] = useState<string | null>(null);
   const [draftFundBs, setDraftFundBs] = useState<string | null>(null);
+  const fundTimerRef = useRef<number | null>(null);
+  const pendingFundRef = useRef<{ dayKey: string; fund: ShiftCashFund } | null>(null);
+
+  const flushPendingFund = () => {
+    if (fundTimerRef.current !== null) {
+      window.clearTimeout(fundTimerRef.current);
+      fundTimerRef.current = null;
+    }
+    const pending = pendingFundRef.current;
+    if (pending) {
+      pendingFundRef.current = null;
+      onUpdateTodayCashFund(pending.dayKey, pending.fund);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (fundTimerRef.current !== null) {
+        window.clearTimeout(fundTimerRef.current);
+      }
+      const pending = pendingFundRef.current;
+      if (pending) {
+        pendingFundRef.current = null;
+        onUpdateTodayCashFund(pending.dayKey, pending.fund);
+      }
+    };
+  }, [onUpdateTodayCashFund]);
+
+  const scheduleCashFundSave = (dayKey: string, fund: ShiftCashFund) => {
+    pendingFundRef.current = { dayKey, fund };
+    if (fundTimerRef.current !== null) {
+      window.clearTimeout(fundTimerRef.current);
+    }
+    fundTimerRef.current = window.setTimeout(() => {
+      flushPendingFund();
+    }, 450);
+  };
 
   const prevShiftDayKey = useMemo(
     () => getPreviousDayKey(currentShiftDayKey),
@@ -148,6 +185,7 @@ export function CajaView({
   const fundBsDisplay = draftFundBs ?? String(activeCashFund.bs);
 
   const selectPeriod = (next: 'current' | 'all' | string) => {
+    flushPendingFund();
     setSelectedPeriod(next);
     setDraftFundUsd(null);
     setDraftFundBs(null);
@@ -235,32 +273,28 @@ export function CajaView({
   const handleFundUsdChange = (raw: string) => {
     setDraftFundUsd(raw);
     const parsed = parseDecimalInput(raw);
+    const baseBs =
+      pendingFundRef.current && pendingFundRef.current.dayKey === activeDayKey
+        ? pendingFundRef.current.fund.bs
+        : activeCashFund.bs;
     if (Number.isFinite(parsed) && parsed >= 0) {
-      onUpdateTodayCashFund(activeDayKey, {
-        usd: round2(parsed),
-        bs: activeCashFund.bs,
-      });
+      scheduleCashFundSave(activeDayKey, { usd: round2(parsed), bs: baseBs });
     } else if (raw.trim() === '') {
-      onUpdateTodayCashFund(activeDayKey, {
-        usd: 0,
-        bs: activeCashFund.bs,
-      });
+      scheduleCashFundSave(activeDayKey, { usd: 0, bs: baseBs });
     }
   };
 
   const handleFundBsChange = (raw: string) => {
     setDraftFundBs(raw);
     const parsed = parseDecimalInput(raw);
+    const baseUsd =
+      pendingFundRef.current && pendingFundRef.current.dayKey === activeDayKey
+        ? pendingFundRef.current.fund.usd
+        : activeCashFund.usd;
     if (Number.isFinite(parsed) && parsed >= 0) {
-      onUpdateTodayCashFund(activeDayKey, {
-        usd: activeCashFund.usd,
-        bs: round2(parsed),
-      });
+      scheduleCashFundSave(activeDayKey, { usd: baseUsd, bs: round2(parsed) });
     } else if (raw.trim() === '') {
-      onUpdateTodayCashFund(activeDayKey, {
-        usd: activeCashFund.usd,
-        bs: 0,
-      });
+      scheduleCashFundSave(activeDayKey, { usd: baseUsd, bs: 0 });
     }
   };
 
@@ -662,7 +696,10 @@ export function CajaView({
                 disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
                 value={fundUsdDisplay}
                 onChange={(e) => handleFundUsdChange(e.target.value)}
-                onBlur={() => setDraftFundUsd(null)}
+                onBlur={() => {
+                  flushPendingFund();
+                  setDraftFundUsd(null);
+                }}
                 aria-label="Fondo Caja en dólares"
               />
             </label>
@@ -676,7 +713,10 @@ export function CajaView({
                 disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
                 value={fundBsDisplay}
                 onChange={(e) => handleFundBsChange(e.target.value)}
-                onBlur={() => setDraftFundBs(null)}
+                onBlur={() => {
+                  flushPendingFund();
+                  setDraftFundBs(null);
+                }}
                 aria-label="Fondo Caja en bolívares"
               />
             </label>

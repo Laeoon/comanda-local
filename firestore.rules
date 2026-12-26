@@ -338,29 +338,53 @@ service cloud.firestore {
         && isOptionalString(p, 'receiptId', 80);
     }
 
+    function validPaymentAt(payments, idx) {
+      return payments.size() <= idx || isValidPaymentEntry(payments[idx]);
+    }
+
+    function paymentUsdAt(payments, idx) {
+      return payments.size() > idx ? payments[idx].amountUsd : 0;
+    }
+
+    function paymentBsAt(payments, idx) {
+      return payments.size() > idx ? payments[idx].amountBs : 0;
+    }
+
     function hasValidPaidPayments(data) {
       return (data.totalUsd == 0 && data.totalBs == 0 && data.payments.size() == 0)
-        || (data.payments.size() == 1
-          && isValidPaymentEntry(data.payments[0])
-          && data.payments[0].amountUsd >= data.totalUsd - 0.05
-          && data.payments[0].amountBs >= data.totalBs - (data.totalBs * 0.01 + 1))
-        || (data.payments.size() == 2
-          && isValidPaymentEntry(data.payments[0])
-          && isValidPaymentEntry(data.payments[1])
-          && (data.payments[0].amountUsd + data.payments[1].amountUsd) >= data.totalUsd - 0.05
-          && (data.payments[0].amountBs + data.payments[1].amountBs) >= data.totalBs - (data.totalBs * 0.01 + 1))
-        || (data.payments.size() == 3
-          && isValidPaymentEntry(data.payments[0])
-          && isValidPaymentEntry(data.payments[1])
-          && isValidPaymentEntry(data.payments[2])
-          && (data.payments[0].amountUsd + data.payments[1].amountUsd + data.payments[2].amountUsd) >= data.totalUsd - 0.05
-          && (data.payments[0].amountBs + data.payments[1].amountBs + data.payments[2].amountBs) >= data.totalBs - (data.totalBs * 0.01 + 1))
-        || (data.payments.size() >= 4
+        || (data.payments.size() >= 1
           && data.payments.size() <= 9
-          && isValidPaymentEntry(data.payments[0])
-          && isValidPaymentEntry(data.payments[1])
-          && isValidPaymentEntry(data.payments[2])
-          && isValidPaymentEntry(data.payments[3]));
+          && validPaymentAt(data.payments, 0)
+          && validPaymentAt(data.payments, 1)
+          && validPaymentAt(data.payments, 2)
+          && validPaymentAt(data.payments, 3)
+          && validPaymentAt(data.payments, 4)
+          && validPaymentAt(data.payments, 5)
+          && validPaymentAt(data.payments, 6)
+          && validPaymentAt(data.payments, 7)
+          && validPaymentAt(data.payments, 8)
+          && (paymentUsdAt(data.payments, 0) + paymentUsdAt(data.payments, 1) + paymentUsdAt(data.payments, 2)
+            + paymentUsdAt(data.payments, 3) + paymentUsdAt(data.payments, 4) + paymentUsdAt(data.payments, 5)
+            + paymentUsdAt(data.payments, 6) + paymentUsdAt(data.payments, 7) + paymentUsdAt(data.payments, 8))
+            >= data.totalUsd - 0.05
+          && (paymentBsAt(data.payments, 0) + paymentBsAt(data.payments, 1) + paymentBsAt(data.payments, 2)
+            + paymentBsAt(data.payments, 3) + paymentBsAt(data.payments, 4) + paymentBsAt(data.payments, 5)
+            + paymentBsAt(data.payments, 6) + paymentBsAt(data.payments, 7) + paymentBsAt(data.payments, 8))
+            >= data.totalBs - (data.totalBs * 0.01 + 1));
+    }
+
+    function isValidPaymentChannelEntry(ch) {
+      return ch is map
+        && ch.keys().hasAll(['id', 'label', 'nativeCurrency', 'enabled'])
+        && ch.keys().hasOnly(['id', 'label', 'nativeCurrency', 'enabled'])
+        && isValidChannelId(ch.id)
+        && isNonEmptyString(ch.label, 80)
+        && (ch.nativeCurrency == 'USD' || ch.nativeCurrency == 'BS')
+        && ch.enabled is bool;
+    }
+
+    function validChannelAt(channels, idx) {
+      return channels.size() <= idx || isValidPaymentChannelEntry(channels[idx]);
     }
 
     function isValidSettings(data) {
@@ -379,13 +403,26 @@ service cloud.firestore {
         && (data.theme == 'caribe_dark' || data.theme == 'caribe_light')
         && data.paymentChannels is list
         && data.paymentChannels.size() >= 1 && data.paymentChannels.size() <= 20
-        && data.paymentChannels[0] is map
-        && data.paymentChannels[0].keys().hasAll(['id', 'label', 'nativeCurrency', 'enabled'])
-        && data.paymentChannels[0].keys().hasOnly(['id', 'label', 'nativeCurrency', 'enabled'])
-        && isValidChannelId(data.paymentChannels[0].id)
-        && isNonEmptyString(data.paymentChannels[0].label, 80)
-        && (data.paymentChannels[0].nativeCurrency == 'USD' || data.paymentChannels[0].nativeCurrency == 'BS')
-        && data.paymentChannels[0].enabled is bool
+        && validChannelAt(data.paymentChannels, 0)
+        && validChannelAt(data.paymentChannels, 1)
+        && validChannelAt(data.paymentChannels, 2)
+        && validChannelAt(data.paymentChannels, 3)
+        && validChannelAt(data.paymentChannels, 4)
+        && validChannelAt(data.paymentChannels, 5)
+        && validChannelAt(data.paymentChannels, 6)
+        && validChannelAt(data.paymentChannels, 7)
+        && validChannelAt(data.paymentChannels, 8)
+        && validChannelAt(data.paymentChannels, 9)
+        && validChannelAt(data.paymentChannels, 10)
+        && validChannelAt(data.paymentChannels, 11)
+        && validChannelAt(data.paymentChannels, 12)
+        && validChannelAt(data.paymentChannels, 13)
+        && validChannelAt(data.paymentChannels, 14)
+        && validChannelAt(data.paymentChannels, 15)
+        && validChannelAt(data.paymentChannels, 16)
+        && validChannelAt(data.paymentChannels, 17)
+        && validChannelAt(data.paymentChannels, 18)
+        && validChannelAt(data.paymentChannels, 19)
         && isValidDefaultCashFund(data.defaultCashFund)
         && data.shiftCutoffHour is int && data.shiftCutoffHour >= 0 && data.shiftCutoffHour <= 23
         && isOptionalNumberRange(data, 'defaultDeliveryFeeUsd', 0, 1000);

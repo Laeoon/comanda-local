@@ -3,10 +3,13 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
   increment,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   setDoc,
@@ -266,12 +269,93 @@ export function subscribeCollection<T>(
   );
 }
 
+export function subscribeCollectionOrdered<T>(
+  collectionName: string,
+  orderField: string,
+  maxDocs: number,
+  onData: (items: T[]) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  const q = query(collection(db, collectionName), orderBy(orderField, 'desc'), limit(maxDocs));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
+      onData(items);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+/**
+ * Merges two single-field listeners (zero composite index required):
+ * 1) All unpaid debts regardless of age
+ * 2) The most recent `recentLimit` closed tabs
+ */
+export function subscribeClosedTabsBounded(
+  recentLimit: number,
+  onData: (items: ClosedTab[]) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  let debtMap = new Map<string, ClosedTab>();
+  let recentMap = new Map<string, ClosedTab>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, ClosedTab>(recentMap);
+    for (const [id, tab] of debtMap.entries()) {
+      merged.set(id, tab);
+    }
+    const list = Array.from(merged.values()).sort(
+      (a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime(),
+    );
+    onData(list);
+  };
+
+  const unsubDebts = onSnapshot(
+    query(collection(db, 'closedTabs'), where('status', '==', 'debt')),
+    (snap) => {
+      const next = new Map<string, ClosedTab>();
+      for (const d of snap.docs) {
+        next.set(d.id, { ...(d.data() as ClosedTab), id: d.id });
+      }
+      debtMap = next;
+      emitMerged();
+    },
+    (err) => onError?.(err),
+  );
+
+  const unsubRecent = onSnapshot(
+    query(collection(db, 'closedTabs'), orderBy('closedAt', 'desc'), limit(recentLimit)),
+    (snap) => {
+      const next = new Map<string, ClosedTab>();
+      for (const d of snap.docs) {
+        next.set(d.id, { ...(d.data() as ClosedTab), id: d.id });
+      }
+      recentMap = next;
+      emitMerged();
+    },
+    (err) => onError?.(err),
+  );
+
+  return () => {
+    unsubDebts();
+    unsubRecent();
+  };
+}
+
+export async function fetchAllClosedTabsDoc(): Promise<ClosedTab[]> {
+  const snap = await getDocs(query(collection(db, 'closedTabs'), orderBy('closedAt', 'desc')));
+  return snap.docs.map((d) => ({ ...(d.data() as ClosedTab), id: d.id }));
+}
+
 export function subscribeCashFunds(
   onData: (funds: Record<string, ShiftCashFund>) => void,
   onError?: (err: Error) => void,
+  maxDocs = 60,
 ): () => void {
+  const q = query(collection(db, 'cashFunds'), orderBy(documentId(), 'desc'), limit(maxDocs));
   return onSnapshot(
-    collection(db, 'cashFunds'),
+    q,
     (snap) => {
       const out: Record<string, ShiftCashFund> = {};
       for (const d of snap.docs) {
@@ -286,9 +370,11 @@ export function subscribeCashFunds(
 export function subscribeJuridicoChecks(
   onData: (checks: Record<string, JuridicoCheck>) => void,
   onError?: (err: Error) => void,
+  maxDocs = 250,
 ): () => void {
+  const q = query(collection(db, 'juridicoChecks'), orderBy('checkedAt', 'desc'), limit(maxDocs));
   return onSnapshot(
-    collection(db, 'juridicoChecks'),
+    q,
     (snap) => {
       const out: Record<string, JuridicoCheck> = {};
       for (const d of snap.docs) {

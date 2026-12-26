@@ -175,6 +175,34 @@ export function ComandaView({
     open: boolean;
     preselectLineKey?: string;
   }>({ open: false });
+  const [deliveryFeeDraft, setDeliveryFeeDraft] = useState<string | null>(null);
+  const deliveryTimerRef = useRef<number | null>(null);
+  const deliveryPendingRef = useRef<{ tabId: string; fee: number } | null>(null);
+
+  const flushDeliveryFee = () => {
+    if (deliveryTimerRef.current !== null) {
+      window.clearTimeout(deliveryTimerRef.current);
+      deliveryTimerRef.current = null;
+    }
+    const pending = deliveryPendingRef.current;
+    if (pending) {
+      deliveryPendingRef.current = null;
+      onUpdateTabService?.(pending.tabId, 'delivery', pending.fee);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (deliveryTimerRef.current !== null) {
+        window.clearTimeout(deliveryTimerRef.current);
+      }
+      const pending = deliveryPendingRef.current;
+      if (pending) {
+        deliveryPendingRef.current = null;
+        onUpdateTabService?.(pending.tabId, 'delivery', pending.fee);
+      }
+    };
+  }, [onUpdateTabService]);
 
   // Lightweight debounce (65ms) for smooth thumb typing
   useEffect(() => {
@@ -745,14 +773,26 @@ export function ComandaView({
                           inputMode="decimal"
                           className="field-input tabular"
                           style={{ width: 68, minHeight: 32, padding: '0 8px', fontSize: '0.82rem' }}
-                          value={String(activeTab.deliveryFeeUsd ?? defaultDeliveryFeeUsd)}
+                          value={
+                            deliveryFeeDraft ??
+                            String(activeTab.deliveryFeeUsd ?? defaultDeliveryFeeUsd)
+                          }
                           onChange={(e) => {
-                            const val = parseDecimalInput(e.target.value);
-                            onUpdateTabService(
-                              activeTab.id,
-                              'delivery',
-                              Number.isFinite(val) && val >= 0 ? round2(val) : 0,
-                            );
+                            const raw = e.target.value;
+                            setDeliveryFeeDraft(raw);
+                            const val = parseDecimalInput(raw);
+                            const safeFee = Number.isFinite(val) && val >= 0 ? round2(val) : 0;
+                            deliveryPendingRef.current = { tabId: activeTab.id, fee: safeFee };
+                            if (deliveryTimerRef.current !== null) {
+                              window.clearTimeout(deliveryTimerRef.current);
+                            }
+                            deliveryTimerRef.current = window.setTimeout(() => {
+                              flushDeliveryFee();
+                            }, 450);
+                          }}
+                          onBlur={() => {
+                            flushDeliveryFee();
+                            setDeliveryFeeDraft(null);
                           }}
                           aria-label="Costo de delivery en dólares"
                         />

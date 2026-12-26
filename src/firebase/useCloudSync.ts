@@ -17,9 +17,12 @@ import { playSoftChime } from '../utils/sound.ts';
 import { auth, googleProvider } from './config.ts';
 import {
   ensureUserProfile,
+  fetchAllClosedTabsDoc,
   subscribeAdminSecurity,
   subscribeCashFunds,
+  subscribeClosedTabsBounded,
   subscribeCollection,
+  subscribeCollectionOrdered,
   subscribeJuridicoChecks,
   subscribeOwnProfile,
   subscribeSettings,
@@ -221,8 +224,8 @@ export function useCloudSync() {
     );
     if (canReadClosedTabs) {
       unsubs.push(
-        subscribeCollection<ClosedTab>(
-          'closedTabs',
+        subscribeClosedTabsBounded(
+          250,
           (closedTabs) => {
             setCloud((prev) => ({ ...prev, closedTabs }));
           },
@@ -237,6 +240,7 @@ export function useCloudSync() {
             setCloud((prev) => ({ ...prev, cashFundsByDay }));
           },
           onSnapErr('cashFunds'),
+          60,
         ),
       );
       unsubs.push(
@@ -245,12 +249,15 @@ export function useCloudSync() {
             setCloud((prev) => ({ ...prev, juridicoChecks }));
           },
           onSnapErr('juridicoChecks'),
+          250,
         ),
       );
     }
     unsubs.push(
-      subscribeCollection<WasteLog>(
+      subscribeCollectionOrdered<WasteLog>(
         'wasteLogs',
+        'createdAt',
+        150,
         (wasteLogs) => {
           setCloud((prev) => ({ ...prev, wasteLogs }));
         },
@@ -258,8 +265,10 @@ export function useCloudSync() {
       ),
     );
     unsubs.push(
-      subscribeCollection<InternalConsumption>(
+      subscribeCollectionOrdered<InternalConsumption>(
         'internalConsumption',
+        'createdAt',
+        150,
         (internalConsumption) => {
           setCloud((prev) => ({ ...prev, internalConsumption }));
         },
@@ -276,8 +285,10 @@ export function useCloudSync() {
         ),
       );
       unsubs.push(
-        subscribeCollection<BossInboxItem>(
+        subscribeCollectionOrdered<BossInboxItem>(
           'bossInbox',
+          'createdAt',
+          100,
           (bossInbox) => {
             setCloud((prev) => ({ ...prev, bossInbox }));
           },
@@ -320,6 +331,12 @@ export function useCloudSync() {
     await signOut(auth);
   };
 
+  const loadAllClosedTabs = async (): Promise<number> => {
+    const all = await fetchAllClosedTabsDoc();
+    setCloud((prev) => ({ ...prev, closedTabs: all }));
+    return all.length;
+  };
+
   return {
     firebaseUser,
     authLoading,
@@ -332,5 +349,6 @@ export function useCloudSync() {
     handleSignInGoogle,
     handleSignOut,
     retryProfile,
+    loadAllClosedTabs,
   };
 }
