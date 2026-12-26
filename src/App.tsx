@@ -37,6 +37,7 @@ import {
   deleteStockItemDoc,
   fetchPaymentReceiptDoc,
   incrementProductUsageDoc,
+  partialPayOpenTabAtomicDoc,
   replaceAllMenuProducts,
   replaceCashFundsDocs,
   replaceCollectionDocs,
@@ -102,7 +103,12 @@ import {
 } from './utils/format.ts';
 import { isAlertsMuted, setAlertsMuted } from './utils/sound.ts';
 import type { AmountVisibilityMode } from './utils/privacy.ts';
-import { matchesTabItemKey, splitTabItemsByLineKey } from './utils/tabSplit.ts';
+import {
+  buildPartialCheckoutPlan,
+  buildTabItemNoteSummary,
+  matchesTabItemKey,
+  splitTabItemsByLineKey,
+} from './utils/tabSplit.ts';
 import { AjustesView } from './views/AjustesView';
 import { AuthGateView } from './views/AuthGateView';
 import { BossInboxSheet } from './views/BossInboxSheet';
@@ -160,17 +166,7 @@ function hasItemModifiers(item: TabItem): boolean {
   );
 }
 
-function buildItemNoteSummary(item: TabItem): string | undefined {
-  const parts = [
-    item.mixerLabel ? `Con ${item.mixerLabel}` : '',
-    item.removed && item.removed.length > 0 ? `Sin ${item.removed.join(', ')}` : '',
-    item.extras && item.extras.length > 0
-      ? `+ ${item.extras.map((e) => e.label).join(', ')}`
-      : '',
-    item.note ? item.note : '',
-  ].filter(Boolean);
-  return parts.length > 0 ? parts.join(' · ') : undefined;
-}
+const buildItemNoteSummary = buildTabItemNoteSummary;
 
 const matchesItemKey = matchesTabItemKey;
 
@@ -1866,6 +1862,143 @@ export default function App() {
   const handleCloseTabAsDebt = (tabId: string, debtNote: string): Promise<boolean> =>
     closeTabInternal(tabId, { status: 'debt', debtNote });
 
+  // Direct partial checkout ("Pago solo lo mío") without manually splitting the table
+  const handlePartialPayTab = async (
+    tabId: string,
+    moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
+    payerName: string,
+    payments: PaymentAllocation[],
+    tipUsd: number,
+    tipBs: number,
+    tipChannelId?: PaymentChannelId,
+    receiptUploads?: PendingReceiptUpload[],
+  ): Promise<boolean> => {
+    if (closingTabIdsRef.current.has(tabId)) return false;
+    const tab = openTabs.find((t) => t.id === tabId);
+    if (!tab || tab.items.length === 0) return false;
+
+    const rateSnapshot = settings.bcvRate;
+    const plan = buildPartialCheckoutPlan({
+      tab,
+      moves,
+      products,
+      bcvRate: rateSnapshot,
+      payerName,
+    });
+    if (plan.totalMoved === 0) return false;
+
+    closingTabIdsRef.current.add(tabId);
+    try {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+
+      const normalizedPayments =
+        plan.totalUsd === 0 && plan.totalBs === 0
+          ? []
+          : normalizeBalancedAllocations(payments, plan.totalUsd, plan.totalBs);
+
+      const { linkedPayments, receipts } =
+        normalizedPayments.length > 0
+          ? prepareReceipts(normalizedPayments, receiptUploads, {
+              dayKey,
+              tabName: plan.ticketName,
+              nowIso,
+            })
+          : { linkedPayments: [], receipts: [] };
+
+      const inheritedKind =
+        tab.kind === 'detallado' || normalizeText(tab.nombre).startsWith('detallado')
+          ? ('detallado' as const)
+          : undefined;
+
+      const closedRecord: ClosedTab = {
+        id: generateId('sale'),
+        nombre: plan.ticketName,
+        ...(inheritedKind ? { kind: inheritedKind } : {}),
+        ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
+        ...(plan.deliveryFeeUsd > 0 ? { deliveryFeeUsd: plan.deliveryFeeUsd } : {}),
+        closedAt: nowIso,
+        dayKey,
+        bcvRateSnapshot: rateSnapshot,
+        status: 'paid',
+        payments: linkedPayments,
+        tipUsd: round2(tipUsd),
+        tipBs: round2(tipBs),
+        tipChannelId: tipUsd > 0 ? tipChannelId : undefined,
+        closedByUid: actorUid,
+        closedByName: actorName,
+        totalUsd: plan.totalUsd,
+        totalBs: plan.totalBs,
+        items: plan.closedItems,
+      };
+
+      const updatedOpenTab: OpenTab = {
+        ...tab,
+        updatedAt: nowIso,
+        items: plan.nextSourceItems,
+      };
+
+      const remainingOpenTabs = plan.isFullClose
+        ? openTabs.filter((t) => t.id !== tabId)
+        : openTabs.map((t) => (t.id === tabId ? updatedOpenTab : t));
+      const nextActiveTabId = plan.isFullClose ? (remainingOpenTabs[0]?.id ?? null) : tabId;
+      const doneMsg = plan.isFullClose
+        ? `Cobrada ${plan.ticketName}: ${formatUsd(plan.totalUsd)}`
+        : `Cobro parcial: ${plan.ticketName} (${formatUsd(plan.totalUsd)})`;
+
+      if (useCloud) {
+        try {
+          if (plan.isFullClose) {
+            await closeOpenTabAtomicDoc(closedRecord, tabId, receipts);
+            setSelectedTabId(nextActiveTabId);
+          } else {
+            await partialPayOpenTabAtomicDoc(closedRecord, updatedOpenTab, receipts);
+          }
+          if (plan.soldQuantities.length > 0) {
+            void decrementProductsStockTx(plan.soldQuantities).catch(() => undefined);
+          }
+          showToast(doneMsg, 'success');
+          return true;
+        } catch (err: unknown) {
+          console.error('[Comanda] partialPayOpenTab:', err);
+          const code =
+            err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+          showToast(
+            code ? `No se pudo cobrar (${code}).` : 'No se pudo registrar el cobro parcial.',
+            'danger',
+          );
+          return false;
+        }
+      }
+
+      if (receipts.length > 0) {
+        setLocalReceipts((prev) => {
+          const next = { ...prev };
+          for (const r of receipts) next[r.id] = r;
+          return next;
+        });
+      }
+      const soldMap = new Map(plan.soldQuantities.map((s) => [s.productId, s.sold]));
+      setSelectedTabId(nextActiveTabId);
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        products: prev.products.map((p) => {
+          const sold = soldMap.get(p.id);
+          return sold ? { ...p, stock: Math.max(0, p.stock - sold) } : p;
+        }),
+        openTabs: remainingOpenTabs,
+        closedTabs: [closedRecord, ...prev.closedTabs],
+        activeTabId: nextActiveTabId,
+      }));
+      showToast(doneMsg, 'success');
+      return true;
+    } finally {
+      closingTabIdsRef.current.delete(tabId);
+    }
+  };
+
   // Immediate walk-up sale ("Detallado")
   const handleQuickDetailedSale = async (
     items: TabItem[],
@@ -3083,6 +3216,7 @@ export default function App() {
             onSplitTabItems={handleSplitTabItems}
             onCloseTabPaid={handleCloseTabPaid}
             onCloseTabAsDebt={handleCloseTabAsDebt}
+            onPartialPayTab={handlePartialPayTab}
           />
         )}
 

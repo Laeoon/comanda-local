@@ -753,6 +753,20 @@ export async function closeOpenTabAtomicDoc(
   await batch.commit();
 }
 
+export async function partialPayOpenTabAtomicDoc(
+  closedRecord: ClosedTab,
+  updatedOpenTab: OpenTab,
+  receipts: ReadonlyArray<PaymentReceipt> = [],
+): Promise<void> {
+  const batch = writeBatch(db);
+  for (const receipt of receipts) {
+    batch.set(doc(db, 'paymentReceipts', receipt.id), stripUndefined(receipt));
+  }
+  batch.set(doc(db, 'closedTabs', closedRecord.id), stripUndefined(closedRecord));
+  batch.set(doc(db, 'openTabs', updatedOpenTab.id), stripUndefined(updatedOpenTab));
+  await batch.commit();
+}
+
 export async function updateUserProfileDoc(profile: UserProfile): Promise<void> {
   await updateDoc(
     doc(db, 'users', profile.uid),
