@@ -59,6 +59,10 @@ export function InventarioView({
   const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
   const stockTimersRef = useRef<Map<string, number>>(new Map());
   const stockPendingRef = useRef<Map<string, number>>(new Map());
+  const onSetStockRef = useRef(onSetStock);
+  useEffect(() => {
+    onSetStockRef.current = onSetStock;
+  }, [onSetStock]);
 
   const flushStockInput = (productId: string) => {
     const timer = stockTimersRef.current.get(productId);
@@ -69,7 +73,7 @@ export function InventarioView({
     const pendingVal = stockPendingRef.current.get(productId);
     if (pendingVal !== undefined) {
       stockPendingRef.current.delete(productId);
-      onSetStock(productId, pendingVal);
+      onSetStockRef.current(productId, pendingVal);
     }
   };
 
@@ -79,10 +83,10 @@ export function InventarioView({
     return () => {
       for (const timer of timers.values()) window.clearTimeout(timer);
       timers.clear();
-      for (const [id, val] of pendings.entries()) onSetStock(id, val);
+      for (const [id, val] of pendings.entries()) onSetStockRef.current(id, val);
       pendings.clear();
     };
-  }, [onSetStock]);
+  }, []);
 
   const scheduleStockSave = (productId: string, val: number) => {
     stockPendingRef.current.set(productId, val);

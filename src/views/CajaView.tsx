@@ -163,6 +163,10 @@ export function CajaView({
   const [draftFundBs, setDraftFundBs] = useState<string | null>(null);
   const fundTimerRef = useRef<number | null>(null);
   const pendingFundRef = useRef<{ dayKey: string; fund: ShiftCashFund } | null>(null);
+  const onUpdateFundRef = useRef(onUpdateTodayCashFund);
+  useEffect(() => {
+    onUpdateFundRef.current = onUpdateTodayCashFund;
+  }, [onUpdateTodayCashFund]);
 
   const flushPendingFund = () => {
     if (fundTimerRef.current !== null) {
@@ -172,7 +176,7 @@ export function CajaView({
     const pending = pendingFundRef.current;
     if (pending) {
       pendingFundRef.current = null;
-      onUpdateTodayCashFund(pending.dayKey, pending.fund);
+      onUpdateFundRef.current(pending.dayKey, pending.fund);
     }
   };
 
@@ -184,10 +188,10 @@ export function CajaView({
       const pending = pendingFundRef.current;
       if (pending) {
         pendingFundRef.current = null;
-        onUpdateTodayCashFund(pending.dayKey, pending.fund);
+        onUpdateFundRef.current(pending.dayKey, pending.fund);
       }
     };
-  }, [onUpdateTodayCashFund]);
+  }, []);
 
   const scheduleCashFundSave = (dayKey: string, fund: ShiftCashFund) => {
     pendingFundRef.current = { dayKey, fund };
@@ -339,28 +343,36 @@ export function CajaView({
   const handleFundUsdChange = (raw: string) => {
     setDraftFundUsd(raw);
     const parsed = parseDecimalInput(raw);
-    const baseBs =
+    const base =
       pendingFundRef.current && pendingFundRef.current.dayKey === activeDayKey
-        ? pendingFundRef.current.fund.bs
-        : activeCashFund.bs;
+        ? pendingFundRef.current.fund
+        : activeCashFund;
+    const preserveStamp = {
+      ...(base.closedAt ? { closedAt: base.closedAt } : {}),
+      ...(base.closedByName ? { closedByName: base.closedByName } : {}),
+    };
     if (Number.isFinite(parsed) && parsed >= 0) {
-      scheduleCashFundSave(activeDayKey, { usd: round2(parsed), bs: baseBs });
+      scheduleCashFundSave(activeDayKey, { usd: round2(parsed), bs: base.bs, ...preserveStamp });
     } else if (raw.trim() === '') {
-      scheduleCashFundSave(activeDayKey, { usd: 0, bs: baseBs });
+      scheduleCashFundSave(activeDayKey, { usd: 0, bs: base.bs, ...preserveStamp });
     }
   };
 
   const handleFundBsChange = (raw: string) => {
     setDraftFundBs(raw);
     const parsed = parseDecimalInput(raw);
-    const baseUsd =
+    const base =
       pendingFundRef.current && pendingFundRef.current.dayKey === activeDayKey
-        ? pendingFundRef.current.fund.usd
-        : activeCashFund.usd;
+        ? pendingFundRef.current.fund
+        : activeCashFund;
+    const preserveStamp = {
+      ...(base.closedAt ? { closedAt: base.closedAt } : {}),
+      ...(base.closedByName ? { closedByName: base.closedByName } : {}),
+    };
     if (Number.isFinite(parsed) && parsed >= 0) {
-      scheduleCashFundSave(activeDayKey, { usd: baseUsd, bs: round2(parsed) });
+      scheduleCashFundSave(activeDayKey, { usd: base.usd, bs: round2(parsed), ...preserveStamp });
     } else if (raw.trim() === '') {
-      scheduleCashFundSave(activeDayKey, { usd: baseUsd, bs: 0 });
+      scheduleCashFundSave(activeDayKey, { usd: base.usd, bs: 0, ...preserveStamp });
     }
   };
 
@@ -1155,11 +1167,17 @@ export function CajaView({
                     )}
                   </div>
                   <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--accent-strong)' }}>
-                      {formatUsd(debt.totalUsd)}
+                    <div
+                      className={!showDebt ? 'masked-value' : ''}
+                      style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--accent-strong)' }}
+                    >
+                      {displayUsd(debt.totalUsd, showDebt)}
                     </div>
-                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--lagoon-strong)' }}>
-                      {formatBs(debt.totalBs)}
+                    <div
+                      className={!showDebt ? 'masked-value' : ''}
+                      style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--lagoon-strong)' }}
+                    >
+                      {displayBs(debt.totalBs, showDebt)}
                     </div>
                   </div>
                 </div>

@@ -178,6 +178,10 @@ export function ComandaView({
   const [deliveryFeeDraft, setDeliveryFeeDraft] = useState<string | null>(null);
   const deliveryTimerRef = useRef<number | null>(null);
   const deliveryPendingRef = useRef<{ tabId: string; fee: number } | null>(null);
+  const onUpdateTabServiceRef = useRef(onUpdateTabService);
+  useEffect(() => {
+    onUpdateTabServiceRef.current = onUpdateTabService;
+  }, [onUpdateTabService]);
 
   const flushDeliveryFee = () => {
     if (deliveryTimerRef.current !== null) {
@@ -187,7 +191,7 @@ export function ComandaView({
     const pending = deliveryPendingRef.current;
     if (pending) {
       deliveryPendingRef.current = null;
-      onUpdateTabService?.(pending.tabId, 'delivery', pending.fee);
+      onUpdateTabServiceRef.current?.(pending.tabId, 'delivery', pending.fee);
     }
   };
 
@@ -199,10 +203,10 @@ export function ComandaView({
       const pending = deliveryPendingRef.current;
       if (pending) {
         deliveryPendingRef.current = null;
-        onUpdateTabService?.(pending.tabId, 'delivery', pending.fee);
+        onUpdateTabServiceRef.current?.(pending.tabId, 'delivery', pending.fee);
       }
     };
-  }, [onUpdateTabService]);
+  }, []);
 
   // Lightweight debounce (65ms) for smooth thumb typing
   useEffect(() => {
