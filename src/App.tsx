@@ -1719,9 +1719,16 @@ export default function App() {
           ? ('detallado' as const)
           : undefined;
 
-      const { linkedPayments, receipts } =
+      const sanitizedPayments =
         payload.status === 'paid'
-          ? prepareReceipts(payload.payments, payload.receiptUploads, {
+          ? totalUsd === 0 && totalBs === 0
+            ? []
+            : normalizeBalancedAllocations(payload.payments, totalUsd, totalBs)
+          : [];
+
+      const { linkedPayments, receipts } =
+        payload.status === 'paid' && sanitizedPayments.length > 0
+          ? prepareReceipts(sanitizedPayments, payload.receiptUploads, {
               dayKey,
               tabName: tab.nombre,
               nowIso,
@@ -2195,11 +2202,18 @@ export default function App() {
     closingTabIdsRef.current.add(tabId);
     try {
       const nowIso = new Date().toISOString();
-      const { linkedPayments, receipts } = prepareReceipts(payments, receiptUploads, {
-        dayKey: target.dayKey,
-        tabName: target.nombre,
-        nowIso,
-      });
+      const sanitizedPayments =
+        target.totalUsd === 0 && target.totalBs === 0
+          ? []
+          : normalizeBalancedAllocations(payments, target.totalUsd, target.totalBs);
+      const { linkedPayments, receipts } =
+        sanitizedPayments.length > 0
+          ? prepareReceipts(sanitizedPayments, receiptUploads, {
+              dayKey: target.dayKey,
+              tabName: target.nombre,
+              nowIso,
+            })
+          : { linkedPayments: [], receipts: [] };
 
       const settled: ClosedTab = {
         ...target,
@@ -2226,8 +2240,14 @@ export default function App() {
           );
           showToast(`Deuda liquidada: ${target.nombre}.`, 'success');
           return true;
-        } catch {
-          showToast('No se pudo liquidar la deuda.', 'danger');
+        } catch (err: unknown) {
+          console.error('[Comanda] settleClosedTabDebtDoc:', err);
+          const code =
+            err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+          showToast(
+            code ? `No se pudo liquidar la deuda (${code}).` : 'No se pudo liquidar la deuda.',
+            'danger',
+          );
           return false;
         }
       }
@@ -2264,11 +2284,18 @@ export default function App() {
     const target = closedTabs.find((t) => t.id === tabId && t.status === 'paid');
     if (!target) return false;
     const nowIso = new Date().toISOString();
-    const { linkedPayments, receipts } = prepareReceipts(payments, receiptUploads, {
-      dayKey: target.dayKey,
-      tabName: target.nombre,
-      nowIso,
-    });
+    const sanitizedPayments =
+      target.totalUsd === 0 && target.totalBs === 0
+        ? []
+        : normalizeBalancedAllocations(payments, target.totalUsd, target.totalBs);
+    const { linkedPayments, receipts } =
+      sanitizedPayments.length > 0
+        ? prepareReceipts(sanitizedPayments, receiptUploads, {
+            dayKey: target.dayKey,
+            tabName: target.nombre,
+            nowIso,
+          })
+        : { linkedPayments: [], receipts: [] };
     const updated = updateClosedTabPayments(target, linkedPayments, {
       tipUsd,
       tipBs,
@@ -2280,8 +2307,14 @@ export default function App() {
         await saveClosedTabDoc(updated, receipts);
         showToast(`Forma de pago actualizada: ${target.nombre}.`, 'success');
         return true;
-      } catch {
-        showToast('No se pudo guardar el cambio de pago.', 'danger');
+      } catch (err: unknown) {
+        console.error('[Comanda] saveClosedTabDoc (editPayment):', err);
+        const code =
+          err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+        showToast(
+          code ? `No se pudo guardar el cambio de pago (${code}).` : 'No se pudo guardar el cambio de pago.',
+          'danger',
+        );
         return false;
       }
     }

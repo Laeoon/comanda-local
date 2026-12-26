@@ -3,6 +3,7 @@ import {
   buildAllocationFromNativeAmount,
   computeCashChange,
   evaluateMixedPaymentBalance,
+  MAX_MIXED_PAYMENT_CHANNELS,
   normalizeBalancedAllocations,
 } from '../data/accounting.ts';
 import type {
@@ -200,6 +201,7 @@ export function PaymentCollector({
         if (prev.length <= 1) return prev;
         return prev.filter((item) => item !== id);
       }
+      if (prev.length >= MAX_MIXED_PAYMENT_CHANNELS) return prev;
       return [...prev, id];
     });
   };
@@ -222,6 +224,18 @@ export function PaymentCollector({
     if (mode === 'single') {
       if (!resolvedSingleChannel) return;
       const chId = resolvedSingleChannel.id;
+      const safeUsd = round2(totalUsd);
+      const safeBs = round2(totalBs);
+      if (safeUsd === 0 && safeBs === 0) {
+        onConfirmPaid(
+          [],
+          tipComputed.tipUsd,
+          tipComputed.tipBs,
+          tipComputed.tipUsd > 0 ? chId : undefined,
+          undefined,
+        );
+        return;
+      }
       const refClean = PAGO_MOVIL_CHANNEL_IDS.has(chId) ? pmReferences[chId]?.trim() : undefined;
       const captureUrl = PAGO_MOVIL_CHANNEL_IDS.has(chId) ? pmCaptures[chId] : undefined;
       const receiptUploads: PendingReceiptUpload[] = captureUrl
@@ -230,8 +244,8 @@ export function PaymentCollector({
       const singlePayment: PaymentAllocation[] = [
         {
           channelId: chId,
-          amountUsd: round2(totalUsd),
-          amountBs: round2(totalBs),
+          amountUsd: safeUsd,
+          amountBs: safeBs,
           labelSnapshot: resolvedSingleChannel.label,
           ...(refClean ? { reference: refClean } : {}),
         },
@@ -507,16 +521,21 @@ export function PaymentCollector({
       {mode === 'mixed' && (
         <div className="form-stack" style={{ gap: 10 }}>
           <div className="field-group">
-            <span className="field-label">Canales</span>
+            <span className="field-label">
+              Canales (máx. {MAX_MIXED_PAYMENT_CHANNELS})
+            </span>
             <div className="payment-wrap-chips">
               {activeChannels.map((ch) => {
                 const active = mixedIds.includes(ch.id);
+                const limitReached = !active && mixedIds.length >= MAX_MIXED_PAYMENT_CHANNELS;
                 return (
                   <button
                     key={ch.id}
                     type="button"
                     id={`mix-toggle-${ch.id}`}
                     className={`filter-chip ${active ? 'active' : ''}`}
+                    disabled={limitReached}
+                    style={limitReached ? { opacity: 0.45 } : undefined}
                     onClick={() => toggleMixedChannel(ch.id)}
                   >
                     {ch.label}

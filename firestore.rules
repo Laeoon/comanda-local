@@ -11,11 +11,12 @@ rules_version = '2';
 //     createdAt (string, immutable, <= 40), updatedAt (string, <= 40).
 // - users_private/{userId} (PII): uid (string, immutable, == userId),
 //     email (valid email string <= 320), updatedAt (string <= 40).
-// - settings/business (NO secrets): bcvRate (number > 0), bcvUpdatedAt (string <= 40),
+// - settings/business (NO secrets): bcvRate (number > 0, <= 1000000), bcvUpdatedAt (string <= 40),
 //     businessName (string 1..100), theme ('caribe_dark'|'caribe_light'),
-//     paymentChannels (list 1..20), defaultCashFund (map {usd, bs}),
+//     paymentChannels (list 1..9), defaultCashFund (map {usd, bs}),
 //     shiftCutoffHour (int 0..23), defaultDeliveryFeeUsd (optional number 0..1000).
-// - settings/adminSecurity (Boss/Admin read, Owner write): adminPin (string 0..10), updatedAt (string <= 40).
+// - settings/adminSecurity (Boss/Admin read, Owner write): adminPin (string '' or ^[0-9]{4,6}$),
+//     updatedAt (string <= 40).
 //     NOTE: On Spark free tier (no Cloud Functions), adminPin is a shared-device UI lock only.
 // - products/{productId}: id (string == productId, immutable), nombre (string 1..120),
 //     categoria (string 1..60), precioUsd (number 0..100000), stock (number 0..1000000),
@@ -28,7 +29,8 @@ rules_version = '2';
 //     stockMinimo (number 0..100000), available (bool), serviceOnly (optional bool),
 //     updatedAt (string <= 40).
 // - openTabs/{tabId}: id (string == tabId, immutable), nombre (string 1..100),
-//     createdAt (string <= 40, immutable), updatedAt (string <= 40), items (list <= 120),
+//     createdAt (string 1..40, immutable), updatedAt (string 1..40),
+//     items (list <= 120, leading item validated),
 //     optional: kind ('mesa'|'detallado'), serviceType ('local'|'llevar'|'delivery'),
 //     deliveryFeeUsd (number 0..1000), deliveryAddress (string <= 200),
 //     createdByUid (string <= 128, immutable), createdByName (string <= 120, immutable),
@@ -36,26 +38,32 @@ rules_version = '2';
 // - closedTabs/{tabId}: id (string == tabId, immutable), nombre (string 1..100, immutable),
 //     closedAt (string <= 40, immutable), dayKey (YYYY-MM-DD, immutable),
 //     bcvRateSnapshot (number > 0, immutable), status ('paid'|'debt'),
-//     payments (list <= 12), tipUsd (number 0..100000), tipBs (number 0..100000000),
+//     payments (list <= 3), tipUsd (number 0..100000), tipBs (number 0..100000000),
 //     totalUsd (number 0..1000000, immutable), totalBs (number 0..1000000000, immutable),
 //     items (list <= 120, immutable), optional: kind, serviceType, deliveryFeeUsd,
-//     tipChannelId (string <= 40), debtNote (string <= 300), settledAt (string <= 40),
+//     tipChannelId (string <= 40), debtNote (string <= 300),
+//     settledAt (string <= 40; >= 1 required on debt -> paid),
 //     closedByUid (string <= 128), closedByName (string <= 120).
 // - paymentReceipts/{receiptId}: id (string == receiptId, immutable), dayKey (YYYY-MM-DD),
 //     tabName (string 1..100), channelId (string <= 40), channelLabel (string 1..80),
-//     amountBs (number >= 0), amountUsd (number >= 0), reference (optional string <= 60),
+//     amountBs (number 0..1000000000), amountUsd (number 0..1000000, amountUsd > 0 || amountBs > 0),
+//     reference (optional string <= 60),
 //     dataUrl (raster image base64 data URI <= 260000), uploadedByUid (string == auth.uid),
 //     uploadedByName (string 1..120), createdAt (string <= 40).
 // - cashFunds/{dayKey}: keyed by dayKey (YYYY-MM-DD), usd (number 0..1000000),
 //     bs (number 0..1000000000), closedAt (optional string <= 40), closedByName (optional string <= 120).
+// - juridicoChecks/{checkId}: id (string 1..100 == checkId, immutable), tabId (string 1..80, immutable),
+//     dayKey (YYYY-MM-DD, immutable), channelId ('vzla_juridico'|'bancamiga_juridico', immutable),
+//     checked (bool), checkedAt (string <= 40), checkedByUid (string == auth.uid),
+//     checkedByName (string 1..120).
 // - wasteLogs/{logId}: id (string == logId), dayKey (YYYY-MM-DD),
 //     area ('barra'|'cocina'|'empaques'), source ('cuenta'|'interno'),
-//     tabName (optional string <= 100), itemName (string 1..120), quantity (number > 0),
+//     tabName (optional string <= 100), itemName (string 1..120), quantity (number > 0, <= 10000),
 //     unit (string 1..30), reason (string 1..120), note (optional string <= 300),
 //     valueUsd (number 0..100000), reportedByUid (string == auth.uid),
 //     reportedByName (string 1..120), createdAt (string <= 40).
 // - internalConsumption/{recordId}: id (string == recordId), dayKey (YYYY-MM-DD),
-//     category ('jefe'|'personal'|'cortesia'), itemName (string 1..120), quantity (number > 0),
+//     category ('jefe'|'personal'|'cortesia'), itemName (string 1..120), quantity (number > 0, <= 10000),
 //     note (optional string <= 300), valueUsd (number 0..100000),
 //     recordedByUid (string == auth.uid), recordedByName (string 1..120),
 //     createdAt (string <= 40).
@@ -82,7 +90,7 @@ rules_version = '2';
 // - products/{productId}: get/list: active staff; create/delete: Boss/Admin;
 //     update: Boss/Admin (full), Cocinero (available/stock on cocina, no deleteField on available),
 //     Bartender (available/stock on barra/otro, no deleteField on available),
-//     CajaFull (available bool only), Charger (decrement stock <= 500/write, usageCount int delta <= 100),
+//     CajaFull (available bool only), Charger (decrement stock <= 500/write, usageCount int delta 0..100),
 //     other active staff (usageCount int delta 1..100 only).
 // - stockItems/{itemId}: get/list: active staff; create/update/delete: Boss/Admin or matching station role.
 // - openTabs/{tabId}: get/list: active staff; create/delete: active Mesero/Charger/Boss/Admin;
@@ -90,13 +98,17 @@ rules_version = '2';
 //     or Kitchen/Bar (items/updatedAt only — Spark-tier insider-trust trade-off without per-item subcollections/Cloud Functions).
 // - closedTabs/{tabId}: get/list: active Mesero/Charger/Boss/Admin;
 //     create: active Charger (closedByUid == auth.uid, or Boss/Admin);
-//     paid requires full payment coverage across all 1..9 entries (or totalUsd == 0 && totalBs == 0 && payments == []);
+//     paid requires balanced payment coverage within rounding tolerance across all 1..3 entries
+//     (or totalUsd == 0 && totalBs == 0 && payments == []);
 //     non-Boss/Admin paid forbids settledAt/debtNote; debt forbids payments/tips/tipChannelId/settledAt;
 //     update: active Charger (debt -> paid allowlisted settlement with non-decreasing tips, settledAt & full valid payments)
-//     or Boss/Admin (immutable id/nombre/closedAt/dayKey/bcvRateSnapshot/totalUsd/totalBs/items/closedByUid/closedByName + consistent status/payments/tips);
+//     or Boss/Admin (allowlist status/payments/tipUsd/tipBs/tipChannelId/debtNote/settledAt — keeps
+//     id/nombre/kind/serviceType/deliveryFeeUsd/closedAt/dayKey/bcvRateSnapshot/totalUsd/totalBs/items/closedByUid/closedByName immutable);
 //     delete: Boss/Admin ONLY.
-//     NOTE: Spark-tier Firestore rules cannot iterate variable-length lists up to 120 items; leading item checks + all 9 payment entries are validated.
-// - paymentReceipts/{receiptId}: get: Boss/Admin, CajaFull, or uploader; list: Boss/Admin or CajaFull;
+//     NOTE: Spark-tier Firestore rules cannot iterate variable-length lists up to 120 items;
+//     leading item checks (including totalUsd >= items[0].subtotalUsd - 0.01) + all payment entries (up to 3) are validated.
+//     On Spark free tier without Cloud Functions, bcvRateSnapshot and multi-item totals beyond items[0] rely on trusted-staff insider scope.
+// - paymentReceipts/{receiptId}: get: Boss/Admin, active CajaFull, or uploader; list: Boss/Admin or active CajaFull;
 //     create: active Charger (uploadedByUid == auth.uid, raster base64 image); update: denied; delete: Boss/Admin.
 // - cashFunds/{dayKey}: get/list: Boss/Admin or active CajaFull;
 //     create/update: Boss/Admin (full) or active CajaFull (only when closedAt and closedByName are absent); delete: Boss/Admin.
@@ -121,13 +133,18 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isBootstrappedOwnerToken() {
+      let e = request.auth.token.get('email', '');
+      return e is string
+        && e.lower() == 'leonardoangulo2977@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
     }
 
     function isBootstrappedOwner() {
-      return isAuthenticated()
-        && request.auth.token.get('email', '').lower() == 'leonardoangulo2977@gmail.com'
-        && request.auth.token.get('email_verified', false) == true;
+      return request.auth != null && isBootstrappedOwnerToken();
     }
 
     function userDocPath(uid) {
@@ -135,69 +152,131 @@ service cloud.firestore {
     }
 
     function callerHasProfile() {
-      return isAuthenticated() && exists(userDocPath(request.auth.uid));
+      return request.auth != null && exists(userDocPath(request.auth.uid));
     }
 
     function callerProfile() {
       return get(userDocPath(request.auth.uid)).data;
     }
 
+    function profileIsBossOrAdmin(p) {
+      return p.status == 'approved' && (p.isOwner == true || p.isAdmin == true);
+    }
+
+    function profileIsActiveStaff(p) {
+      return p.status == 'approved'
+        && (p.onShift == true || p.isOwner == true || p.isAdmin == true);
+    }
+
+    function profileIsActiveStation(p, station) {
+      return profileIsBossOrAdmin(p)
+        || (p.status == 'approved' && p.onShift == true && p.stations[station] == true);
+    }
+
+    function profileIsActiveCharger(p) {
+      return p.status == 'approved'
+        && (p.isOwner == true
+          || p.isAdmin == true
+          || (p.onShift == true
+            && (p.stations.cajeroSoft == true || p.stations.cajeroFull == true)));
+    }
+
+    function profileIsActiveMeseroOrCharger(p) {
+      return p.status == 'approved'
+        && (p.isOwner == true
+          || p.isAdmin == true
+          || (p.onShift == true
+            && (p.stations.mesero == true
+              || p.stations.cajeroSoft == true
+              || p.stations.cajeroFull == true)));
+    }
+
+    function profileIsActiveKitchenOrBar(p) {
+      return p.status == 'approved'
+        && (p.isOwner == true
+          || p.isAdmin == true
+          || (p.onShift == true
+            && (p.stations.cocinero == true || p.stations.bartender == true)));
+    }
+
+    function profileCanManageStockArea(p, area) {
+      return profileIsBossOrAdmin(p)
+        || (p.status == 'approved'
+          && p.onShift == true
+          && ((area == 'cocina' && p.stations.cocinero == true)
+            || (area == 'botellas' && p.stations.bartender == true)
+            || (area == 'empaques'
+              && (p.stations.cocinero == true || p.stations.bartender == true))));
+    }
+
     function isBossOrAdmin() {
-      return isBootstrappedOwner()
-        || (callerHasProfile()
-          && callerProfile().status == 'approved'
-          && (callerProfile().isOwner == true || callerProfile().isAdmin == true));
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsBossOrAdmin(callerProfile())));
     }
 
     function isActiveStaff() {
-      return isBootstrappedOwner()
-        || (callerHasProfile()
-          && callerProfile().status == 'approved'
-          && (callerProfile().onShift == true
-            || callerProfile().isOwner == true
-            || callerProfile().isAdmin == true));
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveStaff(callerProfile())));
     }
 
     function isActiveMesero() {
-      return isBossOrAdmin()
-        || (isActiveStaff() && callerProfile().stations.mesero == true);
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveStation(callerProfile(), 'mesero')));
     }
 
     function isActiveBartender() {
-      return isBossOrAdmin()
-        || (isActiveStaff() && callerProfile().stations.bartender == true);
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveStation(callerProfile(), 'bartender')));
     }
 
     function isActiveCocinero() {
-      return isBossOrAdmin()
-        || (isActiveStaff() && callerProfile().stations.cocinero == true);
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveStation(callerProfile(), 'cocinero')));
     }
 
     function isActiveCharger() {
-      return isBossOrAdmin()
-        || (isActiveStaff()
-          && (callerProfile().stations.cajeroSoft == true
-            || callerProfile().stations.cajeroFull == true));
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveCharger(callerProfile())));
     }
 
     function isActiveCajaFull() {
-      return isBossOrAdmin()
-        || (isActiveStaff() && callerProfile().stations.cajeroFull == true);
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveStation(callerProfile(), 'cajeroFull')));
     }
 
     function isActiveKitchenOrBar() {
-      return isActiveCocinero() || isActiveBartender();
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveKitchenOrBar(callerProfile())));
     }
 
     function isActiveMeseroOrCharger() {
-      return isActiveMesero() || isActiveCharger();
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileIsActiveMeseroOrCharger(callerProfile())));
     }
 
     function canManageStockArea(area) {
-      return isBossOrAdmin()
-        || (area == 'cocina' && isActiveCocinero())
-        || (area == 'botellas' && isActiveBartender())
-        || (area == 'empaques' && isActiveKitchenOrBar());
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && profileCanManageStockArea(callerProfile(), area)));
     }
 
     // --- Field & Validation Helpers ---
@@ -293,12 +372,16 @@ service cloud.firestore {
         && isNonEmptyString(data.updatedAt, 40);
     }
 
-    function isValidDefaultCashFund(f) {
-      return f is map
-        && f.keys().hasAll(['usd', 'bs'])
-        && f.keys().hasOnly(['usd', 'bs'])
+    function isValidDefaultCashFundMap(f) {
+      let k = f.keys();
+      return k.size() == 2
+        && k.hasOnly(['usd', 'bs'])
         && f.usd is number && f.usd >= 0 && f.usd <= 1000000
         && f.bs is number && f.bs >= 0 && f.bs <= 1000000000;
+    }
+
+    function isValidDefaultCashFund(f) {
+      return f is map && isValidDefaultCashFundMap(f);
     }
 
     function isValidCashFundMap(f) {
@@ -312,120 +395,141 @@ service cloud.firestore {
     }
 
     function isValidChannelId(ch) {
-      return ch == 'efectivo_usd'
-        || ch == 'efectivo_bs'
-        || ch == 'punto_banesco'
-        || ch == 'punto_bancamiga'
-        || ch == 'banesco_personal'
-        || ch == 'provincial_personal'
-        || ch == 'vzla_personal'
-        || ch == 'vzla_juridico'
-        || ch == 'bancamiga_juridico';
+      return ch is string
+        && ch.matches("^(efectivo_(usd|bs)|punto_(banesco|bancamiga)|(banesco|provincial|vzla)_personal|(vzla|bancamiga)_juridico)$");
+    }
+
+    function isValidPaymentEntryMap(p) {
+      let u = p.get('amountUsd', -1);
+      let b = p.get('amountBs', -1);
+      let ls = p.get('labelSnapshot', '');
+      let rf = p.get('reference', '');
+      let ri = p.get('receiptId', '');
+      return p.keys().hasOnly([
+          'channelId', 'amountUsd', 'amountBs', 'labelSnapshot', 'reference', 'receiptId'
+        ])
+        && isValidChannelId(p.get('channelId', ''))
+        && u is number && u >= 0
+        && b is number && b >= 0
+        && u + b > 0
+        && ls is string && rf is string && ri is string
+        && ls.size() <= 80 && rf.size() <= 60 && ri.size() <= 80;
     }
 
     function isValidPaymentEntry(p) {
-      return p is map
-        && p.keys().hasAll(['channelId', 'amountUsd', 'amountBs'])
-        && p.keys().hasOnly([
-          'channelId', 'amountUsd', 'amountBs', 'labelSnapshot', 'reference', 'receiptId'
-        ])
-        && isValidChannelId(p.channelId)
-        && p.amountUsd is number && p.amountUsd >= 0 && p.amountUsd <= 1000000
-        && p.amountBs is number && p.amountBs >= 0 && p.amountBs <= 1000000000
-        && (p.amountUsd > 0 || p.amountBs > 0)
-        && isOptionalString(p, 'labelSnapshot', 80)
-        && isOptionalString(p, 'reference', 60)
-        && isOptionalString(p, 'receiptId', 80);
+      return p is map && isValidPaymentEntryMap(p);
     }
 
-    function validPaymentAt(payments, idx) {
-      return payments.size() <= idx || isValidPaymentEntry(payments[idx]);
+    function hasValidPaidCoverage(sumUsd, sumBs, totalUsd, totalBs) {
+      let bsTol = totalBs * 0.02 + 1;
+      return sumUsd >= totalUsd - 0.05
+        && sumUsd <= totalUsd + 0.05
+        && sumBs >= totalBs - bsTol
+        && sumBs <= totalBs + bsTol;
     }
 
-    function paymentUsdAt(payments, idx) {
-      return payments.size() > idx ? payments[idx].amountUsd : 0;
+    function hasValidPaid1(a, tUsd, tBs) {
+      return isValidPaymentEntry(a)
+        && hasValidPaidCoverage(a.amountUsd, a.amountBs, tUsd, tBs);
     }
 
-    function paymentBsAt(payments, idx) {
-      return payments.size() > idx ? payments[idx].amountBs : 0;
+    function hasValidPaid2(a, b, tUsd, tBs) {
+      return isValidPaymentEntry(a) && isValidPaymentEntry(b)
+        && hasValidPaidCoverage(
+          a.amountUsd + b.amountUsd,
+          a.amountBs + b.amountBs, tUsd, tBs);
+    }
+
+    function hasValidPaid3(a, b, c, tUsd, tBs) {
+      return isValidPaymentEntry(a) && isValidPaymentEntry(b) && isValidPaymentEntry(c)
+        && hasValidPaidCoverage(
+          a.amountUsd + b.amountUsd + c.amountUsd,
+          a.amountBs + b.amountBs + c.amountBs, tUsd, tBs);
     }
 
     function hasValidPaidPayments(data) {
-      return (data.totalUsd == 0 && data.totalBs == 0 && data.payments.size() == 0)
-        || (data.payments.size() >= 1
-          && data.payments.size() <= 9
-          && validPaymentAt(data.payments, 0)
-          && validPaymentAt(data.payments, 1)
-          && validPaymentAt(data.payments, 2)
-          && validPaymentAt(data.payments, 3)
-          && validPaymentAt(data.payments, 4)
-          && validPaymentAt(data.payments, 5)
-          && validPaymentAt(data.payments, 6)
-          && validPaymentAt(data.payments, 7)
-          && validPaymentAt(data.payments, 8)
-          && (paymentUsdAt(data.payments, 0) + paymentUsdAt(data.payments, 1) + paymentUsdAt(data.payments, 2)
-            + paymentUsdAt(data.payments, 3) + paymentUsdAt(data.payments, 4) + paymentUsdAt(data.payments, 5)
-            + paymentUsdAt(data.payments, 6) + paymentUsdAt(data.payments, 7) + paymentUsdAt(data.payments, 8))
-            >= data.totalUsd - 0.05
-          && (paymentBsAt(data.payments, 0) + paymentBsAt(data.payments, 1) + paymentBsAt(data.payments, 2)
-            + paymentBsAt(data.payments, 3) + paymentBsAt(data.payments, 4) + paymentBsAt(data.payments, 5)
-            + paymentBsAt(data.payments, 6) + paymentBsAt(data.payments, 7) + paymentBsAt(data.payments, 8))
-            >= data.totalBs - (data.totalBs * 0.01 + 1));
+      let p = data.payments;
+      let n = p.size();
+      let tUsd = data.totalUsd;
+      let tBs = data.totalBs;
+      return (n == 0 && tUsd == 0 && tBs == 0)
+        || (n == 1 && hasValidPaid1(p[0], tUsd, tBs))
+        || (n == 2 && hasValidPaid2(p[0], p[1], tUsd, tBs))
+        || (n == 3 && hasValidPaid3(p[0], p[1], p[2], tUsd, tBs));
     }
 
-    function isValidPaymentChannelEntry(ch) {
-      return ch is map
-        && ch.keys().hasAll(['id', 'label', 'nativeCurrency', 'enabled'])
-        && ch.keys().hasOnly(['id', 'label', 'nativeCurrency', 'enabled'])
-        && isValidChannelId(ch.id)
-        && isNonEmptyString(ch.label, 80)
-        && (ch.nativeCurrency == 'USD' || ch.nativeCurrency == 'BS')
+    function isValidPaymentChannelEntryMap(ch) {
+      let k = ch.keys();
+      return k.size() == 4
+        && k.hasOnly(['id', 'label', 'nativeCurrency', 'enabled'])
+        && ch.id is string
+        && ch.id.matches("^(efectivo_(usd|bs)|punto_(banesco|bancamiga)|(banesco|provincial|vzla)_personal|(vzla|bancamiga)_juridico)$")
+        && ch.label is string
+        && ch.label.matches("^.{1,80}$")
+        && ch.nativeCurrency in ['USD', 'BS']
         && ch.enabled is bool;
     }
 
-    function validChannelAt(channels, idx) {
-      return channels.size() <= idx || isValidPaymentChannelEntry(channels[idx]);
+    function isValidPaymentChannelEntry(ch) {
+      return ch is map && isValidPaymentChannelEntryMap(ch);
+    }
+
+    function hasValidChannels9(c) {
+      return isValidPaymentChannelEntry(c[0])
+        && isValidPaymentChannelEntry(c[1])
+        && isValidPaymentChannelEntry(c[2])
+        && isValidPaymentChannelEntry(c[3])
+        && isValidPaymentChannelEntry(c[4])
+        && isValidPaymentChannelEntry(c[5])
+        && isValidPaymentChannelEntry(c[6])
+        && isValidPaymentChannelEntry(c[7])
+        && isValidPaymentChannelEntry(c[8]);
+    }
+
+    function validChannelAt(chs, n, idx) {
+      return n <= idx || isValidPaymentChannelEntry(chs[idx]);
+    }
+
+    function isValidSettingsChannels(chs) {
+      let n = chs.size();
+      return (n == 9 && hasValidChannels9(chs))
+        || (n >= 1 && n <= 8
+          && validChannelAt(chs, n, 0)
+          && validChannelAt(chs, n, 1)
+          && validChannelAt(chs, n, 2)
+          && validChannelAt(chs, n, 3)
+          && validChannelAt(chs, n, 4)
+          && validChannelAt(chs, n, 5)
+          && validChannelAt(chs, n, 6)
+          && validChannelAt(chs, n, 7));
+    }
+
+    function isValidSettingsFields(data) {
+      let chs = data.paymentChannels;
+      let df = data.get('defaultDeliveryFeeUsd', 0);
+      return data.bcvRate is number && data.bcvRate > 0 && data.bcvRate <= 1000000
+        && isNonEmptyString(data.bcvUpdatedAt, 40)
+        && isNonEmptyString(data.businessName, 100)
+        && data.theme in ['caribe_dark', 'caribe_light']
+        && chs is list
+        && isValidSettingsChannels(chs)
+        && isValidDefaultCashFund(data.defaultCashFund)
+        && data.shiftCutoffHour is int && data.shiftCutoffHour >= 0 && data.shiftCutoffHour <= 23
+        && df is number && df >= 0 && df <= 1000;
     }
 
     function isValidSettings(data) {
-      return data.keys().hasAll([
+      let k = data.keys();
+      return k.hasAll([
           'bcvRate', 'bcvUpdatedAt', 'businessName', 'theme',
           'paymentChannels', 'defaultCashFund', 'shiftCutoffHour'
         ])
-        && data.keys().hasOnly([
+        && k.hasOnly([
           'bcvRate', 'bcvUpdatedAt', 'businessName', 'theme',
           'paymentChannels', 'defaultCashFund', 'shiftCutoffHour',
           'defaultDeliveryFeeUsd'
         ])
-        && data.bcvRate is number && data.bcvRate > 0 && data.bcvRate <= 1000000
-        && isNonEmptyString(data.bcvUpdatedAt, 40)
-        && isNonEmptyString(data.businessName, 100)
-        && (data.theme == 'caribe_dark' || data.theme == 'caribe_light')
-        && data.paymentChannels is list
-        && data.paymentChannels.size() >= 1 && data.paymentChannels.size() <= 20
-        && validChannelAt(data.paymentChannels, 0)
-        && validChannelAt(data.paymentChannels, 1)
-        && validChannelAt(data.paymentChannels, 2)
-        && validChannelAt(data.paymentChannels, 3)
-        && validChannelAt(data.paymentChannels, 4)
-        && validChannelAt(data.paymentChannels, 5)
-        && validChannelAt(data.paymentChannels, 6)
-        && validChannelAt(data.paymentChannels, 7)
-        && validChannelAt(data.paymentChannels, 8)
-        && validChannelAt(data.paymentChannels, 9)
-        && validChannelAt(data.paymentChannels, 10)
-        && validChannelAt(data.paymentChannels, 11)
-        && validChannelAt(data.paymentChannels, 12)
-        && validChannelAt(data.paymentChannels, 13)
-        && validChannelAt(data.paymentChannels, 14)
-        && validChannelAt(data.paymentChannels, 15)
-        && validChannelAt(data.paymentChannels, 16)
-        && validChannelAt(data.paymentChannels, 17)
-        && validChannelAt(data.paymentChannels, 18)
-        && validChannelAt(data.paymentChannels, 19)
-        && isValidDefaultCashFund(data.defaultCashFund)
-        && data.shiftCutoffHour is int && data.shiftCutoffHour >= 0 && data.shiftCutoffHour <= 23
-        && isOptionalNumberRange(data, 'defaultDeliveryFeeUsd', 0, 1000);
+        && isValidSettingsFields(data);
     }
 
     function isValidAdminSecurity(data) {
@@ -510,43 +614,60 @@ service cloud.firestore {
         && isOptionalListMax(data, 'lastRoundItems', 50);
     }
 
-    function isValidClosedTab(data) {
-      return data.keys().hasAll([
+    function isValidClosedTabItem0Values(it, totalUsd) {
+      let q = it.cantidad;
+      let sub = it.subtotalUsd;
+      return it.nombre is string && it.nombre.size() >= 1 && it.nombre.size() <= 120
+        && q is number && q > 0 && q <= 10000
+        && sub is number && sub >= 0 && sub <= totalUsd + 0.01;
+    }
+
+    function isValidClosedTabItem0(it, totalUsd) {
+      return it is map
+        && it.keys().hasAll(['productId', 'nombre', 'cantidad', 'precioUnitarioUsd', 'subtotalUsd', 'subtotalBs'])
+        && isValidClosedTabItem0Values(it, totalUsd);
+    }
+
+    function isValidClosedTabFields(d) {
+      let df = d.get('deliveryFeeUsd', 0);
+      let uid = d.get('closedByUid', '');
+      let nm = d.get('closedByName', '');
+      let items = d.items;
+      return isNonEmptyString(d.id, 80)
+        && isNonEmptyString(d.nombre, 100)
+        && d.get('kind', 'mesa') in ['mesa', 'detallado']
+        && d.get('serviceType', 'local') in ['local', 'llevar', 'delivery']
+        && df is number && df >= 0 && df <= 1000
+        && isNonEmptyString(d.closedAt, 40)
+        && isValidDayKey(d.dayKey)
+        && d.bcvRateSnapshot is number && d.bcvRateSnapshot > 0 && d.bcvRateSnapshot <= 1000000
+        && d.payments is list
+        && d.tipUsd is number && d.tipUsd >= 0 && d.tipUsd <= 100000
+        && d.tipBs is number && d.tipBs >= 0 && d.tipBs <= 100000000
+        && isValidChannelId(d.get('tipChannelId', 'efectivo_usd'))
+        && (!('debtNote' in d) || (d.debtNote is string && d.debtNote.size() <= 300))
+        && (!('settledAt' in d) || (d.settledAt is string && d.settledAt.size() <= 40))
+        && uid is string && uid.size() <= 128
+        && nm is string && nm.size() <= 120
+        && d.totalUsd is number && d.totalUsd >= 0 && d.totalUsd <= 1000000
+        && d.totalBs is number && d.totalBs >= 0 && d.totalBs <= 1000000000
+        && items is list && items.size() <= 120
+        && (items.size() == 0 || isValidClosedTabItem0(items[0], d.totalUsd));
+    }
+
+    function isValidClosedTab(d) {
+      let k = d.keys();
+      return k.hasAll([
           'id', 'nombre', 'closedAt', 'dayKey', 'bcvRateSnapshot', 'status',
           'payments', 'tipUsd', 'tipBs', 'totalUsd', 'totalBs', 'items'
         ])
-        && data.keys().hasOnly([
+        && k.hasOnly([
           'id', 'nombre', 'kind', 'serviceType', 'deliveryFeeUsd',
           'closedAt', 'dayKey', 'bcvRateSnapshot', 'status', 'payments',
           'tipUsd', 'tipBs', 'tipChannelId', 'debtNote', 'settledAt',
           'closedByUid', 'closedByName', 'totalUsd', 'totalBs', 'items'
         ])
-        && isNonEmptyString(data.id, 80)
-        && isNonEmptyString(data.nombre, 100)
-        && (!('kind' in data) || data.kind == 'mesa' || data.kind == 'detallado')
-        && (!('serviceType' in data) || data.serviceType == 'local' || data.serviceType == 'llevar' || data.serviceType == 'delivery')
-        && isOptionalNumberRange(data, 'deliveryFeeUsd', 0, 1000)
-        && isNonEmptyString(data.closedAt, 40)
-        && isValidDayKey(data.dayKey)
-        && data.bcvRateSnapshot is number && data.bcvRateSnapshot > 0 && data.bcvRateSnapshot <= 1000000
-        && (data.status == 'paid' || data.status == 'debt')
-        && data.payments is list && data.payments.size() <= 9
-        && data.tipUsd is number && data.tipUsd >= 0 && data.tipUsd <= 100000
-        && data.tipBs is number && data.tipBs >= 0 && data.tipBs <= 100000000
-        && (!('tipChannelId' in data) || isValidChannelId(data.tipChannelId))
-        && isOptionalString(data, 'debtNote', 300)
-        && isOptionalString(data, 'settledAt', 40)
-        && isOptionalString(data, 'closedByUid', 128)
-        && isOptionalString(data, 'closedByName', 120)
-        && data.totalUsd is number && data.totalUsd >= 0 && data.totalUsd <= 1000000
-        && data.totalBs is number && data.totalBs >= 0 && data.totalBs <= 1000000000
-        && data.items is list && data.items.size() <= 120
-        && (data.items.size() == 0
-          || (data.items[0] is map
-            && data.items[0].keys().hasAll(['productId', 'nombre', 'cantidad', 'precioUnitarioUsd', 'subtotalUsd', 'subtotalBs'])
-            && isNonEmptyString(data.items[0].nombre, 120)
-            && data.items[0].cantidad is number && data.items[0].cantidad > 0 && data.items[0].cantidad <= 10000
-            && data.items[0].subtotalUsd is number && data.items[0].subtotalUsd >= 0 && data.items[0].subtotalUsd <= 1000000));
+        && isValidClosedTabFields(d);
     }
 
     function isValidPaymentReceipt(data) {
@@ -729,13 +850,16 @@ service cloud.firestore {
         );
       allow update: if (
           settingId == 'business'
-          && isValidSettings(request.resource.data)
           && (
-            isBossOrAdmin()
-            || (isActiveCajaFull()
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'bcvRate', 'bcvUpdatedAt'
-              ]))
+              ])
+              && isActiveCajaFull()
+              && request.resource.data.bcvRate is number
+              && request.resource.data.bcvRate > 0
+              && request.resource.data.bcvRate <= 1000000
+              && isNonEmptyString(request.resource.data.bcvUpdatedAt, 40))
+            || (isBossOrAdmin() && isValidSettings(request.resource.data))
           )
         )
         || (
@@ -746,49 +870,52 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function canUpdateProductAsProfile(p, d, prev, ak) {
+      return profileIsBossOrAdmin(p)
+        || (p.status == 'approved'
+          && p.onShift == true
+          && (
+            (p.stations.cocinero == true
+              && prev.get('station', 'otro') == 'cocina'
+              && ak.hasOnly(['available', 'stock'])
+              && (!('available' in ak) || ('available' in d && d.available is bool)))
+            || (p.stations.bartender == true
+              && (prev.get('station', 'otro') == 'barra'
+                || prev.get('station', 'otro') == 'otro')
+              && ak.hasOnly(['available', 'stock'])
+              && (!('available' in ak) || ('available' in d && d.available is bool)))
+            || (p.stations.cajeroFull == true
+              && ak.hasOnly(['available'])
+              && 'available' in d
+              && d.available is bool)
+            || ((p.stations.cajeroSoft == true || p.stations.cajeroFull == true)
+              && ak.hasOnly(['stock', 'usageCount'])
+              && d.stock <= prev.stock
+              && prev.stock - d.stock <= 500
+              && d.usageCount >= prev.usageCount
+              && d.usageCount <= prev.usageCount + 100)
+            || (ak.hasOnly(['usageCount'])
+              && d.usageCount > prev.usageCount
+              && d.usageCount <= prev.usageCount + 100)
+          ));
+    }
+
+    function canUpdateProduct(d, prev) {
+      let ak = d.diff(prev).affectedKeys();
+      return request.auth != null
+        && isValidProduct(d)
+        && !ak.hasAny(['id'])
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && canUpdateProductAsProfile(callerProfile(), d, prev, ak)));
+    }
+
     match /products/{productId} {
       allow get, list: if isActiveStaff();
       allow create: if isBossOrAdmin()
         && isValidProduct(request.resource.data)
         && request.resource.data.id == productId;
-      allow update: if isValidProduct(request.resource.data)
-        && areImmutableFieldsUnchanged(['id'])
-        && (
-          isBossOrAdmin()
-          || (isActiveCocinero()
-            && resource.data.get('station', 'otro') == 'cocina'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'available', 'stock'
-            ])
-            && (!('available' in request.resource.data.diff(resource.data).affectedKeys())
-              || ('available' in request.resource.data && request.resource.data.available is bool)))
-          || (isActiveBartender()
-            && (resource.data.get('station', 'otro') == 'barra'
-              || resource.data.get('station', 'otro') == 'otro')
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'available', 'stock'
-            ])
-            && (!('available' in request.resource.data.diff(resource.data).affectedKeys())
-              || ('available' in request.resource.data && request.resource.data.available is bool)))
-          || (isActiveCajaFull()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'available'
-            ])
-            && 'available' in request.resource.data
-            && request.resource.data.available is bool)
-          || (isActiveCharger()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'stock', 'usageCount'
-            ])
-            && request.resource.data.stock <= resource.data.stock
-            && resource.data.stock - request.resource.data.stock <= 500
-            && request.resource.data.usageCount >= resource.data.usageCount
-            && request.resource.data.usageCount <= resource.data.usageCount + 100)
-          || (isActiveStaff()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usageCount'])
-            && request.resource.data.usageCount > resource.data.usageCount
-            && request.resource.data.usageCount <= resource.data.usageCount + 100)
-        );
+      allow update: if canUpdateProduct(request.resource.data, resource.data);
       allow delete: if isBossOrAdmin();
     }
 
@@ -803,77 +930,155 @@ service cloud.firestore {
       allow delete: if resource != null && canManageStockArea(resource.data.area);
     }
 
+    function canCreateOpenTabAsProfile(p, d) {
+      return profileIsActiveMeseroOrCharger(p)
+        && (profileIsBossOrAdmin(p) || d.get('createdByUid', '') == request.auth.uid);
+    }
+
+    function canCreateOpenTab(d, tabId) {
+      return request.auth != null
+        && isValidOpenTab(d)
+        && d.id == tabId
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && canCreateOpenTabAsProfile(callerProfile(), d)));
+    }
+
+    function canUpdateOpenTabAsProfile(p, d, prev) {
+      return profileIsActiveMeseroOrCharger(p)
+        || (profileIsActiveKitchenOrBar(p)
+          && d.diff(prev).affectedKeys().hasOnly(['items', 'updatedAt']));
+    }
+
+    function canUpdateOpenTab(d, prev) {
+      return request.auth != null
+        && isValidOpenTab(d)
+        && areImmutableFieldsUnchanged(['id', 'createdAt', 'createdByUid', 'createdByName'])
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && canUpdateOpenTabAsProfile(callerProfile(), d, prev)));
+    }
+
     match /openTabs/{tabId} {
       allow get, list: if isActiveStaff();
-      allow create: if isActiveMeseroOrCharger()
-        && isValidOpenTab(request.resource.data)
-        && request.resource.data.id == tabId
-        && (isBossOrAdmin() || request.resource.data.get('createdByUid', '') == request.auth.uid);
-      allow update: if isValidOpenTab(request.resource.data)
-        && areImmutableFieldsUnchanged(['id', 'createdAt', 'createdByUid', 'createdByName'])
-        && (
-          isActiveMeseroOrCharger()
-          || (isActiveKitchenOrBar()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'items', 'updatedAt'
-            ]))
-        );
+      allow create: if canCreateOpenTab(request.resource.data, tabId);
+      allow update: if canUpdateOpenTab(request.resource.data, resource.data);
       allow delete: if isActiveMeseroOrCharger();
+    }
+
+    function canCreateClosedTabWithAuth(isBoss, d, tabId) {
+      return isValidClosedTab(d)
+        && d.id == tabId
+        && (isBoss || d.get('closedByUid', '') == request.auth.uid)
+        && (
+          (d.status == 'paid'
+            && hasValidPaidPayments(d)
+            && (isBoss || (!('settledAt' in d) && !('debtNote' in d))))
+          || (d.status == 'debt'
+            && d.payments.size() == 0
+            && d.tipUsd == 0
+            && d.tipBs == 0
+            && !('tipChannelId' in d)
+            && !('settledAt' in d))
+        );
+    }
+
+    function canCreateClosedTabAsProfile(p, d, tabId) {
+      let boss = profileIsBossOrAdmin(p);
+      return (boss || profileIsActiveCharger(p))
+        && canCreateClosedTabWithAuth(boss, d, tabId);
+    }
+
+    function canCreateClosedTab(d, tabId) {
+      return request.auth != null
+        && (
+          (isBootstrappedOwnerToken() && canCreateClosedTabWithAuth(true, d, tabId))
+          || (exists(userDocPath(request.auth.uid))
+            && canCreateClosedTabAsProfile(callerProfile(), d, tabId))
+        );
+    }
+
+    function isValidClosedTabPaymentPatch(d) {
+      let tu = d.get('tipUsd', -1);
+      let tb = d.get('tipBs', -1);
+      let dn = d.get('debtNote', '');
+      let sa = d.get('settledAt', '');
+      return d.get('status', '') in ['paid', 'debt']
+        && d.get('payments', 0) is list
+        && tu is number && tu >= 0 && tu <= 100000
+        && tb is number && tb >= 0 && tb <= 100000000
+        && isValidChannelId(d.get('tipChannelId', 'efectivo_usd'))
+        && dn is string && dn.size() <= 300
+        && sa is string && sa.size() <= 40;
+    }
+
+    function canUpdateClosedTabWithAuth(isBoss, d, prev) {
+      let ak = d.diff(prev).affectedKeys();
+      return isValidClosedTabPaymentPatch(d)
+        && (
+          (prev.status == 'debt'
+            && d.status == 'paid'
+            && ak.hasOnly([
+              'status', 'payments', 'tipUsd', 'tipBs', 'tipChannelId', 'settledAt'
+            ])
+            && 'settledAt' in d
+            && d.settledAt.size() >= 1
+            && d.tipUsd >= prev.tipUsd
+            && d.tipBs >= prev.tipBs
+            && hasValidPaidPayments(d))
+          || (isBoss
+            && ak.hasOnly([
+              'status', 'payments', 'tipUsd', 'tipBs', 'tipChannelId', 'debtNote', 'settledAt'
+            ])
+            && ((d.status == 'paid' && hasValidPaidPayments(d))
+              || (d.status == 'debt'
+                && d.payments.size() == 0
+                && d.tipUsd == 0
+                && d.tipBs == 0
+                && !('tipChannelId' in d)
+                && !('settledAt' in d))))
+        );
+    }
+
+    function canUpdateClosedTabAsProfile(p, d, prev) {
+      let boss = profileIsBossOrAdmin(p);
+      return (boss || profileIsActiveCharger(p))
+        && canUpdateClosedTabWithAuth(boss, d, prev);
+    }
+
+    function canUpdateClosedTab(d, prev) {
+      return request.auth != null
+        && (
+          (isBootstrappedOwnerToken() && canUpdateClosedTabWithAuth(true, d, prev))
+          || (exists(userDocPath(request.auth.uid))
+            && canUpdateClosedTabAsProfile(callerProfile(), d, prev))
+        );
     }
 
     match /closedTabs/{tabId} {
       allow get, list: if isActiveMeseroOrCharger();
-      allow create: if isActiveCharger()
-        && isValidClosedTab(request.resource.data)
-        && request.resource.data.id == tabId
-        && (isBossOrAdmin() || request.resource.data.get('closedByUid', '') == request.auth.uid)
-        && (
-          (request.resource.data.status == 'debt'
-            && request.resource.data.payments.size() == 0
-            && request.resource.data.tipUsd == 0
-            && request.resource.data.tipBs == 0
-            && !('tipChannelId' in request.resource.data)
-            && !('settledAt' in request.resource.data))
-          || (request.resource.data.status == 'paid'
-            && hasValidPaidPayments(request.resource.data)
-            && (isBossOrAdmin()
-              || (!('settledAt' in request.resource.data) && !('debtNote' in request.resource.data))))
-        );
-      allow update: if isValidClosedTab(request.resource.data)
-        && (
-          (isActiveCharger()
-            && resource.data.status == 'debt'
-            && request.resource.data.status == 'paid'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'payments', 'tipUsd', 'tipBs', 'tipChannelId', 'settledAt'
-            ])
-            && 'settledAt' in request.resource.data
-            && request.resource.data.settledAt.size() >= 1
-            && request.resource.data.tipUsd >= resource.data.tipUsd
-            && request.resource.data.tipBs >= resource.data.tipBs
-            && hasValidPaidPayments(request.resource.data))
-          || (isBossOrAdmin()
-            && areImmutableFieldsUnchanged([
-              'id', 'nombre', 'closedAt', 'dayKey', 'bcvRateSnapshot',
-              'totalUsd', 'totalBs', 'items', 'closedByUid', 'closedByName'
-            ])
-            && ((request.resource.data.status == 'paid'
-                && hasValidPaidPayments(request.resource.data))
-              || (request.resource.data.status == 'debt'
-                && request.resource.data.payments.size() == 0
-                && request.resource.data.tipUsd == 0
-                && request.resource.data.tipBs == 0
-                && !('tipChannelId' in request.resource.data)
-                && !('settledAt' in request.resource.data))))
-        );
+      allow create: if canCreateClosedTab(request.resource.data, tabId);
+      allow update: if canUpdateClosedTab(request.resource.data, resource.data);
       allow delete: if isBossOrAdmin();
     }
 
+    function canGetPaymentReceiptAsProfile(p) {
+      return profileIsActiveStation(p, 'cajeroFull')
+        || (profileIsActiveStaff(p)
+          && resource != null
+          && resource.data.uploadedByUid == request.auth.uid);
+    }
+
+    function canGetPaymentReceipt() {
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && canGetPaymentReceiptAsProfile(callerProfile())));
+    }
+
     match /paymentReceipts/{receiptId} {
-      allow get: if isBossOrAdmin()
-        || isActiveCajaFull()
-        || (isActiveStaff() && resource != null && resource.data.uploadedByUid == request.auth.uid);
-      allow list: if isBossOrAdmin() || isActiveCajaFull();
+      allow get: if canGetPaymentReceipt();
+      allow list: if isActiveCajaFull();
       allow create: if isActiveCharger()
         && isValidPaymentReceipt(request.resource.data)
         && request.resource.data.id == receiptId
@@ -882,25 +1087,31 @@ service cloud.firestore {
       allow delete: if isBossOrAdmin();
     }
 
+    function canWriteCashFundAsProfile(p, d, prevClosed) {
+      return profileIsBossOrAdmin(p)
+        || (profileIsActiveStation(p, 'cajeroFull')
+          && !prevClosed
+          && !('closedAt' in d)
+          && !('closedByName' in d));
+    }
+
+    function canWriteCashFund(d, prevClosed) {
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && canWriteCashFundAsProfile(callerProfile(), d, prevClosed)));
+    }
+
     match /cashFunds/{dayKey} {
-      allow get, list: if isBossOrAdmin() || isActiveCajaFull();
+      allow get, list: if isActiveCajaFull();
       allow create: if isValidDayKey(dayKey)
         && isValidCashFundMap(request.resource.data)
-        && (
-          isBossOrAdmin()
-          || (isActiveCajaFull()
-            && !('closedAt' in request.resource.data)
-            && !('closedByName' in request.resource.data))
-        );
+        && canWriteCashFund(request.resource.data, false);
       allow update: if isValidDayKey(dayKey)
         && isValidCashFundMap(request.resource.data)
-        && (
-          isBossOrAdmin()
-          || (isActiveCajaFull()
-            && !('closedAt' in resource.data)
-            && !('closedAt' in request.resource.data)
-            && !('closedByName' in resource.data)
-            && !('closedByName' in request.resource.data))
+        && canWriteCashFund(
+          request.resource.data,
+          ('closedAt' in resource.data) || ('closedByName' in resource.data)
         );
       allow delete: if isBossOrAdmin();
     }
@@ -925,12 +1136,12 @@ service cloud.firestore {
     }
 
     match /juridicoChecks/{checkId} {
-      allow get, list: if isBossOrAdmin() || isActiveCajaFull();
-      allow create: if (isBossOrAdmin() || isActiveCajaFull())
+      allow get, list: if isActiveCajaFull();
+      allow create: if isActiveCajaFull()
         && isValidJuridicoCheck(request.resource.data)
         && request.resource.data.id == checkId
         && request.resource.data.checkedByUid == request.auth.uid;
-      allow update: if (isBossOrAdmin() || isActiveCajaFull())
+      allow update: if isActiveCajaFull()
         && isValidJuridicoCheck(request.resource.data)
         && request.resource.data.id == checkId
         && request.resource.data.checkedByUid == request.auth.uid

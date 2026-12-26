@@ -8,6 +8,7 @@ import {
   extractJuridicoPayments,
   formatWhatsAppClosureText,
   formatWhatsAppTabText,
+  MAX_MIXED_PAYMENT_CHANNELS,
   normalizeBalancedAllocations,
   updateClosedTabPayments,
 } from '../src/data/accounting.ts';
@@ -208,6 +209,20 @@ describe('Mixed payments between Efectivo $ (USD) and Bs channels', () => {
     assert.equal(check.remainingBs, 0);
 
     const normalized = normalizeBalancedAllocations([p1, p2], targetUsd, targetBs);
+    assert.equal(normalized.reduce((s, a) => s + a.amountUsd, 0), 15.0);
+    assert.equal(normalized.reduce((s, a) => s + a.amountBs, 0), 786.0);
+  });
+
+  it('supports up to 3 mixed channels with exact cent normalization', () => {
+    assert.equal(MAX_MIXED_PAYMENT_CHANNELS, 3);
+    const bcvRate = 52.4;
+    const p1 = buildAllocationFromNativeAmount(efectivoUsd, 5, bcvRate);
+    const p2 = buildAllocationFromNativeAmount(puntoBanesco, 262, bcvRate);
+    const p3 = buildAllocationFromNativeAmount(vzlaPersonal, 262, bcvRate);
+    const check = evaluateMixedPaymentBalance([p1, p2, p3], 15.0, 786.0, bcvRate);
+    assert.equal(check.isBalanced, true);
+    const normalized = normalizeBalancedAllocations([p1, p2, p3], 15.0, 786.0);
+    assert.equal(normalized.length, 3);
     assert.equal(normalized.reduce((s, a) => s + a.amountUsd, 0), 15.0);
     assert.equal(normalized.reduce((s, a) => s + a.amountBs, 0), 786.0);
   });

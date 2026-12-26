@@ -8,6 +8,8 @@ import type {
 import { CANONICAL_PAYMENT_CHANNELS, JURIDICO_CHANNEL_IDS } from '../types.ts';
 import { bsToUsd, formatBs, formatRate, formatUsd, round2, usdToBs } from '../utils/format.ts';
 
+export const MAX_MIXED_PAYMENT_CHANNELS = 3;
+
 export interface ChannelClosureRow {
   channelId: PaymentChannelId;
   label: string;
