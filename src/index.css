@@ -2631,6 +2631,18 @@ button:focus-visible {
   gap: 2px;
 }
 
+.overview-kpi-box.is-action {
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.overview-kpi-box.is-action:hover {
+  background: var(--bg-interactive);
+  border-color: var(--accent-border);
+}
+
 .overview-kpi-label {
   font-size: 0.72rem;
   font-weight: 700;

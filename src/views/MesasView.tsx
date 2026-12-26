@@ -3,6 +3,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
 import { IconCheck, IconCopy, IconEdit, IconPlus } from '../components/Icons';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
+import { SearchInput } from '../components/SearchInput';
 import { formatWhatsAppTabText } from '../data/accounting.ts';
 import type {
   ClosedTab,
@@ -65,7 +66,7 @@ interface MesasViewProps {
   ) => Promise<boolean> | boolean | void;
 }
 
-type StatusFilter = 'all' | 'open' | 'debt' | 'paid' | 'detailed';
+type StatusFilter = 'all' | 'open' | 'paid' | 'detailed';
 
 const QUICK_TAB_PRESETS = [
   'Mesa 1',
@@ -100,6 +101,8 @@ export function MesasView({
   canEditClosedPayment = false,
   onUpdateClosedTabPayments,
 }: MesasViewProps) {
+  const [mesasSection, setMesasSection] = useState<'turno' | 'deudas'>('turno');
+  const [debtQuery, setDebtQuery] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [newTabOpen, setNewTabOpen] = useState(false);
   const [newTabName, setNewTabName] = useState('');
@@ -166,30 +169,43 @@ export function MesasView({
   const detailedCount = useMemo(() => {
     return (
       openCards.filter((c) => c.isDetailed).length +
-      debtTabs.filter((t) => isDetailedRecord(t)).length +
       paidTodayTabs.filter((t) => isDetailedRecord(t)).length
     );
-  }, [openCards, debtTabs, paidTodayTabs]);
+  }, [openCards, paidTodayTabs]);
+
+  const filteredDebtList = useMemo(() => {
+    const q = normalizeText(debtQuery);
+    if (!q) return debtTabs;
+    return debtTabs.filter((d) => {
+      if (normalizeText(d.nombre).includes(q)) return true;
+      if (d.debtNote && normalizeText(d.debtNote).includes(q)) return true;
+      return d.items.some((i) => normalizeText(i.nombre).includes(q));
+    });
+  }, [debtTabs, debtQuery]);
 
   const totals = useMemo(() => {
     const openUsd = round2(openCards.reduce((s, c) => s + c.totalUsd, 0));
     const openBs = round2(openCards.reduce((s, c) => s + c.totalBs, 0));
-    const debtUsd = round2(debtTabs.reduce((s, t) => s + t.totalUsd, 0));
-    const debtBs = round2(debtTabs.reduce((s, t) => s + t.totalBs, 0));
+    const debtTodayTabs = debtTabs.filter((t) => t.dayKey === todayKey);
+    const debtTodayUsd = round2(debtTodayTabs.reduce((s, t) => s + t.totalUsd, 0));
+    const debtTodayBs = round2(debtTodayTabs.reduce((s, t) => s + t.totalBs, 0));
+    const debtAllUsd = round2(debtTabs.reduce((s, t) => s + t.totalUsd, 0));
+    const debtAllBs = round2(debtTabs.reduce((s, t) => s + t.totalBs, 0));
     const paidUsd = round2(paidTodayTabs.reduce((s, t) => s + t.totalUsd, 0));
     const paidBs = round2(paidTodayTabs.reduce((s, t) => s + t.totalBs, 0));
     return {
       openUsd,
       openBs,
-      debtUsd,
-      debtBs,
+      debtUsd: debtAllUsd,
+      debtBs: debtAllBs,
       paidUsd,
       paidBs,
-      grandUsd: round2(openUsd + debtUsd + paidUsd),
-      grandBs: round2(openBs + debtBs + paidBs),
-      totalCount: openCards.length + debtTabs.length + paidTodayTabs.length,
+      // Total del turno reflects only today's shift accounts (not prior-day debts)
+      grandUsd: round2(openUsd + debtTodayUsd + paidUsd),
+      grandBs: round2(openBs + debtTodayBs + paidBs),
+      totalCount: openCards.length + paidTodayTabs.length,
     };
-  }, [openCards, debtTabs, paidTodayTabs]);
+  }, [openCards, debtTabs, paidTodayTabs, todayKey]);
 
   const handleOpenNewTab = () => {
     const existingNames = new Set(openTabs.map((t) => normalizeText(t.nombre)));
@@ -224,16 +240,6 @@ export function MesasView({
     [filter, openCards],
   );
 
-  const filteredDebtTabs = useMemo(
-    () =>
-      filter === 'detailed'
-        ? debtTabs.filter((t) => isDetailedRecord(t))
-        : filter === 'all' || filter === 'debt'
-          ? debtTabs
-          : [],
-    [filter, debtTabs],
-  );
-
   const filteredPaidTabs = useMemo(
     () =>
       filter === 'detailed'
@@ -244,8 +250,7 @@ export function MesasView({
     [filter, paidTodayTabs],
   );
 
-  const visibleCount =
-    filteredOpenCards.length + filteredDebtTabs.length + filteredPaidTabs.length;
+  const visibleCount = filteredOpenCards.length + filteredPaidTabs.length;
 
   return (
     <div className="view-section">
@@ -274,6 +279,175 @@ export function MesasView({
         </div>
       </div>
 
+      {/* Section Switcher: Today's Shift Tables | Pending Debts */}
+      <div className="segmented" role="tablist" aria-label="Secciones de mesas">
+        <button
+          type="button"
+          role="tab"
+          id="mesas-section-turno"
+          aria-selected={mesasSection === 'turno'}
+          className={`segmented-btn ${mesasSection === 'turno' ? 'active' : ''}`}
+          onClick={() => setMesasSection('turno')}
+        >
+          Mesas del turno ({totals.totalCount})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="mesas-section-deudas"
+          aria-selected={mesasSection === 'deudas'}
+          className={`segmented-btn ${mesasSection === 'deudas' ? 'active' : ''}`}
+          onClick={() => setMesasSection('deudas')}
+        >
+          Deudas
+          {debtTabs.length > 0 && (
+            <span
+              className="status-pill debt tabular"
+              style={{ marginLeft: 6, fontSize: '0.7rem', padding: '1px 6px' }}
+            >
+              {debtTabs.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {mesasSection === 'deudas' ? (
+        <section className="form-stack" id="mesas-deudas-panel" aria-label="Deudas pendientes">
+          <div className="card-elevated tabular" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
+                Deudas pendientes ({debtTabs.length})
+              </div>
+              <div
+                className={!showDebt ? 'masked-value' : ''}
+                style={{ fontSize: '1.2rem', fontWeight: 900, color: 'var(--accent-strong)', marginTop: 2 }}
+              >
+                {displayUsd(totals.debtUsd, showDebt)}
+              </div>
+              <div
+                className={!showDebt ? 'masked-value' : ''}
+                style={{ fontSize: '0.8rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}
+              >
+                {displayBs(totals.debtBs, showDebt)}
+              </div>
+            </div>
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', maxWidth: 220 }}>
+              Separadas de la vista principal para mantener limpio el turno del día.
+            </div>
+          </div>
+
+          {debtTabs.length > 0 && (
+            <SearchInput
+              id="mesas-deudas-search"
+              value={debtQuery}
+              onChange={setDebtQuery}
+              placeholder="Buscar deuda por cliente, nota o producto..."
+            />
+          )}
+
+          {debtTabs.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="empty-state-title">Sin deudas pendientes</h3>
+            </div>
+          ) : filteredDebtList.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="empty-state-title">Sin deudas con esa búsqueda</h3>
+            </div>
+          ) : (
+            <div className="mesas-cards-grid" id="mesas-deudas-list">
+              {filteredDebtList.map((debt) => (
+                <article
+                  key={debt.id}
+                  id={`mesa-card-debt-${debt.id}`}
+                  className="mesa-card is-debt"
+                >
+                  <div className="mesa-card-top">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.98rem' }}>{debt.nombre}</strong>
+                        <span className="status-pill debt">Deuda</span>
+                        {isDetailedRecord(debt) && (
+                          <span className="status-pill neutral">Detallado</span>
+                        )}
+                      </div>
+                      <div
+                        className="tabular"
+                        style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                      >
+                        {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)}
+                        {debt.debtNote ? ` · ${debt.debtNote}` : ''}
+                      </div>
+                    </div>
+                    <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div
+                        className={!showDebt ? 'masked-value' : ''}
+                        style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--accent-strong)' }}
+                      >
+                        {displayUsd(debt.totalUsd, showDebt)}
+                      </div>
+                      <div
+                        className={!showDebt ? 'masked-value' : ''}
+                        style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}
+                      >
+                        {displayBs(debt.totalBs, showDebt)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mesa-card-items">
+                    {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {canCharge && (
+                      <button
+                        type="button"
+                        id={`mesa-settle-debt-${debt.id}`}
+                        className="btn btn-sm btn-primary"
+                        style={{ flex: 1 }}
+                        onClick={() => setSettlingDebtTab(debt)}
+                      >
+                        <IconCheck size={16} />
+                        <span>Cobrar deuda</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      id={`mesa-copy-debt-${debt.id}`}
+                      className="btn btn-sm btn-secondary"
+                      style={{ padding: '0 12px', flexShrink: 0 }}
+                      onClick={async () => {
+                        const text = formatWhatsAppTabText({
+                          businessName,
+                          tabName: debt.nombre,
+                          items: debt.items.map((i) => ({
+                            nombre: i.nombre,
+                            cantidad: i.cantidad,
+                            subtotalUsd: i.subtotalUsd,
+                          })),
+                          totalUsd: debt.totalUsd,
+                          totalBs: debt.totalBs,
+                          bcvRate: debt.bcvRateSnapshot,
+                          isDebt: true,
+                          debtNote: debt.debtNote,
+                        });
+                        const ok = await copyPlainText(text);
+                        onNotify(
+                          ok ? 'Deuda copiada para WhatsApp.' : 'No se pudo copiar.',
+                          ok ? 'success' : 'warn',
+                        );
+                      }}
+                      aria-label={`Copiar deuda de ${debt.nombre}`}
+                      title="Copiar para WhatsApp"
+                    >
+                      <IconCopy size={15} />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : (
+        <>
       {/* Overview Summary in $ (with Bs reference) */}
       <section className="overview-summary-card" id="mesas-overview-summary" aria-label="Resumen de mesas">
         <div className="overview-hero-row" style={{ alignItems: 'flex-start', gap: 10 }}>
@@ -339,7 +513,13 @@ export function MesasView({
             <span className="overview-kpi-sub">{paidTodayTabs.length} hoy</span>
           </div>
 
-          <div className="overview-kpi-box" id="overview-kpi-debt">
+          <button
+            type="button"
+            className="overview-kpi-box is-action"
+            id="overview-kpi-debt"
+            onClick={() => setMesasSection('deudas')}
+            title="Ver apartado de deudas"
+          >
             <span className="overview-kpi-label">Deuda</span>
             <span
               className={`overview-kpi-val ${!showDebt ? 'masked-value' : ''}`}
@@ -347,8 +527,8 @@ export function MesasView({
             >
               {displayUsd(totals.debtUsd, showDebt)}
             </span>
-            <span className="overview-kpi-sub">{debtTabs.length} pend.</span>
-          </div>
+            <span className="overview-kpi-sub">{debtTabs.length} pend. ›</span>
+          </button>
         </div>
       </section>
 
@@ -374,16 +554,6 @@ export function MesasView({
             onClick={() => setFilter('open')}
           >
             Abiertas ({openCards.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="mesas-filter-debt"
-            aria-selected={filter === 'debt'}
-            className={`filter-chip ${filter === 'debt' ? 'active' : ''}`}
-            onClick={() => setFilter('debt')}
-          >
-            Deuda ({debtTabs.length})
           </button>
           <button
             type="button"
@@ -477,90 +647,6 @@ export function MesasView({
                 </div>
               )}
             </button>
-          ))}
-
-          {/* Debt Accounts */}
-          {filteredDebtTabs.map((debt) => (
-            <article
-              key={debt.id}
-              id={`mesa-card-debt-${debt.id}`}
-              className="mesa-card is-debt"
-            >
-              <div className="mesa-card-top">
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: '0.98rem' }}>{debt.nombre}</strong>
-                    <span className="status-pill debt">Deuda</span>
-                    {isDetailedRecord(debt) && (
-                      <span className="status-pill neutral">Detallado</span>
-                    )}
-                  </div>
-                  <div
-                    className="tabular"
-                    style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
-                  >
-                    {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)}
-                    {debt.debtNote ? ` · ${debt.debtNote}` : ''}
-                  </div>
-                </div>
-                <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--accent-strong)' }}>
-                    {formatUsd(debt.totalUsd)}
-                  </div>
-                  <div style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
-                    {formatBs(debt.totalBs)}
-                  </div>
-                </div>
-              </div>
-              <div className="mesa-card-items">
-                {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {canCharge && (
-                  <button
-                    type="button"
-                    id={`mesa-settle-debt-${debt.id}`}
-                    className="btn btn-sm btn-primary"
-                    style={{ flex: 1 }}
-                    onClick={() => setSettlingDebtTab(debt)}
-                  >
-                    <IconCheck size={16} />
-                    <span>Cobrar deuda</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  id={`mesa-copy-debt-${debt.id}`}
-                  className="btn btn-sm btn-secondary"
-                  style={{ padding: '0 12px', flexShrink: 0 }}
-                  onClick={async () => {
-                    const text = formatWhatsAppTabText({
-                      businessName,
-                      tabName: debt.nombre,
-                      items: debt.items.map((i) => ({
-                        nombre: i.nombre,
-                        cantidad: i.cantidad,
-                        subtotalUsd: i.subtotalUsd,
-                      })),
-                      totalUsd: debt.totalUsd,
-                      totalBs: debt.totalBs,
-                      bcvRate: debt.bcvRateSnapshot,
-                      isDebt: true,
-                      debtNote: debt.debtNote,
-                    });
-                    const ok = await copyPlainText(text);
-                    onNotify(
-                      ok ? 'Deuda copiada para WhatsApp.' : 'No se pudo copiar.',
-                      ok ? 'success' : 'warn',
-                    );
-                  }}
-                  aria-label={`Copiar deuda de ${debt.nombre}`}
-                  title="Copiar para WhatsApp"
-                >
-                  <IconCopy size={15} />
-                </button>
-              </div>
-            </article>
           ))}
 
           {/* Paid Today Accounts */}
@@ -664,6 +750,8 @@ export function MesasView({
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* New Account Sheet (creates & opens straight in Comanda) */}

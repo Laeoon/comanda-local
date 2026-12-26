@@ -136,7 +136,8 @@ export function CajaView({
   onClearToday,
   onClearAllHistory,
 }: CajaViewProps) {
-  const [cajaSection, setCajaSection] = useState<'cierre' | 'juridicos'>('cierre');
+  const [cajaSection, setCajaSection] = useState<'cierre' | 'deudas' | 'juridicos'>('cierre');
+  const [debtQuery, setDebtQuery] = useState('');
   const [juridicoFilter, setJuridicoFilter] = useState<'all' | 'pending' | 'checked'>('all');
   // 'current' = active night shift, 'all' = full history, or explicit YYYY-MM-DD shift key
   const [selectedPeriod, setSelectedPeriod] = useState<'current' | 'all' | string>('current');
@@ -259,6 +260,35 @@ export function CajaView({
   );
 
   const insights = useMemo(() => computeShiftInsights(visibleTabs), [visibleTabs]);
+
+  // All unpaid debts across every day for the dedicated Deudas tab
+  const allDebtTabs = useMemo(
+    () =>
+      closedTabs
+        .filter((t) => t.status === 'debt')
+        .sort((a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime()),
+    [closedTabs],
+  );
+
+  const allDebtTotals = useMemo(() => {
+    let usd = 0;
+    let bs = 0;
+    for (const d of allDebtTabs) {
+      usd = round2(usd + d.totalUsd);
+      bs = round2(bs + d.totalBs);
+    }
+    return { usd, bs };
+  }, [allDebtTabs]);
+
+  const filteredDebtTabs = useMemo(() => {
+    const q = normalizeText(debtQuery);
+    if (!q) return allDebtTabs;
+    return allDebtTabs.filter((d) => {
+      if (normalizeText(d.nombre).includes(q)) return true;
+      if (d.debtNote && normalizeText(d.debtNote).includes(q)) return true;
+      return d.items.some((i) => normalizeText(i.nombre).includes(q));
+    });
+  }, [allDebtTabs, debtQuery]);
 
   // Display channels with movement by default once there are sales, or let user show all 9
   const effectiveChannelFilter =
@@ -551,8 +581,8 @@ export function CajaView({
         </section>
       )}
 
-      {/* Section Switcher: Cierre de caja | Jurídicos checklist */}
-      <div className="segmented" role="tablist" aria-label="Secciones de caja" style={{ marginBottom: 8 }}>
+      {/* Section Switcher: Cierre de caja | Deudas | Jurídicos checklist */}
+      <div className="segmented cols-3" role="tablist" aria-label="Secciones de caja" style={{ marginBottom: 8 }}>
         <button
           type="button"
           role="tab"
@@ -562,6 +592,24 @@ export function CajaView({
           onClick={() => setCajaSection('cierre')}
         >
           Cierre
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="caja-tab-deudas"
+          aria-selected={cajaSection === 'deudas'}
+          className={`segmented-btn ${cajaSection === 'deudas' ? 'active' : ''}`}
+          onClick={() => setCajaSection('deudas')}
+        >
+          Deudas
+          {allDebtTabs.length > 0 && (
+            <span
+              className="status-pill debt tabular"
+              style={{ marginLeft: 6, fontSize: '0.7rem', padding: '1px 6px' }}
+            >
+              {allDebtTabs.length}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -583,83 +631,220 @@ export function CajaView({
         </button>
       </div>
 
-      {/* Period / Shift Selector */}
-      <div className="segmented cols-3" role="tablist" aria-label="Periodo de caja">
-        <button
-          type="button"
-          role="tab"
-          id="caja-scope-today"
-          aria-selected={selectedPeriod === 'current'}
-          className={`segmented-btn ${selectedPeriod === 'current' ? 'active' : ''}`}
-          onClick={() => selectPeriod('current')}
-        >
-          Turno ({formatDayLabel(currentShiftDayKey)})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="caja-scope-yesterday"
-          aria-selected={selectedPeriod === prevShiftDayKey}
-          className={`segmented-btn ${selectedPeriod === prevShiftDayKey ? 'active' : ''}`}
-          onClick={() => selectPeriod(prevShiftDayKey)}
-        >
-          Ayer{prevCount > 0 ? ` (${prevCount})` : ''}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="caja-scope-all"
-          aria-selected={selectedPeriod === 'all'}
-          className={`segmented-btn ${selectedPeriod === 'all' ? 'active' : ''}`}
-          onClick={() => selectPeriod('all')}
-        >
-          Todo ({closedTabs.length})
-        </button>
-      </div>
+      {/* Period / Shift Selector (hidden in cross-day Deudas tab) */}
+      {cajaSection !== 'deudas' && (
+        <>
+          <div className="segmented cols-3" role="tablist" aria-label="Periodo de caja">
+            <button
+              type="button"
+              role="tab"
+              id="caja-scope-today"
+              aria-selected={selectedPeriod === 'current'}
+              className={`segmented-btn ${selectedPeriod === 'current' ? 'active' : ''}`}
+              onClick={() => selectPeriod('current')}
+            >
+              Turno ({formatDayLabel(currentShiftDayKey)})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="caja-scope-yesterday"
+              aria-selected={selectedPeriod === prevShiftDayKey}
+              className={`segmented-btn ${selectedPeriod === prevShiftDayKey ? 'active' : ''}`}
+              onClick={() => selectPeriod(prevShiftDayKey)}
+            >
+              Ayer{prevCount > 0 ? ` (${prevCount})` : ''}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="caja-scope-all"
+              aria-selected={selectedPeriod === 'all'}
+              className={`segmented-btn ${selectedPeriod === 'all' ? 'active' : ''}`}
+              onClick={() => selectPeriod('all')}
+            >
+              Todo ({closedTabs.length})
+            </button>
+          </div>
 
-      {olderShiftDays.length > 0 && (
-        <div className="chips-scroll" aria-label="Turnos anteriores">
-          {olderShiftDays.map((dayKey) => {
-            const count = dayCounts.get(dayKey) ?? 0;
-            const active = selectedPeriod === dayKey;
-            return (
-              <button
-                key={dayKey}
-                type="button"
-                id={`caja-day-chip-${dayKey}`}
-                className={`filter-chip tabular ${active ? 'active' : ''}`}
-                onClick={() => selectPeriod(dayKey)}
+          {olderShiftDays.length > 0 && (
+            <div className="chips-scroll" aria-label="Turnos anteriores">
+              {olderShiftDays.map((dayKey) => {
+                const count = dayCounts.get(dayKey) ?? 0;
+                const active = selectedPeriod === dayKey;
+                return (
+                  <button
+                    key={dayKey}
+                    type="button"
+                    id={`caja-day-chip-${dayKey}`}
+                    className={`filter-chip tabular ${active ? 'active' : ''}`}
+                    onClick={() => selectPeriod(dayKey)}
+                  >
+                    {formatDayLabel(dayKey)} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {selectedPeriod === 'all' && onLoadAllHistory && (
+            <button
+              type="button"
+              id="btn-load-full-history"
+              className="btn btn-secondary btn-sm btn-block"
+              disabled={loadingFullHistory}
+              onClick={async () => {
+                setLoadingFullHistory(true);
+                try {
+                  const count = await onLoadAllHistory();
+                  onNotify(`Historial completo cargado (${count} cuentas).`, 'success');
+                } catch {
+                  onNotify('No se pudo cargar todo el historial.', 'danger');
+                } finally {
+                  setLoadingFullHistory(false);
+                }
+              }}
+            >
+              {loadingFullHistory ? 'Cargando historial…' : 'Cargar historial completo'}
+            </button>
+          )}
+        </>
+      )}
+
+      {cajaSection === 'deudas' ? (
+        <section className="form-stack" id="caja-deudas-panel" aria-label="Deudas pendientes">
+          <div className="card-elevated tabular" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
+                Deudas pendientes ({allDebtTabs.length})
+              </div>
+              <div
+                className={!showDebt ? 'masked-value' : ''}
+                style={{ fontSize: '1.2rem', fontWeight: 900, color: 'var(--accent-strong)', marginTop: 2 }}
               >
-                {formatDayLabel(dayKey)} ({count})
-              </button>
-            );
-          })}
-        </div>
-      )}
+                {displayUsd(allDebtTotals.usd, showDebt)}
+              </div>
+              <div
+                className={!showDebt ? 'masked-value' : ''}
+                style={{ fontSize: '0.8rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}
+              >
+                {displayBs(allDebtTotals.bs, showDebt)}
+              </div>
+            </div>
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', maxWidth: 230 }}>
+              Todas las deudas pendientes hasta liquidar (de todos los turnos).
+            </div>
+          </div>
 
-      {selectedPeriod === 'all' && onLoadAllHistory && (
-        <button
-          type="button"
-          id="btn-load-full-history"
-          className="btn btn-secondary btn-sm btn-block"
-          disabled={loadingFullHistory}
-          onClick={async () => {
-            setLoadingFullHistory(true);
-            try {
-              const count = await onLoadAllHistory();
-              onNotify(`Historial completo cargado (${count} cuentas).`, 'success');
-            } catch {
-              onNotify('No se pudo cargar todo el historial.', 'danger');
-            } finally {
-              setLoadingFullHistory(false);
-            }
-          }}
-        >
-          {loadingFullHistory ? 'Cargando historial…' : 'Cargar historial completo'}
-        </button>
-      )}
+          {allDebtTabs.length > 0 && (
+            <SearchInput
+              id="caja-deudas-search"
+              value={debtQuery}
+              onChange={setDebtQuery}
+              placeholder="Buscar deuda por cliente, nota o producto..."
+            />
+          )}
 
-      {cajaSection === 'juridicos' ? (
+          {allDebtTabs.length === 0 ? (
+            <div className="empty-state">
+              <h4 className="empty-state-title">Sin deudas pendientes</h4>
+            </div>
+          ) : filteredDebtTabs.length === 0 ? (
+            <div className="empty-state">
+              <h4 className="empty-state-title">Sin deudas con esa búsqueda</h4>
+            </div>
+          ) : (
+            <div className="order-lines" id="caja-debts-list">
+              {filteredDebtTabs.map((debt) => (
+                <article key={debt.id} className="debt-card" id={`debt-card-${debt.id}`}>
+                  <div className="debt-card-top">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.96rem' }}>{debt.nombre}</strong>
+                        <span className="status-pill debt">Deuda</span>
+                      </div>
+                      <div
+                        className="tabular"
+                        style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
+                      >
+                        {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)} · BCV Bs{' '}
+                        {formatRate(debt.bcvRateSnapshot)}
+                      </div>
+                      {debt.debtNote && (
+                        <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                          {debt.debtNote}
+                        </div>
+                      )}
+                    </div>
+                    <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div
+                        className={!showDebt ? 'masked-value' : ''}
+                        style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--accent-strong)' }}
+                      >
+                        {displayUsd(debt.totalUsd, showDebt)}
+                      </div>
+                      <div
+                        className={!showDebt ? 'masked-value' : ''}
+                        style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--lagoon-strong)' }}
+                      >
+                        {displayBs(debt.totalBs, showDebt)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      id={`btn-settle-debt-${debt.id}`}
+                      className="btn btn-sm btn-primary"
+                      style={{ flex: 1 }}
+                      onClick={() => setSettlingDebtTab(debt)}
+                    >
+                      <IconCheck size={17} />
+                      <span>Cobrar / Liquidar deuda</span>
+                    </button>
+                    <button
+                      type="button"
+                      id={`btn-copy-debt-${debt.id}`}
+                      className="btn btn-sm btn-secondary"
+                      style={{ padding: '0 12px', flexShrink: 0 }}
+                      onClick={async () => {
+                        const text = formatWhatsAppTabText({
+                          businessName,
+                          tabName: debt.nombre,
+                          items: debt.items.map((i) => ({
+                            nombre: i.nombre,
+                            cantidad: i.cantidad,
+                            subtotalUsd: i.subtotalUsd,
+                          })),
+                          totalUsd: debt.totalUsd,
+                          totalBs: debt.totalBs,
+                          bcvRate: debt.bcvRateSnapshot,
+                          isDebt: true,
+                          debtNote: debt.debtNote,
+                        });
+                        const ok = await copyPlainText(text);
+                        onNotify(
+                          ok ? 'Deuda copiada para WhatsApp.' : 'No se pudo copiar.',
+                          ok ? 'success' : 'warn',
+                        );
+                      }}
+                      aria-label={`Copiar deuda de ${debt.nombre}`}
+                      title="Copiar para WhatsApp"
+                    >
+                      <IconCopy size={15} />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : cajaSection === 'juridicos' ? (
         <section className="form-stack" id="caja-juridicos-panel" aria-label="Pagos jurídicos por facturar">
           <div className="card-elevated tabular" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
             <div>
@@ -1235,105 +1420,6 @@ export function CajaView({
               </span>
             </div>
           </details>
-
-          {/* Pending Debts Section (with Cobrar / Liquidar deuda button) */}
-      {summary.deuda.tabs.length > 0 && (
-        <section aria-label="Deudas pendientes">
-          <div className="section-header" style={{ marginBottom: 8 }}>
-            <h3 className="section-title" style={{ fontSize: '0.94rem', color: 'var(--accent-strong)' }}>
-              Deudas pendientes ({summary.deuda.tabs.length})
-            </h3>
-          </div>
-          <div className="order-lines" id="caja-debts-list">
-            {summary.deuda.tabs.map((debt) => (
-              <article key={debt.id} className="debt-card" id={`debt-card-${debt.id}`}>
-                <div className="debt-card-top">
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '0.96rem' }}>{debt.nombre}</strong>
-                      <span className="status-pill debt">Deuda</span>
-                    </div>
-                    <div
-                      className="tabular"
-                      style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}
-                    >
-                      {formatDayLabel(debt.dayKey)} · {formatTime(debt.closedAt)} · BCV Bs{' '}
-                      {formatRate(debt.bcvRateSnapshot)}
-                    </div>
-                    {debt.debtNote && (
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-                        {debt.debtNote}
-                      </div>
-                    )}
-                  </div>
-                  <div className="tabular" style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div
-                      className={!showDebt ? 'masked-value' : ''}
-                      style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--accent-strong)' }}
-                    >
-                      {displayUsd(debt.totalUsd, showDebt)}
-                    </div>
-                    <div
-                      className={!showDebt ? 'masked-value' : ''}
-                      style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--lagoon-strong)' }}
-                    >
-                      {displayBs(debt.totalBs, showDebt)}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                  {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
-                </div>
-
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    id={`btn-settle-debt-${debt.id}`}
-                    className="btn btn-sm btn-primary"
-                    style={{ flex: 1 }}
-                    onClick={() => setSettlingDebtTab(debt)}
-                  >
-                    <IconCheck size={17} />
-                    <span>Cobrar / Liquidar deuda</span>
-                  </button>
-                  <button
-                    type="button"
-                    id={`btn-copy-debt-${debt.id}`}
-                    className="btn btn-sm btn-secondary"
-                    style={{ padding: '0 12px', flexShrink: 0 }}
-                    onClick={async () => {
-                      const text = formatWhatsAppTabText({
-                        businessName,
-                        tabName: debt.nombre,
-                        items: debt.items.map((i) => ({
-                          nombre: i.nombre,
-                          cantidad: i.cantidad,
-                          subtotalUsd: i.subtotalUsd,
-                        })),
-                        totalUsd: debt.totalUsd,
-                        totalBs: debt.totalBs,
-                        bcvRate: debt.bcvRateSnapshot,
-                        isDebt: true,
-                        debtNote: debt.debtNote,
-                      });
-                      const ok = await copyPlainText(text);
-                      onNotify(
-                        ok ? 'Deuda copiada para WhatsApp.' : 'No se pudo copiar.',
-                        ok ? 'success' : 'warn',
-                      );
-                    }}
-                    aria-label={`Copiar deuda de ${debt.nombre}`}
-                    title="Copiar para WhatsApp"
-                  >
-                    <IconCopy size={15} />
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* Closed Tabs History List */}
       <section aria-label="Cuentas cerradas">
