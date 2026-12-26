@@ -79,7 +79,7 @@ interface CajaViewProps {
   onFetchReceipt?: (receiptId: string) => Promise<PaymentReceipt | null>;
   onLoadAllHistory?: () => Promise<number>;
   onCloseShift?: (dayKey: string, turnOffStaff: boolean) => void;
-  onUpdateTodayCashFund: (dayKey: string, fund: ShiftCashFund) => void;
+  onUpdateTodayCashFund: (dayKey: string, fund: ShiftCashFund) => Promise<boolean> | boolean | void;
   onSettleDebt: (
     tabId: string,
     payments: PaymentAllocation[],
@@ -166,8 +166,14 @@ export function CajaView({
   // Independent draft strings for Fondo Caja ($ and Bs never auto-convert into each other)
   const [draftFundUsd, setDraftFundUsd] = useState<string | null>(null);
   const [draftFundBs, setDraftFundBs] = useState<string | null>(null);
+  const [optimisticFund, setOptimisticFund] = useState<{
+    dayKey: string;
+    fund: ShiftCashFund;
+    seq: number;
+  } | null>(null);
   const fundTimerRef = useRef<number | null>(null);
   const pendingFundRef = useRef<{ dayKey: string; fund: ShiftCashFund } | null>(null);
+  const saveSeqRef = useRef(0);
   const onUpdateFundRef = useRef(onUpdateTodayCashFund);
   useEffect(() => {
     onUpdateFundRef.current = onUpdateTodayCashFund;
@@ -181,7 +187,19 @@ export function CajaView({
     const pending = pendingFundRef.current;
     if (pending) {
       pendingFundRef.current = null;
-      onUpdateFundRef.current(pending.dayKey, pending.fund);
+      const seq = saveSeqRef.current + 1;
+      saveSeqRef.current = seq;
+      setOptimisticFund({ dayKey: pending.dayKey, fund: pending.fund, seq });
+      const result = onUpdateFundRef.current(pending.dayKey, pending.fund);
+      if (result && typeof (result as Promise<boolean>).then === 'function') {
+        void (result as Promise<boolean>).then((ok) => {
+          if (ok === false) {
+            setOptimisticFund((prev) => (prev && prev.seq === seq ? null : prev));
+          }
+        });
+      } else if (result === false) {
+        setOptimisticFund((prev) => (prev && prev.seq === seq ? null : prev));
+      }
     }
   };
 
@@ -193,7 +211,7 @@ export function CajaView({
       const pending = pendingFundRef.current;
       if (pending) {
         pendingFundRef.current = null;
-        onUpdateFundRef.current(pending.dayKey, pending.fund);
+        void onUpdateFundRef.current(pending.dayKey, pending.fund);
       }
     };
   }, []);
@@ -220,7 +238,23 @@ export function CajaView({
         ? currentShiftDayKey
         : selectedPeriod;
 
-  const activeCashFund = cashFundsByDay[activeDayKey] ?? defaultCashFund;
+  const storedCashFund = cashFundsByDay[activeDayKey];
+  const activeCashFund =
+    optimisticFund && optimisticFund.dayKey === activeDayKey
+      ? optimisticFund.fund
+      : (storedCashFund ?? defaultCashFund);
+
+  useEffect(() => {
+    if (!optimisticFund || optimisticFund.dayKey !== activeDayKey || !storedCashFund) {
+      return;
+    }
+    if (
+      round2(storedCashFund.usd) === round2(optimisticFund.fund.usd) &&
+      round2(storedCashFund.bs) === round2(optimisticFund.fund.bs)
+    ) {
+      setOptimisticFund(null);
+    }
+  }, [optimisticFund, activeDayKey, storedCashFund]);
 
   const fundUsdDisplay = draftFundUsd ?? String(activeCashFund.usd);
   const fundBsDisplay = draftFundBs ?? String(activeCashFund.bs);
@@ -1076,6 +1110,11 @@ export function CajaView({
                   disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
                   value={fundUsdDisplay}
                   onChange={(e) => handleFundUsdChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
                   onBlur={() => {
                     flushPendingFund();
                     setDraftFundUsd(null);
@@ -1093,6 +1132,11 @@ export function CajaView({
                   disabled={!canClearCaja && Boolean(activeCashFund.closedAt)}
                   value={fundBsDisplay}
                   onChange={(e) => handleFundBsChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
                   onBlur={() => {
                     flushPendingFund();
                     setDraftFundBs(null);

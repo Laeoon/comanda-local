@@ -679,27 +679,44 @@ export default function App() {
     }
   };
 
-  const handleUpdateTodayCashFund = (dayKey: string, fund: ShiftCashFund) => {
+  const handleUpdateTodayCashFund = async (
+    dayKey: string,
+    fund: ShiftCashFund,
+  ): Promise<boolean> => {
     const safeFund: ShiftCashFund = {
       ...fund,
       usd: round2(Math.max(0, fund.usd)),
       bs: round2(Math.max(0, fund.bs)),
     };
     if (useCloud) {
-      void saveCashFundDoc(dayKey, safeFund).catch(() => {
-        showToast('No se pudo guardar el fondo de caja.', 'danger');
-      });
-    } else {
-      const now = new Date().toISOString();
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        cashFundsByDay: {
-          ...prev.cashFundsByDay,
-          [dayKey]: safeFund,
-        },
-      }));
+      try {
+        await saveCashFundDoc(dayKey, safeFund);
+        return true;
+      } catch (err: unknown) {
+        console.error('[Comanda] saveCashFundDoc:', err);
+        const code =
+          err && typeof err === 'object' && 'code' in err
+            ? String((err as { code: unknown }).code)
+            : '';
+        showToast(
+          code
+            ? `No se pudo guardar el fondo de caja (${code}).`
+            : 'No se pudo guardar el fondo de caja.',
+          'danger',
+        );
+        return false;
+      }
     }
+    const now = new Date().toISOString();
+    setLocalState((prev) => ({
+      ...prev,
+      updatedAt: now,
+      cashFundsByDay: {
+        ...prev.cashFundsByDay,
+        [dayKey]: safeFund,
+      },
+    }));
+    return true;
   };
 
   // --- Tabs / Comandas ---
