@@ -23,44 +23,32 @@ import {
 } from './data/accounting.ts';
 import { loadState, saveState } from './data/storage.ts';
 import {
-  adjustProductStockTx,
   closeOpenTabAtomicDoc,
   decrementProductsStockTx,
   deleteOpenTabDoc,
-  deleteProductDoc,
-  deleteStockItemDoc,
   fetchPaymentReceiptDoc,
   incrementProductUsageDoc,
   partialPayOpenTabAtomicDoc,
-  saveBossInboxItemDoc,
   saveCashFundDoc,
   saveClosedTabDoc,
-  saveInternalConsumptionDoc,
   saveJuridicoCheckDoc,
   saveSettingsDoc,
   saveWasteLogDoc,
-  setProductAvailabilityDoc,
-  setProductsAvailabilityBatch,
   settleClosedTabDebtDoc,
   updateBcvRateDoc,
-  updateBossInboxStatusDoc,
   updateOpenTabItemsDoc,
-  updateProductStockDoc,
   upsertOpenTabDoc,
-  upsertProductDoc,
-  upsertStockItemDoc,
 } from './firebase/db.ts';
 import { useCloudSync } from './firebase/useCloudSync.ts';
 import { useAdminActions } from './hooks/useAdminActions.ts';
+import { useInventoryActions } from './hooks/useInventoryActions.ts';
 import type {
   AppSettings,
   AppState,
   BossInboxItem,
   ClosedTab,
   InboxArea,
-  InboxStatus,
   InternalConsumption,
-  InternalConsumptionCategory,
   JuridicoCheck,
   NavTab,
   OpenTab,
@@ -2372,367 +2360,35 @@ export default function App() {
     return true;
   };
 
-  // --- Inventory CRUD (Menu Products + Role-Scoped StockItems + Waste + Internal) ---
-  const handleAddProduct = (data: Omit<Product, 'id' | 'usageCount'>) => {
-    const now = new Date().toISOString();
-    const nextProduct: Product = {
-      ...data,
-      id: generateId('prod'),
-      usageCount: 0,
-      available: data.available ?? true,
-    };
-    if (useCloud) {
-      void upsertProductDoc(nextProduct)
-        .then(() => showToast(`Producto "${data.nombre}" creado.`, 'success'))
-        .catch(() => showToast('No se pudo crear el producto.', 'danger'));
-    } else {
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        products: [nextProduct, ...prev.products],
-      }));
-      showToast(`Producto "${data.nombre}" creado.`, 'success');
-    }
-  };
-
-  const handleUpdateProduct = (id: string, data: Omit<Product, 'id' | 'usageCount'>) => {
-    const now = new Date().toISOString();
-    const existing = products.find((p) => p.id === id);
-    if (!existing) return;
-    const updatedProduct: Product = { ...existing, ...data };
-    if (useCloud) {
-      void upsertProductDoc(updatedProduct)
-        .then(() => {
-          // Keep open tabs / station queues in sync when a product is renamed or repriced
-          for (const tab of openTabs) {
-            const hasMatch =
-              tab.items.some((i) => i.productId === id) ||
-              Boolean(tab.draftItems?.some((i) => i.productId === id));
-            if (!hasMatch) continue;
-            const syncedTab: OpenTab = {
-              ...tab,
-              updatedAt: now,
-              items: tab.items.map((item) =>
-                item.productId === id
-                  ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
-                  : item,
-              ),
-              ...(tab.draftItems
-                ? {
-                    draftItems: tab.draftItems.map((item) =>
-                      item.productId === id
-                        ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
-                        : item,
-                    ),
-                  }
-                : {}),
-            };
-            void upsertOpenTabDoc(syncedTab).catch(() => undefined);
-          }
-        })
-        .catch(() => {
-          showToast('No se pudo actualizar el producto.', 'danger');
-        });
-    } else {
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        products: prev.products.map((p) => (p.id === id ? updatedProduct : p)),
-        openTabs: prev.openTabs.map((tab) => ({
-          ...tab,
-          items: tab.items.map((item) =>
-            item.productId === id
-              ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
-              : item,
-          ),
-          ...(tab.draftItems
-            ? {
-                draftItems: tab.draftItems.map((item) =>
-                  item.productId === id
-                    ? { ...item, nombre: data.nombre, precioUsd: data.precioUsd }
-                    : item,
-                ),
-              }
-            : {}),
-        })),
-      }));
-    }
-    showToast(`"${data.nombre}" actualizado.`, 'success');
-  };
-
-  const handleDeleteProduct = (id: string) => {
-    if (useCloud) {
-      void deleteProductDoc(id)
-        .then(() => showToast('Producto eliminado del inventario.', 'neutral'))
-        .catch(() => showToast('No se pudo eliminar el producto.', 'danger'));
-    } else {
-      const now = new Date().toISOString();
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        products: prev.products.filter((p) => p.id !== id),
-      }));
-      showToast('Producto eliminado del inventario.', 'neutral');
-    }
-  };
-
-  const handleAdjustStock = (id: string, delta: number) => {
-    const existing = products.find((p) => p.id === id);
-    if (!existing) return;
-    if (useCloud) {
-      void adjustProductStockTx(existing.id, delta).catch(() => {
-        showToast('No se pudo ajustar el stock.', 'danger');
-      });
-    } else {
-      const nextStock = Math.max(0, existing.stock + delta);
-      const now = new Date().toISOString();
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        products: prev.products.map((p) => (p.id === id ? { ...p, stock: nextStock } : p)),
-      }));
-    }
-  };
-
-  const handleSetStock = (id: string, stock: number) => {
-    const existing = products.find((p) => p.id === id);
-    if (!existing) return;
-    const nextStock = Math.max(0, Math.floor(stock));
-    if (useCloud) {
-      void updateProductStockDoc(existing.id, nextStock).catch(() => {
-        showToast('No se pudo actualizar el stock.', 'danger');
-      });
-    } else {
-      const now = new Date().toISOString();
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        products: prev.products.map((p) => (p.id === id ? { ...p, stock: nextStock } : p)),
-      }));
-    }
-  };
-
-  const handleToggleProductAvailable = (productId: string) => {
-    const existing = products.find((p) => p.id === productId);
-    if (!existing) return;
-    const nextAvail = existing.available === false ? true : false;
-    if (useCloud) {
-      void setProductAvailabilityDoc(productId, nextAvail)
-        .then(() => {
-          showToast(
-            nextAvail ? `${existing.nombre} activado.` : `${existing.nombre} marcado en OFF.`,
-            nextAvail ? 'success' : 'warn',
-          );
-        })
-        .catch(() => {
-          showToast('No se pudo cambiar la disponibilidad.', 'danger');
-        });
-    } else {
-      const now = new Date().toISOString();
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        products: prev.products.map((p) =>
-          p.id === productId ? { ...p, available: nextAvail } : p,
-        ),
-      }));
-      showToast(
-        nextAvail ? `${existing.nombre} activado.` : `${existing.nombre} marcado en OFF.`,
-        nextAvail ? 'success' : 'warn',
-      );
-    }
-  };
-
-  const handleActivateAllProducts = (productIds: string[]) => {
-    if (productIds.length === 0) return;
-    const idSet = new Set(productIds);
-    if (useCloud) {
-      void setProductsAvailabilityBatch(productIds, true)
-        .then(() => {
-          showToast(productIds.length === 1 ? '1 producto activado.' : `${productIds.length} productos activados.`, 'success');
-        })
-        .catch(() => {
-          showToast('No se pudieron activar los productos.', 'danger');
-        });
-    } else {
-      const now = new Date().toISOString();
-      setLocalState((prev) => ({
-        ...prev,
-        updatedAt: now,
-        products: prev.products.map((p) => (idSet.has(p.id) ? { ...p, available: true } : p)),
-      }));
-      showToast(productIds.length === 1 ? '1 producto activado.' : `${productIds.length} productos activados.`, 'success');
-    }
-  };
-
-  const handleSaveStockItem = (item: StockItem) => {
-    if (useCloud) {
-      void upsertStockItemDoc(item).catch(() => { showToast('No se pudo guardar el insumo.', 'danger'); });
-    } else {
-      setLocalStockItems((prev) => {
-        const exists = prev.some((s) => s.id === item.id);
-        return exists ? prev.map((s) => (s.id === item.id ? item : s)) : [item, ...prev];
-      });
-    }
-  };
-
-  const handleDeleteStockItem = (itemId: string) => {
-    if (useCloud) {
-      void deleteStockItemDoc(itemId).catch(() => { showToast('No se pudo eliminar el insumo.', 'danger'); });
-    } else {
-      setLocalStockItems((prev) => prev.filter((s) => s.id !== itemId));
-    }
-    showToast('Insumo eliminado.', 'neutral');
-  };
-
-  const handleLogWaste = (payload: {
-    area: 'barra' | 'cocina' | 'empaques';
-    itemName: string;
-    quantity: number;
-    unit: string;
-    reason: string;
-    note?: string;
-    stockItemId?: string;
-    productId?: string;
-  }) => {
-    const now = new Date();
-    const nowIso = now.toISOString();
-    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
-
-    let valueUsd = 0;
-    if (payload.productId) {
-      const prod = products.find((p) => p.id === payload.productId);
-      if (prod) {
-        valueUsd = round2(prod.precioUsd * payload.quantity);
-        handleAdjustStock(prod.id, -payload.quantity);
-      }
-    } else if (payload.stockItemId) {
-      const st = stockItems.find((s) => s.id === payload.stockItemId);
-      if (st) {
-        handleSaveStockItem({
-          ...st,
-          stock: Math.max(0, st.stock - payload.quantity),
-          updatedAt: nowIso,
-        });
-      }
-    }
-
-    const log: WasteLog = {
-      id: generateId('waste'),
-      dayKey,
-      area: payload.area,
-      source: 'interno',
-      itemName: payload.itemName,
-      quantity: payload.quantity,
-      unit: payload.unit,
-      reason: payload.reason,
-      note: payload.note,
-      valueUsd,
-      reportedByUid: actorUid,
-      reportedByName: actorName,
-      createdAt: nowIso,
-    };
-
-    if (useCloud) {
-      void saveWasteLogDoc(log).catch(() => { showToast('No se pudo registrar la merma.', 'danger'); });
-    } else {
-      setLocalWasteLogs((prev) => [log, ...prev]);
-    }
-    showToast(`Merma registrada: ${payload.quantity} ${payload.itemName}.`, 'warn');
-  };
-
-  const handleLogInternalConsumption = (payload: {
-    category: InternalConsumptionCategory;
-    itemName: string;
-    quantity: number;
-    note?: string;
-    stockItemId?: string;
-    productId?: string;
-  }) => {
-    const now = new Date();
-    const nowIso = now.toISOString();
-    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
-
-    let valueUsd = 0;
-    if (payload.productId) {
-      const prod = products.find((p) => p.id === payload.productId);
-      if (prod) {
-        valueUsd = round2(prod.precioUsd * payload.quantity);
-        handleAdjustStock(prod.id, -payload.quantity);
-      }
-    } else if (payload.stockItemId) {
-      const st = stockItems.find((s) => s.id === payload.stockItemId);
-      if (st) {
-        handleSaveStockItem({
-          ...st,
-          stock: Math.max(0, st.stock - payload.quantity),
-          updatedAt: nowIso,
-        });
-      }
-    }
-
-    const record: InternalConsumption = {
-      id: generateId('cons'),
-      dayKey,
-      category: payload.category,
-      itemName: payload.itemName,
-      quantity: payload.quantity,
-      note: payload.note,
-      valueUsd,
-      recordedByUid: actorUid,
-      recordedByName: actorName,
-      createdAt: nowIso,
-    };
-
-    if (useCloud) {
-      void saveInternalConsumptionDoc(record).catch(() => { showToast('No se pudo guardar el consumo interno.', 'danger'); });
-    } else {
-      setLocalInternalConsumption((prev) => [record, ...prev]);
-    }
-    showToast(`Consumo interno registrado: ${payload.itemName}.`, 'success');
-  };
-
-  // --- Boss Inbox ---
-  const handleSendBossRequest = (payload: {
-    fromArea: InboxArea;
-    title: string;
-    note?: string;
-    urgency: 'normal' | 'urgente';
-  }) => {
-    const now = new Date();
-    const nowIso = now.toISOString();
-    const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
-    const item: BossInboxItem = {
-      id: generateId('req'),
-      dayKey,
-      fromUid: actorUid,
-      fromName: actorName,
-      fromArea: payload.fromArea,
-      title: payload.title,
-      note: payload.note,
-      urgency: payload.urgency,
-      status: 'open',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-    if (useCloud) {
-      void saveBossInboxItemDoc(item).catch(() => { showToast('No se pudo enviar la solicitud.', 'danger'); });
-    } else {
-      setLocalBossInbox((prev) => [item, ...prev]);
-    }
-    showToast('Solicitud enviada a la bandeja del Jefe.', 'success');
-  };
-
-  const handleUpdateBossInboxStatus = (item: BossInboxItem, status: InboxStatus) => {
-    if (useCloud) {
-      void updateBossInboxStatusDoc(item, status).catch(() => { showToast('No se pudo actualizar la solicitud.', 'danger'); });
-    } else {
-      const nowIso = new Date().toISOString();
-      setLocalBossInbox((prev) =>
-        prev.map((i) => (i.id === item.id ? { ...i, status, updatedAt: nowIso } : i)),
-      );
-    }
-  };
+  const {
+    handleAddProduct,
+    handleUpdateProduct,
+    handleDeleteProduct,
+    handleAdjustStock,
+    handleSetStock,
+    handleToggleProductAvailable,
+    handleActivateAllProducts,
+    handleSaveStockItem,
+    handleDeleteStockItem,
+    handleLogWaste,
+    handleLogInternalConsumption,
+    handleSendBossRequest,
+    handleUpdateBossInboxStatus,
+  } = useInventoryActions({
+    useCloud,
+    actorUid,
+    actorName,
+    shiftCutoffHour: settings.shiftCutoffHour,
+    products,
+    openTabs,
+    stockItems,
+    setLocalState,
+    setLocalStockItems,
+    setLocalWasteLogs,
+    setLocalInternalConsumption,
+    setLocalBossInbox,
+    showToast,
+  });
 
   const {
     handleUpdateTeamUser,
