@@ -24,12 +24,13 @@ npm run lint && npx tsc -b && npm test && npm run build
 
 **NO leer completos de golpe**; usar `rg -n` primero y leer solo rangos necesarios:
 
-- `src/App.tsx` (~3.7k líneas) — estado global, permisos, cobros, mesas, fondo de caja y equipos.
-- `src/index.css` (~3.6k líneas) — estilos globales (`< 960px` móvil, `>= 960px` escritorio).
+- `src/App.tsx` (~1.4k líneas) — shell de la app, estado global, permisos, navegación y overlays.
 - `firestore.rules` (~1.2k líneas) — seguridad y validación de esquemas.
 
 **Ir directo a estos módulos pequeños por dominio:**
 
+- `src/hooks/` — `useTabActions.ts` (mesas/rondas/colas), `useCheckoutActions.ts` (cobros/parcial/detallado/deudas/jurídicos), `useInventoryActions.ts` (productos/insumos/mermas/bandeja), `useAdminActions.ts` (equipo/turno/respaldos/reset), `actionTypes.ts`.
+- `src/styles/` (importados en orden desde `src/index.css`) — `tokens-base.css`, `shell-ui.css`, `comanda.css`, `views-caja.css`, `forms-overlays.css`, `responsive-desktop.css`.
 - `src/types.ts` — tipos, canales canónicos (`PaymentChannelId`) y permisos combinables (`getEffectivePermissions`).
 - `src/data/accounting.ts` — `MAX_MIXED_PAYMENT_CHANNELS = 3`, balance mixto, `normalizeBalancedAllocations`, `computeClosureSummary` y jurídicos.
 - `src/data/storage.ts` — migraciones, sanitización y respaldo local.
