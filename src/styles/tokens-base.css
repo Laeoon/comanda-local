@@ -1,70 +1,91 @@
 /* ==========================================================================
-   Comanda Local — Estética "Caribe 1978" (Oscuro & Claro)
-   Base verde selva nocturna · Naranja mango · Turquesa laguna
+   PLAY · CAFÉ — Sistema de Diseño (Oscuro Obsidian & Claro Neutro)
+   Acento de marca: Coral-Red #E63946 · Esmeralda #10B981 · Ámbar #F59E0B
    Zero external dependencies / Zero network font requests
    ========================================================================== */
 
 :root,
-[data-theme='caribe_dark'] {
+[data-theme='caribe_dark'],
+[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg-backdrop: #050c0a;
-  --bg-app: #091412;
-  --bg-surface: #0e1f1c;
-  --bg-elevated: #132925;
-  --bg-interactive: #193630;
-  --bg-input: #07110f;
-  --bg-header: rgba(9, 20, 18, 0.94);
-  --bg-nav: rgba(11, 24, 21, 0.97);
+  --brand-coral: #e63946;
+  --brand-coral-hover: #d12c39;
+  --brand-coral-soft: rgba(230, 57, 70, 0.12);
+  --brand-coral-border: rgba(230, 57, 70, 0.34);
 
-  --border-subtle: #152d28;
-  --border-default: #1c3832;
-  --border-strong: #2b544c;
+  /* Obsidian Night Palette (High Priority) */
+  --bg-backdrop: #060608;
+  --bg-app: #0b0b0d;
+  --bg-surface: #141418;
+  --bg-elevated: #1c1c22;
+  --bg-interactive: #25252d;
+  --bg-input: #0e0e12;
+  --bg-header: rgba(11, 11, 13, 0.78);
+  --bg-nav: rgba(16, 16, 20, 0.8);
+  --glass-specular: rgba(255, 255, 255, 0.12);
+  --glass-border: rgba(255, 255, 255, 0.09);
 
-  --text-primary: #eef6f4;
-  --text-secondary: #9bbab2;
-  --text-muted: #65877e;
+  /* Hairline Borders (no border soup) */
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-default: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  /* Naranja mango (primary action / active tab / Cobrar CTA) */
-  --accent: #ff6b1a;
-  --accent-strong: #ff823d;
-  --accent-ink: #091412;
-  --accent-soft: rgba(255, 107, 26, 0.16);
-  --accent-border: rgba(255, 107, 26, 0.45);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
 
-  /* Turquesa laguna (secondary reference / BCV badge / status) */
-  --lagoon: #14b8a6;
-  --lagoon-strong: #2dd4bf;
-  --lagoon-ink: #051614;
-  --lagoon-soft: rgba(20, 184, 166, 0.16);
-  --lagoon-border: rgba(20, 184, 166, 0.45);
+  /* Primary Brand Accent — STRICTLY for main CTAs & active brand focus */
+  --accent: var(--brand-coral);
+  --accent-strong: var(--brand-coral-hover);
+  --accent-ink: #ffffff;
+  --accent-soft: var(--brand-coral-soft);
+  --accent-border: var(--brand-coral-border);
 
-  --success: #22c55e;
-  --success-ink: #051c0d;
-  --success-soft: rgba(34, 197, 94, 0.15);
-  --success-text: #86efac;
+  /* Neutral Active Controls (Filter Chips & Segmented Controls) */
+  --control-active-bg: #fafafa;
+  --control-active-ink: #0b0b0d;
+  --control-track-bg: #141418;
 
+  /* Semantic Emerald — STRICTLY for BCV, OK, and ON */
+  --lagoon: #10b981;
+  --lagoon-strong: #34d399;
+  --lagoon-ink: #052e16;
+  --lagoon-soft: rgba(16, 185, 129, 0.14);
+  --lagoon-border: rgba(16, 185, 129, 0.34);
+
+  --success: #10b981;
+  --success-ink: #052e16;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --success-text: #6ee7b7;
+
+  /* Semantic Amber — Low stock & pending */
   --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.16);
+  --warning-soft: rgba(245, 158, 11, 0.14);
   --warning-text: #fcd34d;
 
-  --danger: #ef4444;
+  /* Muted Red — Agotado & Merma */
+  --danger: #dc4c56;
   --danger-ink: #ffffff;
-  --danger-soft: rgba(239, 68, 68, 0.17);
-  --danger-text: #fca5a5;
+  --danger-soft: rgba(220, 76, 86, 0.14);
+  --danger-text: #fda4af;
 
-  --radius-sm: 8px;
+  /* Logo ring color */
+  --brand-ring: #ffffff;
+
+  --radius-sm: 10px;
   --radius-md: 12px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
   --radius-full: 9999px;
 
-  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.34);
-  --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.68);
-  --shadow-sheet: 0 -10px 32px rgba(0, 0, 0, 0.62);
+  /* Multi-layered ambient shadows */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.38), 0 8px 24px -8px rgba(0, 0, 0, 0.56);
+  --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.44), 0 18px 42px -8px rgba(0, 0, 0, 0.72);
+  --shadow-sheet: 0 -4px 20px rgba(0, 0, 0, 0.45), 0 -16px 40px rgba(0, 0, 0, 0.6);
 
-  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
-    sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --header-h: 58px;
@@ -73,55 +94,70 @@
   --app-max-w: 520px;
 }
 
-[data-theme='caribe_light'] {
+[data-theme='caribe_light'],
+[data-theme='light'] {
   color-scheme: light;
 
-  --bg-backdrop: #dce2da;
-  --bg-app: #efece3;
-  --bg-surface: #faf8f3;
-  --bg-elevated: #f1eee5;
-  --bg-interactive: #e5e1d5;
+  --bg-backdrop: #ebedf0;
+  --bg-app: #f6f6f7;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f2f2f5;
+  --bg-interactive: #e7e7ec;
   --bg-input: #ffffff;
-  --bg-header: rgba(239, 236, 227, 0.95);
-  --bg-nav: rgba(250, 248, 243, 0.97);
+  --bg-header: rgba(246, 246, 247, 0.82);
+  --bg-nav: rgba(255, 255, 255, 0.84);
+  --glass-specular: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(17, 17, 19, 0.08);
 
-  --border-subtle: #d9d6ca;
-  --border-default: #c0c6bc;
-  --border-strong: #92a199;
+  --border-subtle: rgba(17, 17, 19, 0.05);
+  --border-default: rgba(17, 17, 19, 0.08);
+  --border-strong: rgba(17, 17, 19, 0.16);
 
-  --text-primary: #0b1a17;
-  --text-secondary: #304b45;
-  --text-muted: #5a726c;
+  --text-primary: #111113;
+  --text-secondary: #6b7280;
+  --text-muted: #8b909a;
 
-  --accent: #f05a0c;
-  --accent-strong: #d94a00;
+  --accent: var(--brand-coral);
+  --accent-strong: var(--brand-coral-hover);
   --accent-ink: #ffffff;
-  --accent-soft: rgba(240, 90, 12, 0.13);
-  --accent-border: rgba(240, 90, 12, 0.45);
+  --accent-soft: var(--brand-coral-soft);
+  --accent-border: var(--brand-coral-border);
 
-  --lagoon: #0d9488;
-  --lagoon-strong: #0f766e;
+  /* Neutral Active Controls */
+  --control-active-bg: #111113;
+  --control-active-ink: #ffffff;
+  --control-track-bg: #ececef;
+
+  /* Semantic Emerald */
+  --lagoon: #10b981;
+  --lagoon-strong: #047857;
   --lagoon-ink: #ffffff;
-  --lagoon-soft: rgba(13, 148, 136, 0.13);
-  --lagoon-border: rgba(13, 148, 136, 0.42);
+  --lagoon-soft: rgba(16, 185, 129, 0.12);
+  --lagoon-border: rgba(16, 185, 129, 0.3);
 
-  --success: #15803d;
+  --success: #10b981;
   --success-ink: #ffffff;
-  --success-soft: rgba(21, 128, 61, 0.12);
-  --success-text: #166534;
+  --success-soft: rgba(16, 185, 129, 0.12);
+  --success-text: #047857;
 
-  --warning: #b45309;
-  --warning-soft: rgba(180, 83, 9, 0.12);
-  --warning-text: #92400e;
+  /* Semantic Amber */
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.13);
+  --warning-text: #b45309;
 
-  --danger: #dc2626;
+  /* Muted Red */
+  --danger: #c84b55;
   --danger-ink: #ffffff;
-  --danger-soft: rgba(220, 38, 38, 0.12);
-  --danger-text: #991b1b;
+  --danger-soft: rgba(200, 75, 85, 0.11);
+  --danger-text: #9f2933;
 
-  --shadow-card: 0 2px 8px rgba(11, 26, 23, 0.06);
-  --shadow-float: 0 12px 30px rgba(11, 26, 23, 0.18);
-  --shadow-sheet: 0 -8px 26px rgba(11, 26, 23, 0.16);
+  /* Logo ring color */
+  --brand-ring: #111113;
+
+  /* Multi-layered ambient shadows */
+  --shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04), 0 6px 20px -8px rgba(17, 17, 19, 0.08);
+  --shadow-float: 0 4px 12px rgba(17, 17, 19, 0.08), 0 16px 36px -8px rgba(17, 17, 19, 0.14);
+  --shadow-sheet: 0 -4px 16px rgba(17, 17, 19, 0.06), 0 -16px 36px rgba(17, 17, 19, 0.12);
 }
 
 *,
@@ -145,6 +181,15 @@ body {
   overscroll-behavior-y: none;
 }
 
+h1,
+h2,
+h3,
+.section-title,
+.brand-title,
+.active-tab-title {
+  letter-spacing: -0.02em;
+}
+
 button,
 input,
 select,
@@ -160,6 +205,8 @@ button {
   padding: 0;
   touch-action: manipulation;
   user-select: none;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease,
+    border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 button:disabled {
@@ -192,9 +239,13 @@ button:focus-visible {
 .order-line-unit,
 .product-card-usd,
 .product-card-bs,
+.quick-product-usd,
+.quick-product-bs,
 .stock-direct-input,
 .stock-quick-btn,
-.closure-num {
+.closure-num,
+.kpi-value,
+.table-card-total {
   font-variant-numeric: tabular-nums;
 }
 
@@ -204,5 +255,5 @@ button:focus-visible {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--lagoon-strong);
+  color: var(--text-secondary);
 }

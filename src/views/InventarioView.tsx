@@ -276,9 +276,6 @@ export function InventarioView({
             </button>
           ))}
         </div>
-        <span className="chips-scroll-hint" aria-hidden="true">
-          ›
-        </span>
       </div>
 
       {/* Product Cards */}

@@ -635,3 +635,111 @@
   padding-top: 7px;
   font-size: 0.84rem;
 }
+
+/* Stock Hub Cards — Tonal layering + compact joined stepper */
+.inv-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-shadow: var(--shadow-card);
+}
+
+.inv-card.is-low {
+  border-color: rgba(245, 158, 11, 0.34);
+}
+
+.inv-card.is-out {
+  border-color: rgba(220, 76, 86, 0.32);
+}
+
+.inv-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stock-quick-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stock-joined-stepper {
+  display: inline-flex;
+  align-items: stretch;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.stock-stepper-btn {
+  min-width: 34px;
+  height: 32px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.stock-stepper-btn:hover:not(:disabled) {
+  background: var(--bg-interactive);
+}
+
+.stock-stepper-btn.plus {
+  color: var(--lagoon-strong);
+}
+
+.stock-stepper-val {
+  min-width: 30px;
+  height: 32px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  border-left: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.stock-ghost-pill {
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stock-ghost-pill:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.stock-ghost-pill.danger {
+  color: var(--danger-text);
+}
+
+.stock-ghost-pill.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+

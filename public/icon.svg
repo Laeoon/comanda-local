@@ -1,12 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#091412" />
-  <rect x="28" y="28" width="456" height="456" rx="92" fill="#0E1F1C" stroke="#1C3832" stroke-width="8" />
-  <rect x="116" y="96" width="280" height="320" rx="28" fill="#132925" stroke="#FF6B1A" stroke-width="14" />
-  <rect x="176" y="76" width="160" height="44" rx="14" fill="#FF6B1A" />
-  <circle cx="256" cy="98" r="8" fill="#091412" />
-  <rect x="160" y="168" width="192" height="22" rx="10" fill="#EEF6F4" />
-  <rect x="160" y="216" width="144" height="20" rx="9" fill="#9BBAB2" />
-  <rect x="160" y="262" width="170" height="20" rx="9" fill="#9BBAB2" />
-  <rect x="160" y="324" width="192" height="44" rx="12" fill="#14B8A6" fill-opacity="0.2" stroke="#14B8A6" stroke-width="6" />
-  <path d="M214 346h84" stroke="#2DD4BF" stroke-width="12" stroke-linecap="round" />
+  <rect width="512" height="512" rx="116" fill="#0B0B0D" />
+  <circle cx="256" cy="256" r="168" stroke="#FFFFFF" stroke-width="46" />
+  <path
+    d="M214 166C214 150.2 231.5 140.6 244.8 148.9L362.5 223.1C374.9 230.9 374.9 249.1 362.5 256.9L244.8 331.1C231.5 339.4 214 329.8 214 314V166Z"
+    fill="#E63946"
+    transform="translate(-14, 16)"
+  />
 </svg>

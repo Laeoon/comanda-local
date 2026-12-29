@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BcvRateSheet } from './components/BcvRateSheet';
 import { BottomSheet } from './components/BottomSheet';
+import { BrandLogo } from './components/BrandLogo';
 import { DetailedSaleSheet } from './components/DetailedSaleSheet';
 import {
   IconBell,
@@ -900,11 +901,15 @@ export default function App() {
       {/* Fixed Top Header */}
       <header className="app-header">
         <div className="brand-block">
-          <div className="brand-mark" aria-hidden="true">
-            <IconClipboard size={19} />
+          <div className="brand-mark">
+            <BrandLogo size={26} />
           </div>
           <div className="brand-text">
-            <h1 className="brand-title">{settings.businessName}</h1>
+            <h1 className="brand-title">
+              {settings.businessName && settings.businessName !== 'Comanda Local'
+                ? settings.businessName
+                : 'PLAY · CAFÉ'}
+            </h1>
           </div>
         </div>
 
@@ -1162,7 +1167,7 @@ export default function App() {
         aria-label="Navegación principal"
       >
         <div className="sidebar-brand-row">
-          <span className="sidebar-brand-label">COMANDA LOCAL</span>
+          <span className="sidebar-brand-label">PLAY · CAFÉ</span>
           <button
             type="button"
             id="btn-toggle-sidebar"

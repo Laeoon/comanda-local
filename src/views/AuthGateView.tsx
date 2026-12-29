@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { IconAlert, IconClipboard } from '../components/Icons';
+import { BrandLogo } from '../components/BrandLogo';
+import { IconAlert } from '../components/Icons';
 import type { UserProfile } from '../types.ts';
 
 function SlowLoadHelp({ onContinueLocal }: { onContinueLocal: () => void }) {
@@ -51,12 +52,12 @@ export function AuthGateView({
     <div className="auth-gate-shell">
       <div className="auth-gate-card card">
         <div className="auth-brand-row">
-          <div className="brand-mark" style={{ width: 44, height: 44 }}>
-            <IconClipboard size={22} />
+          <div className="brand-mark" style={{ width: 42, height: 42 }}>
+            <BrandLogo size={38} />
           </div>
           <div>
-            <h1 className="section-title" style={{ fontSize: '1.22rem' }}>
-              Comanda Local
+            <h1 className="section-title" style={{ fontSize: '1.24rem' }}>
+              PLAY · CAFÉ
             </h1>
             <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
               Equipo sincronizado en tiempo real

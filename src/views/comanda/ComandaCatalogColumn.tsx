@@ -104,9 +104,6 @@ export function ComandaCatalogColumn({
               </button>
             ))}
           </div>
-          <span className="chips-scroll-hint" aria-hidden="true">
-            ›
-          </span>
         </div>
 
         <div className="quick-products-grid">

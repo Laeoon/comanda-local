@@ -407,37 +407,42 @@ export function StockHubView({
                     </div>
 
                     <div className="stock-quick-row">
+                      <div className="stock-joined-stepper" role="group" aria-label={`Ajustar cantidad de ${item.nombre}`}>
+                        <button
+                          type="button"
+                          className="stock-stepper-btn tabular"
+                          onClick={() =>
+                            onSaveStockItem({
+                              ...item,
+                              stock: Math.max(0, item.stock - 1),
+                              available: item.stock - 1 > 0 ? item.available : false,
+                              updatedAt: new Date().toISOString(),
+                            })
+                          }
+                          aria-label={`Restar 1 ${item.nombre}`}
+                        >
+                          −1
+                        </button>
+                        <span className="stock-stepper-val tabular">{item.stock}</span>
+                        <button
+                          type="button"
+                          className="stock-stepper-btn plus tabular"
+                          onClick={() =>
+                            onSaveStockItem({
+                              ...item,
+                              stock: item.stock + 1,
+                              available: true,
+                              updatedAt: new Date().toISOString(),
+                            })
+                          }
+                          aria-label={`Sumar 1 ${item.nombre}`}
+                        >
+                          +1
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        className="btn btn-xs btn-secondary tabular"
-                        onClick={() =>
-                          onSaveStockItem({
-                            ...item,
-                            stock: Math.max(0, item.stock - 1),
-                            available: item.stock - 1 > 0 ? item.available : false,
-                            updatedAt: new Date().toISOString(),
-                          })
-                        }
-                      >
-                        {activeTab === 'botellas' ? '−1 bot.' : '−1'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-secondary tabular"
-                        onClick={() =>
-                          onSaveStockItem({
-                            ...item,
-                            stock: item.stock + 1,
-                            available: true,
-                            updatedAt: new Date().toISOString(),
-                          })
-                        }
-                      >
-                        +1
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-secondary tabular"
+                        className="stock-ghost-pill tabular"
                         onClick={() =>
                           onSaveStockItem({
                             ...item,
@@ -451,8 +456,7 @@ export function StockHubView({
                       </button>
                       <button
                         type="button"
-                        className="btn btn-xs btn-ghost"
-                        style={{ color: 'var(--danger-text)' }}
+                        className="stock-ghost-pill danger"
                         onClick={() => openWasteForStock(item)}
                       >
                         <IconAlert size={13} />
@@ -460,7 +464,7 @@ export function StockHubView({
                       </button>
                       <button
                         type="button"
-                        className="btn btn-xs btn-ghost"
+                        className="stock-ghost-pill"
                         onClick={() => openInternalForStock(item)}
                       >
                         Interno

@@ -576,9 +576,6 @@ export function MesasView({
             Detallado ({detailedCount})
           </button>
         </div>
-        <span className="chips-scroll-hint" aria-hidden="true">
-          ›
-        </span>
       </div>
 
       {/* Unified Overview List */}
