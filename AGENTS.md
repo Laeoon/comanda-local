@@ -27,7 +27,6 @@ npm run lint && npx tsc -b && npm test && npm run build
 - `src/App.tsx` (~3.7k líneas) — estado global, permisos, cobros, mesas, fondo de caja y equipos.
 - `src/index.css` (~3.6k líneas) — estilos globales (`< 960px` móvil, `>= 960px` escritorio).
 - `src/views/ComandaView.tsx` (~2.1k líneas) — toma de comandas, rondas y modificadores.
-- `src/views/CajaView.tsx` (~1.9k líneas) — cierre, Fondo Caja, Deudas, Jurídicos y tickets.
 - `firestore.rules` (~1.2k líneas) — seguridad y validación de esquemas.
 
 **Ir directo a estos módulos pequeños por dominio:**
@@ -39,6 +38,7 @@ npm run lint && npx tsc -b && npm test && npm run build
 - `src/firebase/config.ts`, `src/firebase/db.ts`, `src/firebase/useCloudSync.ts` — inicialización, queries acotadas, transacciones y listeners.
 - `src/components/PaymentCollector.tsx` — cobro (1 canal, mixto máx. 3, deuda, propina, Pago Móvil).
 - `src/components/EditClosedPaymentSheet.tsx`, `src/components/DetailedSaleSheet.tsx`, `src/components/ItemModifierSheet.tsx`, `src/components/ProductAvailabilitySheet.tsx` — modales/drawers de cobro, detallado y disponibilidad.
+- `src/views/CajaView.tsx` + `src/views/caja/` — `CajaCierrePanel.tsx`, `CajaDeudasPanel.tsx`, `CajaJuridicosPanel.tsx`, `CajaTicketsPanel.tsx`, `CajaSheets.tsx`.
 - `src/views/` — `MesasView.tsx`, `AjustesView.tsx`, `StockHubView.tsx`, `InventarioView.tsx`, `StationQueueView.tsx`, `BossInboxSheet.tsx`, `TeamManageSection.tsx`, `AuthGateView.tsx`.
 - `src/utils/` — `privacy.ts` (enmascarado `**`), `format.ts` (`$`/`Bs`/BCV), `tabSplit.ts` (cobro parcial), `sound.ts`, `backNavigation.ts`, `imageCompress.ts`.
 - `public/sw.js` — caché del service worker (`CACHE_NAME`, actual: `comanda-local-v15`).
