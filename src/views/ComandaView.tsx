@@ -1,20 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
-import {
-  IconAlert,
-  IconCheck,
-  IconChevronDown,
-  IconCopy,
-  IconEdit,
-  IconGrid,
-  IconPlus,
-  IconSplit,
-  IconTrash,
-} from '../components/Icons';
+import { IconGrid, IconPlus } from '../components/Icons';
 import { ItemModifierSheet, type ModifiedOrderSelection } from '../components/ItemModifierSheet';
 import type { PendingReceiptUpload } from '../components/PaymentCollector';
 import { SearchInput } from '../components/SearchInput';
-import { formatWhatsAppTabText } from '../data/accounting.ts';
 import type {
   OpenTab,
   PaymentAllocation,
@@ -23,18 +12,11 @@ import type {
   Product,
   TabServiceType,
 } from '../types.ts';
-import { copyPlainText } from '../utils/clipboard.ts';
-import {
-  formatBs,
-  formatUsd,
-  normalizeText,
-  parseDecimalInput,
-  round2,
-  usdToBs,
-} from '../utils/format.ts';
+import { formatBs, formatUsd, normalizeText, round2, usdToBs } from '../utils/format.ts';
 import { ComandaCatalogColumn } from './comanda/ComandaCatalogColumn';
 import { ComandaCheckoutSheet } from './comanda/ComandaCheckoutSheet';
-import { productHasModifiers, type ModifyingTarget } from './comanda/comandaHelpers';
+import type { ModifyingTarget } from './comanda/comandaHelpers';
+import { ComandaTicketColumn } from './comanda/ComandaTicketColumn';
 import { SplitTabForm } from './comanda/SplitTabForm';
 
 interface ComandaViewProps {
@@ -150,7 +132,6 @@ export function ComandaView({
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [quickCategory, setQuickCategory] = useState<string>('__top__');
-  const [draftTrayExpanded, setDraftTrayExpanded] = useState(true);
   const [modifyingTarget, setModifyingTarget] = useState<ModifyingTarget | null>(null);
 
   // Modals / Bottom sheets
@@ -164,38 +145,6 @@ export function ComandaView({
     open: boolean;
     preselectLineKey?: string;
   }>({ open: false });
-  const [deliveryFeeDraft, setDeliveryFeeDraft] = useState<string | null>(null);
-  const deliveryTimerRef = useRef<number | null>(null);
-  const deliveryPendingRef = useRef<{ tabId: string; fee: number } | null>(null);
-  const onUpdateTabServiceRef = useRef(onUpdateTabService);
-  useEffect(() => {
-    onUpdateTabServiceRef.current = onUpdateTabService;
-  }, [onUpdateTabService]);
-
-  const flushDeliveryFee = () => {
-    if (deliveryTimerRef.current !== null) {
-      window.clearTimeout(deliveryTimerRef.current);
-      deliveryTimerRef.current = null;
-    }
-    const pending = deliveryPendingRef.current;
-    if (pending) {
-      deliveryPendingRef.current = null;
-      onUpdateTabServiceRef.current?.(pending.tabId, 'delivery', pending.fee);
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      if (deliveryTimerRef.current !== null) {
-        window.clearTimeout(deliveryTimerRef.current);
-      }
-      const pending = deliveryPendingRef.current;
-      if (pending) {
-        deliveryPendingRef.current = null;
-        onUpdateTabServiceRef.current?.(pending.tabId, 'delivery', pending.fee);
-      }
-    };
-  }, []);
 
   // Lightweight debounce (65ms) for smooth thumb typing
   useEffect(() => {
@@ -295,11 +244,6 @@ export function ComandaView({
     () => draftLines.reduce((sum, l) => sum + l.cantidad, 0),
     [draftLines],
   );
-  const draftTotalUsd = useMemo(
-    () => round2(draftLines.reduce((sum, l) => sum + l.subtotalUsd, 0)),
-    [draftLines],
-  );
-  const draftTotalBs = useMemo(() => usdToBs(draftTotalUsd, bcvRate), [draftTotalUsd, bcvRate]);
 
   // Confirmed lines already in account
   const confirmedLines = useMemo(() => {
@@ -354,14 +298,6 @@ export function ComandaView({
     }
     onAddProductToDraft(product);
   };
-
-  const lastRoundSummary = useMemo(() => {
-    const items = activeTab?.lastRoundItems ?? [];
-    if (items.length === 0) return null;
-    const units = items.reduce((sum, i) => sum + i.cantidad, 0);
-    const preview = items.map((i) => `${i.cantidad}× ${i.nombre}`).join(', ');
-    return { units, preview };
-  }, [activeTab]);
 
   const stockWarningsCount = useMemo(() => {
     const warnedIds = new Set<string>();
@@ -588,563 +524,38 @@ export function ComandaView({
       <div className="view-section">
         <div className="comanda-workspace">
           {/* Active Ticket Column (Top on Mobile, Sticky Right on Desktop) */}
-          <div className="comanda-ticket-col">
-            {!activeTab ? (
-              <div className="empty-state">
-                <h2 className="empty-state-title">Sin cuentas abiertas</h2>
-                <p className="empty-state-text">Crea una o busca un producto.</p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleOpenNewTab}
-                  style={{ marginTop: 6 }}
-                >
-                  <IconPlus size={18} />
-                  <span>Nueva cuenta</span>
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="active-tab-bar">
-                  <div className="active-tab-title-wrap">
-                    <h2 className="active-tab-title">{activeTab.nombre}</h2>
-                    <span className="status-pill neutral tabular">
-                      {confirmedLines.reduce((sum, l) => sum + l.cantidad, 0)} uds
-                    </span>
-                  </div>
-                  <div className="active-tab-actions">
-                    {confirmedLines.length > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          id="btn-copy-tab"
-                          className="icon-btn"
-                          style={{ width: 38, height: 38 }}
-                          onClick={async () => {
-                            const text = formatWhatsAppTabText({
-                              businessName,
-                              tabName: activeTab.nombre,
-                              items: confirmedLines.map((l) => ({
-                                nombre: l.nombre,
-                                cantidad: l.cantidad,
-                                subtotalUsd: l.subtotalUsd,
-                              })),
-                              totalUsd: tabTotalUsd,
-                              totalBs: tabTotalBs,
-                              bcvRate,
-                            });
-                            const ok = await copyPlainText(text);
-                            onNotify(
-                              ok ? 'Cuenta copiada para WhatsApp.' : 'No se pudo copiar.',
-                              ok ? 'success' : 'warn',
-                            );
-                          }}
-                          aria-label="Copiar cuenta para WhatsApp"
-                          title="Copiar cuenta"
-                        >
-                          <IconCopy size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          id="btn-split-tab"
-                          className="btn btn-xs btn-secondary"
-                          style={{ minHeight: 38, padding: '0 10px' }}
-                          onClick={() => setSplitSheetState({ open: true })}
-                          aria-label="Separar cuenta"
-                          title="Separar cuenta"
-                        >
-                          <IconSplit size={16} />
-                          <span>Separar</span>
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      id="btn-rename-tab"
-                      className="icon-btn"
-                      style={{ width: 38, height: 38 }}
-                      onClick={handleOpenRename}
-                      aria-label="Renombrar cuenta"
-                      title="Renombrar cuenta"
-                    >
-                      <IconEdit size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      id="btn-delete-tab"
-                      className="icon-btn"
-                      style={{ width: 38, height: 38, color: 'var(--danger-text)' }}
-                      onClick={() => setConfirmDeleteOpen(true)}
-                      aria-label="Cancelar cuenta"
-                      title="Cancelar cuenta"
-                    >
-                      <IconTrash size={16} />
-                    </button>
-                  </div>
-                </div>
-
-                {onUpdateTabService && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      flexWrap: 'wrap',
-                      marginBottom: 8,
-                    }}
-                  >
-                    {(
-                      [
-                        ['local', 'En local'],
-                        ['llevar', 'Para llevar'],
-                        ['delivery', 'Delivery'],
-                      ] as const
-                    ).map(([svc, label]) => {
-                      const active = (activeTab.serviceType ?? 'local') === svc;
-                      return (
-                        <button
-                          key={svc}
-                          type="button"
-                          className={`filter-chip ${active ? 'active' : ''}`}
-                          onClick={() =>
-                            onUpdateTabService(
-                              activeTab.id,
-                              svc,
-                              svc === 'delivery'
-                                ? (activeTab.deliveryFeeUsd ?? defaultDeliveryFeeUsd)
-                                : 0,
-                            )
-                          }
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                    {activeTab.serviceType === 'delivery' && (
-                      <label
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          fontSize: '0.78rem',
-                          fontWeight: 700,
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        <span>Envío $:</span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          className="field-input tabular"
-                          style={{ width: 68, minHeight: 32, padding: '0 8px', fontSize: '0.82rem' }}
-                          value={
-                            deliveryFeeDraft ??
-                            String(activeTab.deliveryFeeUsd ?? defaultDeliveryFeeUsd)
-                          }
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            setDeliveryFeeDraft(raw);
-                            const val = parseDecimalInput(raw);
-                            const safeFee = Number.isFinite(val) && val >= 0 ? round2(val) : 0;
-                            deliveryPendingRef.current = { tabId: activeTab.id, fee: safeFee };
-                            if (deliveryTimerRef.current !== null) {
-                              window.clearTimeout(deliveryTimerRef.current);
-                            }
-                            deliveryTimerRef.current = window.setTimeout(() => {
-                              flushDeliveryFee();
-                            }, 450);
-                          }}
-                          onBlur={() => {
-                            flushDeliveryFee();
-                            setDeliveryFeeDraft(null);
-                          }}
-                          aria-label="Costo de delivery en dólares"
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
-
-                {stockWarningsCount > 0 && (
-                  <div className="banner danger">
-                    <IconAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <span>
-                      {stockWarningsCount === 1
-                        ? '1 producto supera el stock disponible.'
-                        : `${stockWarningsCount} productos superan el stock disponible.`}
-                    </span>
-                  </div>
-                )}
-
-                {/* 1-Tap Repeat Last Round Shortcut (when no draft active) */}
-                {draftLines.length === 0 && lastRoundSummary && (
-                  <button
-                    type="button"
-                    id="btn-repeat-round"
-                    className="repeat-round-btn"
-                    onClick={() => onRepeatLastRound(activeTab.id)}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div>↻ Repetir última ronda (+{lastRoundSummary.units})</div>
-                      <div
-                        style={{
-                          fontSize: '0.75rem',
-                          color: 'var(--text-secondary)',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {lastRoundSummary.preview}
-                      </div>
-                    </div>
-                    <span className="status-pill ok">+1 toque</span>
-                  </button>
-                )}
-
-                {/* NUEVA RONDA TRAY (Pinned in thumb zone on mobile = ZERO layout shift; docked inline in ticket column on desktop) */}
-                {draftLines.length > 0 && (
-                  <section
-                    className="draft-tray"
-                    id="draft-round-card"
-                    aria-label="Nueva ronda por confirmar"
-                  >
-                    <div className="draft-round-head">
-                      <button
-                        type="button"
-                        id="btn-toggle-draft-tray"
-                        className="draft-round-title tabular"
-                        onClick={() => setDraftTrayExpanded((v) => !v)}
-                        aria-expanded={draftTrayExpanded}
-                      >
-                        <span>Nueva ronda</span>
-                        <span className="status-pill debt">+{draftUnits}</span>
-                        <IconChevronDown
-                          size={15}
-                          style={{
-                            transform: draftTrayExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-                            transition: 'transform 0.15s ease',
-                          }}
-                        />
-                      </button>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className="tabular" style={{ fontSize: '0.84rem', fontWeight: 800 }}>
-                          {formatUsd(draftTotalUsd)}{' '}
-                          <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
-                            ({formatBs(draftTotalBs)})
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          id="btn-discard-round"
-                          className="btn btn-xs btn-ghost"
-                          onClick={() => onDiscardDraft(activeTab.id)}
-                        >
-                          Descartar
-                        </button>
-                      </div>
-                    </div>
-
-                    {draftTrayExpanded && (
-                      <div className="draft-tray-items">
-                        {draftLines.map((line) => {
-                          const modParts = [
-                            line.mixerLabel ? `Con ${line.mixerLabel}` : '',
-                            line.removed?.length ? `Sin ${line.removed.join(', ')}` : '',
-                            line.extras?.length
-                              ? `+ ${line.extras.map((e) => e.label).join(', ')}`
-                              : '',
-                            line.note ? line.note : '',
-                          ].filter(Boolean);
-                          return (
-                            <div
-                              key={line.lineKey}
-                              id={`draft-line-${line.lineKey}`}
-                              className={`draft-line-row ${line.exceedsStock ? 'stock-warn' : ''}`}
-                            >
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <div style={{ fontSize: '0.88rem', fontWeight: 700 }}>
-                                  {line.nombre}
-                                </div>
-                                {modParts.length > 0 && (
-                                  <div
-                                    style={{
-                                      fontSize: '0.72rem',
-                                      color: 'var(--teal-accent)',
-                                      fontWeight: 600,
-                                    }}
-                                  >
-                                    {modParts.join(' · ')}
-                                  </div>
-                                )}
-                                <div
-                                  className="tabular"
-                                  style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}
-                                >
-                                  {formatUsd(line.subtotalUsd)} · {formatBs(line.subtotalBs)}
-                                  {line.alreadyConfirmed > 0
-                                    ? ` · ya tiene ${line.alreadyConfirmed}`
-                                    : ''}
-                                </div>
-                              </div>
-                              <div className="qty-stepper">
-                                <button
-                                  type="button"
-                                  id={`draft-minus-${line.lineKey}`}
-                                  className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
-                                  style={{ width: 36, height: 34 }}
-                                  onClick={() =>
-                                    onUpdateDraftQty(activeTab.id, line.lineId ?? line.productId, -1)
-                                  }
-                                  aria-label={`Restar 1 ${line.nombre} de la ronda`}
-                                >
-                                  −
-                                </button>
-                                <span className="qty-value tabular">{line.cantidad}</span>
-                                <button
-                                  type="button"
-                                  id={`draft-plus-${line.lineKey}`}
-                                  className="qty-btn plus"
-                                  style={{ width: 36, height: 34 }}
-                                  onClick={() =>
-                                    onUpdateDraftQty(activeTab.id, line.lineId ?? line.productId, 1)
-                                  }
-                                  aria-label={`Sumar 1 ${line.nombre} a la ronda`}
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      id="btn-commit-round"
-                      className="btn btn-primary btn-block"
-                      onClick={() => onCommitDraftRound(activeTab.id)}
-                    >
-                      <IconCheck size={18} />
-                      <span>Confirmar ronda (+{draftUnits})</span>
-                    </button>
-                  </section>
-                )}
-
-                {/* EN CUENTA (Confirmed items — protected by confirmation prompt) */}
-                {confirmedLines.length === 0 ? (
-                  <div className="empty-state">
-                    <h3 className="empty-state-title">Cuenta vacía</h3>
-                    <p className="empty-state-text">
-                      {draftLines.length > 0
-                        ? 'Confirma la nueva ronda para sumarla.'
-                        : 'Busca arriba o toca un producto.'}
-                    </p>
-                  </div>
-                ) : (
-                  <section aria-label="Productos en cuenta" className="form-stack" style={{ gap: 8 }}>
-                    <div className="section-header">
-                      <span className="mono-kicker">En cuenta</span>
-                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                        Toca − / + para corregir
-                      </span>
-                    </div>
-                    <div className="order-lines" id="active-order-lines">
-                      {confirmedLines.map((line) => {
-                        const hasStockIssue = line.exceedsOwnStock || line.exceedsCombinedStock;
-                        const unitBs = usdToBs(line.unitUsd, bcvRate);
-                        const modParts = [
-                          line.mixerLabel ? `Con ${line.mixerLabel}` : '',
-                          line.removed?.length ? `Sin ${line.removed.join(', ')}` : '',
-                          line.extras?.length
-                            ? `+ ${line.extras.map((e) => e.label).join(', ')}`
-                            : '',
-                          line.note ? line.note : '',
-                        ].filter(Boolean);
-                        const targetKey = line.lineId ?? line.productId;
-                        return (
-                          <div
-                            key={line.lineKey}
-                            className={`order-line ${hasStockIssue ? 'stock-warn' : ''}`}
-                            id={`order-line-${line.lineKey}`}
-                          >
-                            <div className="order-line-top">
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'flex-start',
-                                  gap: 9,
-                                  minWidth: 0,
-                                  flex: 1,
-                                }}
-                              >
-                                <span className="confirmed-qty-chip">{line.cantidad}×</span>
-                                <div className="order-line-info">
-                                  <div className="order-line-name">
-                                    {line.nombre}
-                                    {line.prepStatus === 'ready' && (
-                                      <span
-                                        className="status-pill ok"
-                                        style={{ marginLeft: 6, fontSize: '0.68rem' }}
-                                      >
-                                        Listo
-                                      </span>
-                                    )}
-                                  </div>
-                                  {modParts.length > 0 && (
-                                    <div
-                                      style={{
-                                        fontSize: '0.74rem',
-                                        color: 'var(--teal-accent)',
-                                        fontWeight: 600,
-                                        marginTop: 2,
-                                      }}
-                                    >
-                                      {modParts.join(' · ')}
-                                    </div>
-                                  )}
-                                  <div className="order-line-unit tabular">
-                                    {formatUsd(line.unitUsd)} · {formatBs(unitBs)} c/u
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="order-line-subtotal tabular">
-                                <div className="order-line-usd">{formatUsd(line.subtotalUsd)}</div>
-                                <div className="order-line-bs">{formatBs(line.subtotalBs)}</div>
-                              </div>
-                            </div>
-
-                            <div className="order-line-bottom">
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                <div className="qty-stepper">
-                                  <button
-                                    type="button"
-                                    id={`qty-minus-${line.lineKey}`}
-                                    className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
-                                    onClick={() =>
-                                      onSetConfirmedItemQty(
-                                        activeTab.id,
-                                        targetKey,
-                                        Math.max(0, line.cantidad - 1),
-                                      )
-                                    }
-                                    aria-label={`Restar 1 ${line.nombre} de la cuenta`}
-                                  >
-                                    −
-                                  </button>
-                                  <span className="qty-value tabular">{line.cantidad}</span>
-                                  <button
-                                    type="button"
-                                    id={`qty-plus-${line.lineKey}`}
-                                    className="qty-btn plus"
-                                    onClick={() =>
-                                      onSetConfirmedItemQty(
-                                        activeTab.id,
-                                        targetKey,
-                                        line.cantidad + 1,
-                                      )
-                                    }
-                                    aria-label={`Sumar 1 ${line.nombre} en la cuenta`}
-                                  >
-                                    +
-                                  </button>
-                                </div>
-                                {(() => {
-                                  const prod = productMap.get(line.productId);
-                                  const showOptionsLabel =
-                                    productHasModifiers(prod) || modParts.length > 0;
-                                  if (!prod || !onUpdateLineModifiers) return null;
-                                  return (
-                                    <button
-                                      type="button"
-                                      id={`line-options-${line.lineKey}`}
-                                      className="btn btn-xs btn-secondary"
-                                      onClick={() =>
-                                        setModifyingTarget({
-                                          mode: 'edit',
-                                          tabId: activeTab.id,
-                                          lineKey: targetKey,
-                                          product: prod,
-                                          initialSelection: {
-                                            quantity: line.cantidad,
-                                            removed: line.removed,
-                                            extras: line.extras,
-                                            mixerLabel: line.mixerLabel,
-                                            note: line.note,
-                                          },
-                                        })
-                                      }
-                                    >
-                                      {showOptionsLabel ? 'Opciones' : 'Nota'}
-                                    </button>
-                                  );
-                                })()}
-                                <button
-                                  type="button"
-                                  id={`qty-split-${line.lineKey}`}
-                                  className="btn btn-xs btn-ghost"
-                                  onClick={() =>
-                                    setSplitSheetState({
-                                      open: true,
-                                      preselectLineKey: line.lineKey,
-                                    })
-                                  }
-                                >
-                                  Separar
-                                </button>
-                              </div>
-
-                              {hasStockIssue ? (
-                                <span className="stock-alert-inline tabular">
-                                  <IconAlert size={14} />
-                                  {line.availableStock === 0
-                                    ? 'Sin stock'
-                                    : line.exceedsOwnStock
-                                      ? `Supera stock (${line.availableStock} disp.)`
-                                      : `${line.totalReserved} en mesas / ${line.availableStock} disp.`}
-                                </span>
-                              ) : (
-                                <span className="status-pill neutral tabular">
-                                  Stock: {line.availableStock}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
-                {/* Checkout Bar (Sticky bottom on mobile when no draft active; always docked inside right ticket on desktop) */}
-                {confirmedLines.length > 0 && (
-                  <div
-                    className={`checkout-bar ${draftLines.length > 0 ? 'desktop-only' : ''}`}
-                    id="comanda-checkout-bar"
-                  >
-                    <div className="checkout-totals tabular">
-                      <div className="checkout-label">Total · {activeTab.nombre}</div>
-                      <div className="checkout-usd">{formatUsd(tabTotalUsd)}</div>
-                      <div className="checkout-bs">{formatBs(tabTotalBs)}</div>
-                    </div>
-                    {canCharge && (
-                      <button
-                        type="button"
-                        id="btn-open-checkout"
-                        className="checkout-cta"
-                        onClick={() => setCheckoutOpen(true)}
-                      >
-                        <IconCheck size={20} />
-                        <span>Cobrar</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+          <ComandaTicketColumn
+            businessName={businessName}
+            activeTab={activeTab}
+            productMap={productMap}
+            draftLines={draftLines}
+            draftUnits={draftUnits}
+            confirmedLines={confirmedLines}
+            stockWarningsCount={stockWarningsCount}
+            tabTotalUsd={tabTotalUsd}
+            tabTotalBs={tabTotalBs}
+            bcvRate={bcvRate}
+            canCharge={canCharge}
+            defaultDeliveryFeeUsd={defaultDeliveryFeeUsd}
+            canUpdateLineModifiers={Boolean(onUpdateLineModifiers)}
+            onNotify={onNotify}
+            onOpenNewTab={handleOpenNewTab}
+            onOpenRename={handleOpenRename}
+            onOpenDelete={() => setConfirmDeleteOpen(true)}
+            onOpenSplit={(preselectLineKey) =>
+              setSplitSheetState(
+                preselectLineKey ? { open: true, preselectLineKey } : { open: true },
+              )
+            }
+            onOpenCheckout={() => setCheckoutOpen(true)}
+            onEditLineModifiers={(target) => setModifyingTarget(target)}
+            onUpdateTabService={onUpdateTabService}
+            onUpdateDraftQty={onUpdateDraftQty}
+            onDiscardDraft={onDiscardDraft}
+            onRepeatLastRound={onRepeatLastRound}
+            onCommitDraftRound={onCommitDraftRound}
+            onSetConfirmedItemQty={onSetConfirmedItemQty}
+          />
 
           {/* Catalog Column (Below on Mobile, Full Left POS Grid on Desktop) */}
           {products.length > 0 && (
