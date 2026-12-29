@@ -1,0 +1,190 @@
+import { useMemo } from 'react';
+import { sortCategoriesByMenuOrder } from '../../data/menuCatalog.ts';
+import type { OpenTab, Product } from '../../types.ts';
+import { formatBs, formatUsd, usdToBs } from '../../utils/format.ts';
+import { productHasModifiers } from './comandaHelpers';
+
+interface ComandaCatalogColumnProps {
+  products: Product[];
+  activeTab: OpenTab | null;
+  bcvRate: number;
+  quickCategory: string;
+  onChangeQuickCategory: (category: string) => void;
+  canToggleProducts: boolean;
+  offProductsCount: number;
+  onOpenAvailability?: () => void;
+  canAddModified: boolean;
+  onPickProduct: (product: Product) => void;
+  onQuickDecrementProduct?: (tabId: string, productId: string) => void;
+  onOpenModifiers: (product: Product) => void;
+}
+
+export function ComandaCatalogColumn({
+  products,
+  activeTab,
+  bcvRate,
+  quickCategory,
+  onChangeQuickCategory,
+  canToggleProducts,
+  offProductsCount,
+  onOpenAvailability,
+  canAddModified,
+  onPickProduct,
+  onQuickDecrementProduct,
+  onOpenModifiers,
+}: ComandaCatalogColumnProps) {
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.categoria) set.add(p.categoria);
+    }
+    return sortCategoriesByMenuOrder(set);
+  }, [products]);
+
+  const quickProducts = useMemo(() => {
+    const sorted = [...products]
+      .filter((p) => quickCategory === '__top__' || p.categoria === quickCategory)
+      .sort((a, b) => {
+        const aOff = a.available === false ? 1 : 0;
+        const bOff = b.available === false ? 1 : 0;
+        if (aOff !== bOff) return aOff - bOff;
+        return b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es');
+      });
+    return quickCategory === '__top__' ? sorted.slice(0, 16) : sorted;
+  }, [products, quickCategory]);
+
+  const activeTabQtyByProduct = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!activeTab) return map;
+    for (const item of activeTab.items) {
+      map.set(item.productId, (map.get(item.productId) ?? 0) + item.cantidad);
+    }
+    return map;
+  }, [activeTab]);
+
+  return (
+    <div className="comanda-catalog-col">
+      <section className="quick-strip" aria-label="Menú rápido">
+        <div className="section-header" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <span className="mono-kicker">Menú</span>
+          {canToggleProducts && onOpenAvailability && (
+            <button
+              type="button"
+              id="btn-comanda-availability"
+              className="btn btn-xs btn-secondary"
+              onClick={onOpenAvailability}
+            >
+              <span>Disponibilidad</span>
+              {offProductsCount > 0 && (
+                <span className="status-pill out tabular" style={{ marginLeft: 4 }}>
+                  {offProductsCount} OFF
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+
+        <div className="chips-scroll-wrap" id="comanda-categories-carousel">
+          <div className="chips-scroll" role="group" aria-label="Categorías">
+            <button
+              type="button"
+              className={`filter-chip ${quickCategory === '__top__' ? 'active' : ''}`}
+              onClick={() => onChangeQuickCategory('__top__')}
+            >
+              Más usados
+            </button>
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`filter-chip ${quickCategory === cat ? 'active' : ''}`}
+                onClick={() => onChangeQuickCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+          <span className="chips-scroll-hint" aria-hidden="true">
+            ›
+          </span>
+        </div>
+
+        <div className="quick-products-grid">
+          {quickProducts.map((product) => {
+            const isUnavailable = product.available === false;
+            const isOut = product.stock === 0 || isUnavailable;
+            const isLow =
+              !isUnavailable && product.stock > 0 && product.stock <= product.stockMinimo;
+            const priceBs = usdToBs(product.precioUsd, bcvRate);
+            const inTabQty = activeTabQtyByProduct.get(product.id) ?? 0;
+            const hasMods = productHasModifiers(product);
+            const showMinusBtn = inTabQty > 0 && Boolean(activeTab && onQuickDecrementProduct);
+            const showOptBtn = !isUnavailable && hasMods && canAddModified;
+
+            return (
+              <div
+                key={product.id}
+                className={`quick-product-card ${isOut ? 'out-of-stock' : ''} ${
+                  inTabQty > 0 ? 'in-tab' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  id={`quick-add-${product.id}`}
+                  className="quick-product-main"
+                  onClick={() => onPickProduct(product)}
+                >
+                  <div className="quick-product-head-row">
+                    <div className="quick-product-name">{product.nombre}</div>
+                    {inTabQty > 0 && (
+                      <span className="quick-product-qty-badge tabular">×{inTabQty}</span>
+                    )}
+                  </div>
+                  <div className="quick-product-foot tabular">
+                    <div>
+                      <div className="quick-product-usd">{formatUsd(product.precioUsd)}</div>
+                      <div className="quick-product-bs">{formatBs(priceBs)}</div>
+                    </div>
+                    {isUnavailable ? (
+                      <span className="status-pill out">OFF</span>
+                    ) : isOut || isLow ? (
+                      <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
+                        {isOut ? '0' : `${product.stock}`}
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+                {(showMinusBtn || showOptBtn) && (
+                  <div className="quick-product-card-actions">
+                    {showMinusBtn && activeTab && onQuickDecrementProduct && (
+                      <button
+                        type="button"
+                        id={`quick-minus-${product.id}`}
+                        className="quick-card-act-btn minus"
+                        onClick={() => onQuickDecrementProduct(activeTab.id, product.id)}
+                        aria-label={`Restar 1 ${product.nombre}`}
+                      >
+                        −1
+                      </button>
+                    )}
+                    {showOptBtn && (
+                      <button
+                        type="button"
+                        id={`quick-opt-${product.id}`}
+                        className="quick-card-act-btn"
+                        onClick={() => onOpenModifiers(product)}
+                        aria-label={`Opciones para ${product.nombre}`}
+                      >
+                        + Opc.
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}
