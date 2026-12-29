@@ -1,6 +1,6 @@
 /* ==========================================================================
-   PLAY · CAFÉ — Sistema de Diseño (Oscuro Obsidian & Claro Neutro)
-   Acento de marca: Coral-Red #E63946 · Esmeralda #10B981 · Ámbar #F59E0B
+   PLAY · CAFÉ — Sistema de Diseño (Warm Dim Mode & Light Mode)
+   Oscuro: Gruvbox Dark Soft cálido · Claro: Canvas #F1F2F4 + Cards #FFFFFF
    Zero external dependencies / Zero network font requests
    ========================================================================== */
 
@@ -9,69 +9,73 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  --brand-coral: #e63946;
-  --brand-coral-hover: #d12c39;
-  --brand-coral-soft: rgba(230, 57, 70, 0.12);
-  --brand-coral-border: rgba(230, 57, 70, 0.34);
+  --brand-coral: #df5757;
+  --brand-coral-hover: #cc4848;
+  --brand-coral-soft: rgba(223, 87, 87, 0.15);
+  --brand-coral-border: rgba(223, 87, 87, 0.36);
 
-  /* Obsidian Night Palette (High Priority) */
-  --bg-backdrop: #060608;
-  --bg-app: #0b0b0d;
-  --bg-surface: #141418;
-  --bg-elevated: #1c1c22;
-  --bg-interactive: #25252d;
-  --bg-input: #0e0e12;
-  --bg-header: rgba(11, 11, 13, 0.78);
-  --bg-nav: rgba(16, 16, 20, 0.8);
-  --glass-specular: rgba(255, 255, 255, 0.12);
-  --glass-border: rgba(255, 255, 255, 0.09);
+  /* Warm Dim Palette (Gruvbox Dark Soft — cero halation) */
+  --bg-backdrop: #1e1d1c;
+  --bg-canvas: #252423;
+  --bg-app: #252423;
+  --bg-card: #302e2c;
+  --bg-surface: #302e2c;
+  --bg-elevated: #3b3835;
+  --bg-interactive: #3a3734;
+  --bg-input: #3b3835;
+  --bg-header: rgba(37, 36, 35, 0.78);
+  --bg-nav: rgba(37, 36, 35, 0.78);
+  --glass-filter: blur(18px) saturate(140%);
+  --glass-specular: rgba(235, 219, 178, 0.1);
+  --glass-border: rgba(235, 219, 178, 0.08);
 
-  /* Hairline Borders (no border soup) */
-  --border-subtle: rgba(255, 255, 255, 0.05);
-  --border-default: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  /* Warm Hairline Borders */
+  --border-subtle: rgba(235, 219, 178, 0.06);
+  --border-default: rgba(235, 219, 178, 0.09);
+  --border-strong: rgba(235, 219, 178, 0.18);
 
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
+  --text-primary: #eae3d2;
+  --text-secondary: #a89f91;
+  --text-muted: #8f8679;
 
-  /* Primary Brand Accent — STRICTLY for main CTAs & active brand focus */
+  /* Primary Brand Accent — PLAY · CAFÉ */
   --accent: var(--brand-coral);
   --accent-strong: var(--brand-coral-hover);
-  --accent-ink: #ffffff;
+  --accent-ink: #faf6ee;
   --accent-soft: var(--brand-coral-soft);
   --accent-border: var(--brand-coral-border);
 
-  /* Neutral Active Controls (Filter Chips & Segmented Controls) */
-  --control-active-bg: #fafafa;
-  --control-active-ink: #0b0b0d;
-  --control-track-bg: #141418;
+  /* Neutral Warm Active Controls (Filter Chips & Segmented Controls) */
+  --control-active-bg: #47433f;
+  --control-active-ink: #f2ece0;
+  --control-active-border: rgba(235, 219, 178, 0.16);
+  --control-track-bg: #252423;
 
-  /* Semantic Emerald — STRICTLY for BCV, OK, and ON */
-  --lagoon: #10b981;
-  --lagoon-strong: #34d399;
-  --lagoon-ink: #052e16;
-  --lagoon-soft: rgba(16, 185, 129, 0.14);
-  --lagoon-border: rgba(16, 185, 129, 0.34);
+  /* Semantic Sage / Emerald — STRICTLY for BCV, OK, and ON */
+  --lagoon: #7ec48e;
+  --lagoon-strong: #94d1a2;
+  --lagoon-ink: #1e2b21;
+  --lagoon-soft: rgba(126, 196, 142, 0.14);
+  --lagoon-border: rgba(126, 196, 142, 0.34);
 
-  --success: #10b981;
-  --success-ink: #052e16;
-  --success-soft: rgba(16, 185, 129, 0.14);
-  --success-text: #6ee7b7;
+  --success: #7ec48e;
+  --success-ink: #1e2b21;
+  --success-soft: rgba(126, 196, 142, 0.14);
+  --success-text: #9cd4a9;
 
   /* Semantic Amber — Low stock & pending */
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.14);
-  --warning-text: #fcd34d;
+  --warning: #e6b450;
+  --warning-soft: rgba(230, 180, 80, 0.14);
+  --warning-text: #f0c975;
 
-  /* Muted Red — Agotado & Merma */
-  --danger: #dc4c56;
-  --danger-ink: #ffffff;
-  --danger-soft: rgba(220, 76, 86, 0.14);
-  --danger-text: #fda4af;
+  /* Muted Coral-Red — Agotado & Merma */
+  --danger: #df5757;
+  --danger-ink: #faf6ee;
+  --danger-soft: rgba(223, 87, 87, 0.14);
+  --danger-text: #f2a2a2;
 
-  /* Logo ring color */
-  --brand-ring: #ffffff;
+  /* Logo ring color (soft cream, zero halation) */
+  --brand-ring: #eae3d2;
 
   --radius-sm: 10px;
   --radius-md: 12px;
@@ -79,10 +83,11 @@
   --radius-xl: 20px;
   --radius-full: 9999px;
 
-  /* Multi-layered ambient shadows */
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.38), 0 8px 24px -8px rgba(0, 0, 0, 0.56);
-  --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.44), 0 18px 42px -8px rgba(0, 0, 0, 0.72);
-  --shadow-sheet: 0 -4px 20px rgba(0, 0, 0, 0.45), 0 -16px 40px rgba(0, 0, 0, 0.6);
+  /* Multi-layered soft ambient shadows */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 22px -8px rgba(0, 0, 0, 0.38);
+  --shadow-product-card: 0 1px 2px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(235, 219, 178, 0.06);
+  --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.32), 0 18px 40px -8px rgba(0, 0, 0, 0.5);
+  --shadow-sheet: 0 -4px 18px rgba(0, 0, 0, 0.32), 0 -14px 36px rgba(0, 0, 0, 0.44);
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
@@ -98,15 +103,23 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  --bg-backdrop: #ebedf0;
-  --bg-app: #f6f6f7;
+  --brand-coral: #e63946;
+  --brand-coral-hover: #d12c39;
+  --brand-coral-soft: rgba(230, 57, 70, 0.12);
+  --brand-coral-border: rgba(230, 57, 70, 0.34);
+
+  --bg-backdrop: #e5e7eb;
+  --bg-canvas: #f1f2f4;
+  --bg-app: #f1f2f4;
+  --bg-card: #ffffff;
   --bg-surface: #ffffff;
-  --bg-elevated: #f2f2f5;
-  --bg-interactive: #e7e7ec;
+  --bg-elevated: #f5f5f7;
+  --bg-interactive: #eaeaee;
   --bg-input: #ffffff;
-  --bg-header: rgba(246, 246, 247, 0.82);
-  --bg-nav: rgba(255, 255, 255, 0.84);
-  --glass-specular: rgba(255, 255, 255, 0.88);
+  --bg-header: rgba(241, 242, 244, 0.84);
+  --bg-nav: rgba(255, 255, 255, 0.86);
+  --glass-filter: blur(20px) saturate(180%);
+  --glass-specular: rgba(255, 255, 255, 0.9);
   --glass-border: rgba(17, 17, 19, 0.08);
 
   --border-subtle: rgba(17, 17, 19, 0.05);
@@ -126,7 +139,8 @@
   /* Neutral Active Controls */
   --control-active-bg: #111113;
   --control-active-ink: #ffffff;
-  --control-track-bg: #ececef;
+  --control-active-border: transparent;
+  --control-track-bg: #e7e8ec;
 
   /* Semantic Emerald */
   --lagoon: #10b981;
@@ -154,8 +168,9 @@
   /* Logo ring color */
   --brand-ring: #111113;
 
-  /* Multi-layered ambient shadows */
-  --shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04), 0 6px 20px -8px rgba(17, 17, 19, 0.08);
+  /* Multi-layered ambient & contact shadows */
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.05), 0 6px 18px -8px rgba(17, 17, 19, 0.08);
+  --shadow-product-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(17, 17, 19, 0.05);
   --shadow-float: 0 4px 12px rgba(17, 17, 19, 0.08), 0 16px 36px -8px rgba(17, 17, 19, 0.14);
   --shadow-sheet: 0 -4px 16px rgba(17, 17, 19, 0.06), 0 -16px 36px rgba(17, 17, 19, 0.12);
 }

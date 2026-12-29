@@ -280,7 +280,7 @@ export function MesasView({
       </div>
 
       {/* Section Switcher: Today's Shift Tables | Pending Debts */}
-      <div className="segmented" role="tablist" aria-label="Secciones de mesas">
+      <div className="segmented mesas-segmented" role="tablist" aria-label="Secciones de mesas">
         <button
           type="button"
           role="tab"

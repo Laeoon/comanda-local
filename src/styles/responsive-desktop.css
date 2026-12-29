@@ -245,6 +245,18 @@
     gap: 12px;
   }
 
+  .mesas-segmented {
+    width: fit-content;
+    display: inline-grid;
+    grid-template-columns: auto auto;
+    align-self: flex-start;
+  }
+
+  .mesas-segmented .segmented-btn {
+    padding: 0 18px;
+    white-space: nowrap;
+  }
+
   .mesas-cards-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -266,12 +278,28 @@
   .comanda-ticket-col {
     order: 2;
     position: sticky;
-    top: calc(var(--header-h) + 124px);
+    top: calc(var(--header-h) + 12px);
+    height: calc(100dvh - var(--header-h) - 24px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--bg-surface);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-lg);
     padding: 16px;
     box-shadow: var(--shadow-card);
+  }
+
+  .comanda-ticket-col > section[aria-label='Productos en cuenta'] {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .comanda-ticket-col > .empty-state {
+    flex: 1;
+    justify-content: center;
   }
 
   .quick-products-grid {
@@ -299,7 +327,8 @@
     background: transparent;
     backdrop-filter: none;
     padding: 12px 0 0;
-    margin-top: 4px;
+    margin-top: auto;
+    flex-shrink: 0;
   }
 
   .draft-tray {
@@ -552,25 +581,31 @@
 .quick-product-card {
   border-radius: var(--radius-md);
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-product-card);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease,
+    box-shadow 0.14s ease;
 }
 
 .quick-product-card:hover {
   background: var(--bg-elevated);
-  border-color: var(--border-strong);
+  border-color: var(--border-default);
+}
+
+.quick-product-card:active {
+  transform: scale(0.97);
 }
 
 .quick-product-card.in-tab {
   border-color: var(--lagoon);
-  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.25);
+  box-shadow: inset 0 0 0 1px var(--lagoon-border), var(--shadow-product-card);
 }
 
 .quick-product-card.out-of-stock {
-  border-color: rgba(239, 68, 68, 0.42);
+  border-color: var(--accent-border);
   opacity: 0.72;
 }
 

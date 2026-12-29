@@ -19,8 +19,8 @@
   height: var(--header-h);
   padding: 0 14px;
   background: var(--bg-header);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
   border-bottom: 1px solid var(--glass-border);
   box-shadow: inset 0 1px 0 var(--glass-specular);
   display: flex;
@@ -131,8 +131,8 @@
   max-width: var(--app-max-w);
   z-index: 45;
   background: var(--bg-nav);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
   border-top: 1px solid var(--glass-border);
   box-shadow: inset 0 1px 0 var(--glass-specular), 0 -6px 24px -10px rgba(0, 0, 0, 0.25);
   padding: 6px 6px calc(6px + var(--safe-bottom));

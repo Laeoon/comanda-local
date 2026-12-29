@@ -263,7 +263,7 @@
 
 .filter-chip.active {
   background: var(--control-active-bg);
-  border-color: transparent;
+  border-color: var(--control-active-border);
   color: var(--control-active-ink);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
 }

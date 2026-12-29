@@ -92,7 +92,8 @@
 .segmented-btn.active {
   background: var(--control-active-bg);
   color: var(--control-active-ink);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--border-subtle);
+  border: 1px solid var(--control-active-border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
 }
 
 .update-banner {
