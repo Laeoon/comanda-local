@@ -1,0 +1,637 @@
+/* Inventory Cards */
+.inventory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.product-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.product-card.status-low {
+  border-left: 4px solid var(--warning);
+}
+
+.product-card.status-out {
+  border-left: 4px solid var(--danger);
+}
+
+.product-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.product-card-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.product-card-cat {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.product-card-price {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.product-card-usd {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--accent-strong);
+}
+
+.product-card-bs {
+  font-size: 0.78rem;
+  color: var(--lagoon-strong);
+  font-weight: 600;
+}
+
+.stock-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stock-quick-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stock-quick-btn {
+  min-width: 44px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.stock-quick-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
+.stock-direct-input {
+  width: 66px;
+  height: 38px;
+  padding: 0 8px;
+  text-align: center;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 0.93rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+   Caja — Exact Business Accounting Closure Table (Cuadro de Cierre)
+   ========================================================================== */
+
+.closure-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.fondo-caja-bar {
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-default);
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fondo-caja-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fondo-caja-title {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.fondo-inputs-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fondo-input-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0 10px;
+  min-height: 42px;
+}
+
+.fondo-input-box:focus-within {
+  border-color: var(--lagoon);
+  box-shadow: 0 0 0 2px var(--lagoon-soft);
+}
+
+.fondo-input-prefix {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--lagoon-strong);
+  flex-shrink: 0;
+}
+
+.fondo-input-field {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fondo-input-field:focus {
+  outline: none;
+}
+
+.closure-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.closure-table thead th {
+  padding: 9px 11px;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--lagoon-strong);
+  background: var(--bg-input);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.closure-table thead th.num-col {
+  text-align: right;
+}
+
+.closure-table tbody td {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.closure-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.closure-table td.concept-col {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.closure-table td.num-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.closure-table tr.is-zero td.num-col {
+  color: var(--text-muted);
+}
+
+.closure-table tr.channel-usd td.concept-col {
+  color: var(--lagoon-strong);
+  font-weight: 700;
+}
+
+.closure-table tr.row-cobrado {
+  background: var(--lagoon-soft);
+}
+
+.closure-table tr.row-cobrado td {
+  font-weight: 800;
+  border-top: 1px solid var(--lagoon-border);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.closure-table tr.row-deuda {
+  background: var(--bg-surface);
+}
+
+.closure-table tr.row-deuda.has-debt {
+  background: var(--accent-soft);
+}
+
+.closure-table tr.row-deuda td {
+  font-weight: 700;
+}
+
+.closure-table tr.row-ventas {
+  background: var(--bg-elevated);
+}
+
+.closure-table tr.row-ventas td {
+  font-weight: 900;
+  font-size: 0.93rem;
+  border-top: 2px solid var(--border-strong);
+  padding-top: 11px;
+  padding-bottom: 11px;
+}
+
+.closure-table tr.row-ventas td.usd-val {
+  color: var(--accent-strong);
+}
+
+.closure-table tr.row-ventas td.bs-val {
+  color: var(--lagoon-strong);
+}
+
+.channel-tag-mini {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 800;
+  background: var(--lagoon-soft);
+  color: var(--lagoon-strong);
+  border: 1px solid var(--lagoon-border);
+  vertical-align: middle;
+}
+
+.propinas-block {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.propinas-values {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Caja & Mesas Privacy Controls */
+.privacy-bar {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.privacy-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.privacy-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.privacy-btn:hover {
+  background: var(--bg-interactive);
+  color: var(--text-primary);
+}
+
+.privacy-btn.active {
+  background: var(--lagoon-soft);
+  border-color: var(--lagoon);
+  color: var(--lagoon-strong);
+}
+
+.privacy-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.privacy-inline-pills {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+  margin-bottom: 10px;
+}
+
+.privacy-inline-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.privacy-inline-btn.active {
+  background: var(--lagoon-soft);
+  color: var(--lagoon-strong);
+}
+
+.masked-value {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--text-muted) !important;
+}
+
+.fondo-masked-bar {
+  background: var(--bg-input);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.shift-closed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--success-soft);
+  color: var(--success-text);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.caja-channel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: var(--bg-input);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.caja-history-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* Caja Full-View Shift Insights */
+.shift-insights-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.insights-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.insights-kpi-box {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 9px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.insights-kpi-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.insights-kpi-val {
+  font-size: 0.96rem;
+  font-weight: 900;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.insights-kpi-sub {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.insights-top-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.insights-top-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.insights-top-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.insights-top-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.83rem;
+}
+
+.insights-top-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insights-rank {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.insights-top-rev {
+  font-weight: 800;
+  color: var(--lagoon-strong);
+  flex-shrink: 0;
+}
+
+.insights-bar-track {
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.insights-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--lagoon);
+}
+
+.guide-details {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.guide-summary {
+  padding: 10px 13px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--lagoon-strong);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+}
+
+.guide-summary::-webkit-details-marker {
+  display: none;
+}
+
+.guide-content {
+  padding: 0 13px 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 9px;
+}
+
+/* Pending Debt Cards */
+.debt-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--accent-border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.debt-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Closed Tab Receipt Card */
+.closed-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.closed-card-trigger {
+  width: 100%;
+  padding: 12px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+}
+
+.closed-card-body {
+  padding: 0 13px 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.closed-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 7px;
+  font-size: 0.84rem;
+}
