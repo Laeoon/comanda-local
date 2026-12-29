@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BcvRateSheet } from './components/BcvRateSheet';
 import { BottomSheet } from './components/BottomSheet';
 import { DetailedSaleSheet } from './components/DetailedSaleSheet';
@@ -111,15 +111,26 @@ import {
   matchesTabItemKey,
   splitTabItemsByLineKey,
 } from './utils/tabSplit.ts';
-import { AjustesView } from './views/AjustesView';
 import { AuthGateView } from './views/AuthGateView';
 import { BossInboxSheet } from './views/BossInboxSheet';
-import { CajaView } from './views/CajaView';
-import { ComandaView } from './views/ComandaView';
 import { MesasView } from './views/MesasView';
-import { StationQueueView } from './views/StationQueueView';
-import { StockHubView } from './views/StockHubView';
-import { TeamManageSection } from './views/TeamManageSection';
+
+const AjustesView = lazy(() =>
+  import('./views/AjustesView').then((m) => ({ default: m.AjustesView })),
+);
+const CajaView = lazy(() => import('./views/CajaView').then((m) => ({ default: m.CajaView })));
+const ComandaView = lazy(() =>
+  import('./views/ComandaView').then((m) => ({ default: m.ComandaView })),
+);
+const StationQueueView = lazy(() =>
+  import('./views/StationQueueView').then((m) => ({ default: m.StationQueueView })),
+);
+const StockHubView = lazy(() =>
+  import('./views/StockHubView').then((m) => ({ default: m.StockHubView })),
+);
+const TeamManageSection = lazy(() =>
+  import('./views/TeamManageSection').then((m) => ({ default: m.TeamManageSection })),
+);
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -3118,17 +3129,19 @@ export default function App() {
 
   const teamSection =
     useCloud && permissions.canManageTeam && userProfile ? (
-      <TeamManageSection
-        currentUser={userProfile}
-        users={cloud.teamUsers}
-        emailsByUid={cloud.teamEmailsByUid}
-        adminPin={activeAdminPin}
-        onUpdateUser={handleUpdateTeamUser}
-        onTurnOffAllShift={() => {
-          void handleTurnOffAllStaffShift();
-        }}
-        onSaveAdminPin={handleSaveAdminPin}
-      />
+      <Suspense fallback={null}>
+        <TeamManageSection
+          currentUser={userProfile}
+          users={cloud.teamUsers}
+          emailsByUid={cloud.teamEmailsByUid}
+          adminPin={activeAdminPin}
+          onUpdateUser={handleUpdateTeamUser}
+          onTurnOffAllShift={() => {
+            void handleTurnOffAllStaffShift();
+          }}
+          onSaveAdminPin={handleSaveAdminPin}
+        />
+      </Suspense>
     ) : undefined;
 
   return (
@@ -3256,134 +3269,142 @@ export default function App() {
           />
         )}
 
-        {resolvedNav === 'comanda' && (
-          <ComandaView
-            businessName={settings.businessName}
-            products={products}
-            openTabs={openTabs}
-            activeTabId={activeTab?.id ?? null}
-            bcvRate={settings.bcvRate}
-            paymentChannels={settings.paymentChannels}
-            canCharge={permissions.canCharge}
-            canToggleProducts={permissions.canToggleProducts}
-            offProductsCount={offProductsCount}
-            onOpenAvailability={() => setAvailabilitySheetOpen(true)}
-            defaultDeliveryFeeUsd={settings.defaultDeliveryFeeUsd ?? 2}
-            onGoToMesas={() => setActiveNav('mesas')}
-            onOpenDetailedSale={() => setDetailedSheetOpen(true)}
-            onNotify={showToast}
-            onSelectTab={handleSelectTab}
-            onCreateTab={handleCreateTab}
-            onRenameTab={handleRenameTab}
-            onDeleteTab={handleDeleteTab}
-            onAddProductToDraft={handleAddProductToDraft}
-            onAddModifiedProductToDraft={handleAddModifiedProductToDraft}
-            onAddProductDirect={handleAddProductDirect}
-            onAddModifiedProductDirect={handleAddModifiedProductDirect}
-            onUpdateLineModifiers={handleUpdateTabLineModifiers}
-            onQuickDecrementProduct={handleQuickDecrementProduct}
-            onUpdateTabService={handleUpdateTabService}
-            onUpdateDraftQty={handleUpdateDraftQty}
-            onDiscardDraft={handleDiscardDraft}
-            onRepeatLastRound={handleRepeatLastRound}
-            onCommitDraftRound={handleCommitDraftRound}
-            onSetConfirmedItemQty={handleSetConfirmedItemQty}
-            onSplitTabItems={handleSplitTabItems}
-            onCloseTabPaid={handleCloseTabPaid}
-            onCloseTabAsDebt={handleCloseTabAsDebt}
-            onPartialPayTab={handlePartialPayTab}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="view-section" aria-busy="true">
+              Cargando…
+            </div>
+          }
+        >
+          {resolvedNav === 'comanda' && (
+            <ComandaView
+              businessName={settings.businessName}
+              products={products}
+              openTabs={openTabs}
+              activeTabId={activeTab?.id ?? null}
+              bcvRate={settings.bcvRate}
+              paymentChannels={settings.paymentChannels}
+              canCharge={permissions.canCharge}
+              canToggleProducts={permissions.canToggleProducts}
+              offProductsCount={offProductsCount}
+              onOpenAvailability={() => setAvailabilitySheetOpen(true)}
+              defaultDeliveryFeeUsd={settings.defaultDeliveryFeeUsd ?? 2}
+              onGoToMesas={() => setActiveNav('mesas')}
+              onOpenDetailedSale={() => setDetailedSheetOpen(true)}
+              onNotify={showToast}
+              onSelectTab={handleSelectTab}
+              onCreateTab={handleCreateTab}
+              onRenameTab={handleRenameTab}
+              onDeleteTab={handleDeleteTab}
+              onAddProductToDraft={handleAddProductToDraft}
+              onAddModifiedProductToDraft={handleAddModifiedProductToDraft}
+              onAddProductDirect={handleAddProductDirect}
+              onAddModifiedProductDirect={handleAddModifiedProductDirect}
+              onUpdateLineModifiers={handleUpdateTabLineModifiers}
+              onQuickDecrementProduct={handleQuickDecrementProduct}
+              onUpdateTabService={handleUpdateTabService}
+              onUpdateDraftQty={handleUpdateDraftQty}
+              onDiscardDraft={handleDiscardDraft}
+              onRepeatLastRound={handleRepeatLastRound}
+              onCommitDraftRound={handleCommitDraftRound}
+              onSetConfirmedItemQty={handleSetConfirmedItemQty}
+              onSplitTabItems={handleSplitTabItems}
+              onCloseTabPaid={handleCloseTabPaid}
+              onCloseTabAsDebt={handleCloseTabAsDebt}
+              onPartialPayTab={handlePartialPayTab}
+            />
+          )}
 
-        {resolvedNav === 'colas' && (
-          <StationQueueView
-            openTabs={openTabs}
-            canCocina={permissions.canCocinero}
-            canBarra={permissions.canBartender}
-            alertsMuted={alertsMutedState}
-            onToggleMute={handleToggleAlertsMute}
-            onUpdateItemStatus={handleUpdateItemPrepStatus}
-            onCancelPendingItem={handleCancelPendingItem}
-            onReportItemWaste={handleReportItemWaste}
-          />
-        )}
+          {resolvedNav === 'colas' && (
+            <StationQueueView
+              openTabs={openTabs}
+              canCocina={permissions.canCocinero}
+              canBarra={permissions.canBartender}
+              alertsMuted={alertsMutedState}
+              onToggleMute={handleToggleAlertsMute}
+              onUpdateItemStatus={handleUpdateItemPrepStatus}
+              onCancelPendingItem={handleCancelPendingItem}
+              onReportItemWaste={handleReportItemWaste}
+            />
+          )}
 
-        {resolvedNav === 'inventario' && (
-          <StockHubView
-            permissions={permissions}
-            products={products}
-            stockItems={stockItems}
-            bcvRate={settings.bcvRate}
-            onAddProduct={handleAddProduct}
-            onUpdateProduct={handleUpdateProduct}
-            onDeleteProduct={handleDeleteProduct}
-            onAdjustStock={handleAdjustStock}
-            onSetStock={handleSetStock}
-            onToggleProductAvailable={handleToggleProductAvailable}
-            onSaveStockItem={handleSaveStockItem}
-            onDeleteStockItem={handleDeleteStockItem}
-            onLogWaste={handleLogWaste}
-            onLogInternalConsumption={handleLogInternalConsumption}
-          />
-        )}
+          {resolvedNav === 'inventario' && (
+            <StockHubView
+              permissions={permissions}
+              products={products}
+              stockItems={stockItems}
+              bcvRate={settings.bcvRate}
+              onAddProduct={handleAddProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onDeleteProduct={handleDeleteProduct}
+              onAdjustStock={handleAdjustStock}
+              onSetStock={handleSetStock}
+              onToggleProductAvailable={handleToggleProductAvailable}
+              onSaveStockItem={handleSaveStockItem}
+              onDeleteStockItem={handleDeleteStockItem}
+              onLogWaste={handleLogWaste}
+              onLogInternalConsumption={handleLogInternalConsumption}
+            />
+          )}
 
-        {resolvedNav === 'caja' && (
-          <CajaView
-            businessName={settings.businessName}
-            currentBcvRate={settings.bcvRate}
-            currentShiftDayKey={currentShiftDayKey}
-            closedTabs={closedTabs}
-            paymentChannels={settings.paymentChannels}
-            cashFundsByDay={cashFundsByDay}
-            defaultCashFund={settings.defaultCashFund}
-            juridicoChecks={juridicoChecks}
-            onToggleJuridicoCheck={handleToggleJuridicoCheck}
-            wasteLogs={wasteLogs}
-            internalConsumption={internalConsumption}
-            canTurnOffStaff={useCloud && permissions.canManageTeam}
-            canCloseShift={permissions.isAdmin}
-            canClearCaja={permissions.isAdmin}
-            canToggleProducts={permissions.canToggleProducts}
-            offProductsCount={offProductsCount}
-            amountVisibility={amountVisibility}
-            onChangeAmountVisibility={setAmountVisibility}
-            onOpenAvailability={() => setAvailabilitySheetOpen(true)}
-            onOpenDetailedSale={
-              permissions.canCharge ? () => setDetailedSheetOpen((v) => !v) : undefined
-            }
-            onFetchReceipt={handleFetchReceipt}
-            onLoadAllHistory={useCloud ? loadAllClosedTabs : undefined}
-            onCloseShift={(dayKey, turnOffStaff) => {
-              void handleCloseShift(dayKey, turnOffStaff);
-            }}
-            onUpdateTodayCashFund={handleUpdateTodayCashFund}
-            onSettleDebt={handleSettleDebt}
-            canEditClosedPayment={permissions.isAdmin}
-            onUpdateClosedTabPayments={handleUpdateClosedTabPayments}
-            onExportBackup={handleExportBackup}
-            onNotify={showToast}
-            onClearToday={handleClearToday}
-            onClearAllHistory={handleClearAllHistory}
-          />
-        )}
+          {resolvedNav === 'caja' && (
+            <CajaView
+              businessName={settings.businessName}
+              currentBcvRate={settings.bcvRate}
+              currentShiftDayKey={currentShiftDayKey}
+              closedTabs={closedTabs}
+              paymentChannels={settings.paymentChannels}
+              cashFundsByDay={cashFundsByDay}
+              defaultCashFund={settings.defaultCashFund}
+              juridicoChecks={juridicoChecks}
+              onToggleJuridicoCheck={handleToggleJuridicoCheck}
+              wasteLogs={wasteLogs}
+              internalConsumption={internalConsumption}
+              canTurnOffStaff={useCloud && permissions.canManageTeam}
+              canCloseShift={permissions.isAdmin}
+              canClearCaja={permissions.isAdmin}
+              canToggleProducts={permissions.canToggleProducts}
+              offProductsCount={offProductsCount}
+              amountVisibility={amountVisibility}
+              onChangeAmountVisibility={setAmountVisibility}
+              onOpenAvailability={() => setAvailabilitySheetOpen(true)}
+              onOpenDetailedSale={
+                permissions.canCharge ? () => setDetailedSheetOpen((v) => !v) : undefined
+              }
+              onFetchReceipt={handleFetchReceipt}
+              onLoadAllHistory={useCloud ? loadAllClosedTabs : undefined}
+              onCloseShift={(dayKey, turnOffStaff) => {
+                void handleCloseShift(dayKey, turnOffStaff);
+              }}
+              onUpdateTodayCashFund={handleUpdateTodayCashFund}
+              onSettleDebt={handleSettleDebt}
+              canEditClosedPayment={permissions.isAdmin}
+              onUpdateClosedTabPayments={handleUpdateClosedTabPayments}
+              onExportBackup={handleExportBackup}
+              onNotify={showToast}
+              onClearToday={handleClearToday}
+              onClearAllHistory={handleClearAllHistory}
+            />
+          )}
 
-        {resolvedNav === 'ajustes' && (
-          <AjustesView
-            state={effectiveStateForAjustes}
-            canInstallPwa={Boolean(installPrompt)}
-            onInstallPwa={handleInstallPwa}
-            onUpdateSettings={handleUpdateSettings}
-            onExportBackup={handleExportBackup}
-            onImportState={handleImportState}
-            onLoadMenuOnly={handleLoadMenuOnly}
-            onResetDemo={handleResetDemo}
-            onFactoryReset={handleFactoryReset}
-            teamSection={teamSection}
-            authSection={authAccountSection}
-            sidebarCompact={sidebarCompact}
-            onChangeSidebarCompact={(compact) => handleSetSidebarCompact(compact, true)}
-          />
-        )}
+          {resolvedNav === 'ajustes' && (
+            <AjustesView
+              state={effectiveStateForAjustes}
+              canInstallPwa={Boolean(installPrompt)}
+              onInstallPwa={handleInstallPwa}
+              onUpdateSettings={handleUpdateSettings}
+              onExportBackup={handleExportBackup}
+              onImportState={handleImportState}
+              onLoadMenuOnly={handleLoadMenuOnly}
+              onResetDemo={handleResetDemo}
+              onFactoryReset={handleFactoryReset}
+              teamSection={teamSection}
+              authSection={authAccountSection}
+              sidebarCompact={sidebarCompact}
+              onChangeSidebarCompact={(compact) => handleSetSidebarCompact(compact, true)}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Role-Adaptive Navigation Bar */}
