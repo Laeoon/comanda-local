@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BottomSheet } from '../components/BottomSheet';
 import {
-  IconCheck,
-  IconCopy,
   IconDownload,
   IconEye,
   IconEyeOff,
   IconShield,
-  IconTrash,
 } from '../components/Icons';
-import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
-import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
+import type { PendingReceiptUpload } from '../components/PaymentCollector';
 import {
   computeClosureSummary,
   extractJuridicoPayments,
@@ -20,6 +15,7 @@ import {
 import { CajaCierrePanel } from './caja/CajaCierrePanel';
 import { CajaDeudasPanel } from './caja/CajaDeudasPanel';
 import { CajaJuridicosPanel } from './caja/CajaJuridicosPanel';
+import { CajaSheets } from './caja/CajaSheets';
 import { CajaTicketsPanel, type CajaHistoryFilter } from './caja/CajaTicketsPanel';
 import type {
   ClosedTab,
@@ -34,11 +30,7 @@ import type {
 } from '../types.ts';
 import { copyPlainText } from '../utils/clipboard.ts';
 import {
-  formatBs,
   formatDayLabel,
-  formatRate,
-  formatTime,
-  formatUsd,
   getPreviousDayKey,
   parseDecimalInput,
   round2,
@@ -761,196 +753,52 @@ export function CajaView({
       </div>
       )}
 
-      {/* Settle Debt Bottom Sheet */}
-      <BottomSheet
-        open={Boolean(settlingDebtTab)}
-        title={`Liquidar deuda · ${settlingDebtTab?.nombre ?? ''}`}
-        onClose={() => setSettlingDebtTab(null)}
-        id="settle-debt-sheet"
-      >
-        {settlingDebtTab && (
-          <div className="form-stack">
-            <div className="card-elevated tabular" style={{ textAlign: 'center', padding: '14px 12px' }}>
-              <div className="checkout-label">Monto pendiente</div>
-              <div style={{ fontSize: '1.9rem', fontWeight: 900, lineHeight: 1.15, marginTop: 3 }}>
-                {formatUsd(settlingDebtTab.totalUsd)}
-              </div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--lagoon-strong)', marginTop: 2 }}>
-                {formatBs(settlingDebtTab.totalBs)}
-              </div>
-              <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 6 }}>
-                Tasa BCV: <strong>Bs {formatRate(settlingDebtTab.bcvRateSnapshot)}</strong>
-              </div>
-            </div>
-
-            <PaymentCollector
-              key={settlingDebtTab.id}
-              channels={paymentChannels}
-              totalUsd={settlingDebtTab.totalUsd}
-              totalBs={settlingDebtTab.totalBs}
-              bcvRate={settlingDebtTab.bcvRateSnapshot}
-              allowDebt={false}
-              busy={settlingBusy}
-              confirmPaidLabel="Liquidar deuda"
-              onConfirmPaid={async (payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
-                if (settlingBusy) return;
-                setSettlingBusy(true);
-                try {
-                  const ok = await onSettleDebt(
-                    settlingDebtTab.id,
-                    payments,
-                    tipUsd,
-                    tipBs,
-                    tipChannelId,
-                    receiptUploads,
-                  );
-                  if (ok !== false) {
-                    setSettlingDebtTab(null);
-                  }
-                } finally {
-                  setSettlingBusy(false);
-                }
-              }}
-            />
-          </div>
-        )}
-      </BottomSheet>
-
-      {/* Pago Móvil Receipt Photo Preview Sheet */}
-      <BottomSheet
-        open={Boolean(viewingReceipt)}
-        title="Comprobante Pago Móvil"
-        onClose={() => setViewingReceipt(null)}
-        id="receipt-preview-sheet"
-      >
-        {viewingReceipt && (
-          <div className="form-stack">
-            <div className="card-elevated tabular" style={{ fontSize: '0.84rem' }}>
-              <div>
-                <strong>{viewingReceipt.tabName}</strong> · {viewingReceipt.channelLabel}
-              </div>
-              <div style={{ color: 'var(--lagoon-strong)', fontWeight: 800, marginTop: 3 }}>
-                {formatUsd(viewingReceipt.amountUsd)} · {formatBs(viewingReceipt.amountBs)}
-              </div>
-              {viewingReceipt.reference && (
-                <div style={{ marginTop: 3 }}>Ref.: <strong>{viewingReceipt.reference}</strong></div>
-              )}
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}>
-                Subido por {viewingReceipt.uploadedByName} · {formatTime(viewingReceipt.createdAt)}
-              </div>
-            </div>
-            <img
-              src={viewingReceipt.dataUrl}
-              alt={`Comprobante ${viewingReceipt.tabName}`}
-              style={{
-                width: '100%',
-                maxHeight: '60dvh',
-                objectFit: 'contain',
-                borderRadius: 10,
-                border: '1px solid var(--border-default)',
-              }}
-            />
-          </div>
-        )}
-      </BottomSheet>
-
-      {/* Formal Close Shift Sheet */}
-      <BottomSheet
-        open={closeShiftOpen}
-        title="Cerrar turno"
-        onClose={() => setCloseShiftOpen(false)}
-        id="close-shift-sheet"
-      >
-        <div className="form-stack">
-          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
-            Marca este turno como cerrado, copia el cierre completo para WhatsApp y decide si deseas apagar el acceso <strong>En turno</strong> del equipo operativo hasta la próxima jornada.
-          </p>
-          {canTurnOffStaff && (
-            <button
-              type="button"
-              className="btn btn-primary btn-block"
-              onClick={async () => {
-                await handleCopyWhatsApp();
-                onCloseShift?.(activeDayKey, true);
-                setCloseShiftOpen(false);
-              }}
-            >
-              <IconCheck size={17} />
-              <span>Cerrar turno, copiar y apagar equipo</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className={`btn ${canTurnOffStaff ? 'btn-secondary' : 'btn-primary'} btn-block`}
-            onClick={async () => {
-              await handleCopyWhatsApp();
-              onCloseShift?.(activeDayKey, false);
-              setCloseShiftOpen(false);
-            }}
-          >
-            <IconCopy size={17} />
-            <span>Cerrar turno y copiar cierre</span>
-          </button>
-        </div>
-      </BottomSheet>
-
-      {/* Clear Shift / History Confirmation Sheet */}
-      <BottomSheet
-        open={clearSheetOpen}
-        title="Limpiar caja"
-        onClose={() => setClearSheetOpen(false)}
-        id="clear-caja-sheet"
-      >
-        <div className="form-stack">
-          <div className="banner warn">
-            <span>Esta acción no se puede deshacer.</span>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-secondary btn-block"
-            onClick={onExportBackup}
-          >
-            <IconDownload size={18} />
-            <span>Exportar respaldo</span>
-          </button>
-
-          {selectedPeriod !== 'all' ? (
-            <button
-              type="button"
-              id="btn-confirm-clear-today"
-              className="btn btn-danger btn-block"
-              onClick={() => {
-                onClearToday(activeDayKey);
-                setClearSheetOpen(false);
-              }}
-            >
-              <IconTrash size={17} />
-              <span>Borrar cobros de este turno ({visibleTabs.length})</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              id="btn-confirm-clear-all"
-              className="btn btn-danger-solid btn-block"
-              onClick={() => {
-                onClearAllHistory();
-                setClearSheetOpen(false);
-              }}
-            >
-              <IconTrash size={17} />
-              <span>Borrar historial ({closedTabs.length})</span>
-            </button>
-          )}
-        </div>
-      </BottomSheet>
-
-      {/* Edit Payment Channel(s) on Closed Tab */}
-      <EditClosedPaymentSheet
-        tab={editingPaymentTab}
-        channels={paymentChannels}
-        onClose={() => setEditingPaymentTab(null)}
-        onSave={async (tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+      <CajaSheets
+        paymentChannels={paymentChannels}
+        activeDayKey={activeDayKey}
+        selectedPeriod={selectedPeriod}
+        visibleTabsCount={visibleTabs.length}
+        totalClosedTabsCount={closedTabs.length}
+        canTurnOffStaff={canTurnOffStaff}
+        settlingDebtTab={settlingDebtTab}
+        settlingBusy={settlingBusy}
+        onCloseSettleDebt={() => setSettlingDebtTab(null)}
+        onSettleDebtSubmit={async (tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
+          if (settlingBusy) return;
+          setSettlingBusy(true);
+          try {
+            const ok = await onSettleDebt(
+              tabId,
+              payments,
+              tipUsd,
+              tipBs,
+              tipChannelId,
+              receiptUploads,
+            );
+            if (ok !== false) {
+              setSettlingDebtTab(null);
+            }
+          } finally {
+            setSettlingBusy(false);
+          }
+        }}
+        viewingReceipt={viewingReceipt}
+        onCloseReceipt={() => setViewingReceipt(null)}
+        closeShiftOpen={closeShiftOpen}
+        onCloseShiftModal={() => setCloseShiftOpen(false)}
+        onConfirmCloseShift={async (turnOffStaff) => {
+          await handleCopyWhatsApp();
+          onCloseShift?.(activeDayKey, turnOffStaff);
+          setCloseShiftOpen(false);
+        }}
+        clearSheetOpen={clearSheetOpen}
+        onCloseClearSheet={() => setClearSheetOpen(false)}
+        onExportBackup={onExportBackup}
+        onClearToday={onClearToday}
+        onClearAllHistory={onClearAllHistory}
+        editingPaymentTab={editingPaymentTab}
+        onCloseEditPayment={() => setEditingPaymentTab(null)}
+        onSaveEditPayment={async (tabId, payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
           const res = await onUpdateClosedTabPayments?.(
             tabId,
             payments,
