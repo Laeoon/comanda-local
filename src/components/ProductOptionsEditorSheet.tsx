@@ -24,6 +24,7 @@ export function ProductOptionsEditorSheet({
       title={product ? `Opciones · ${product.nombre}` : 'Opciones del producto'}
       onClose={onClose}
       id="product-options-editor-sheet"
+      variant="drawer"
     >
       {product && (
         <ProductOptionsEditorBody

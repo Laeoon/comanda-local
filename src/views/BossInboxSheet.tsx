@@ -136,6 +136,7 @@ export function BossInboxSheet({
       title="Alertas y avisos"
       onClose={onClose}
       id="boss-inbox-sheet"
+      variant="drawer"
     >
       <div className="form-stack">
         {/* Navigation Tabs */}

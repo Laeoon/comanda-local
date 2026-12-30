@@ -229,6 +229,57 @@
     padding: 18px 20px 20px;
   }
 
+  /* Non-blocking Right Lateral Drawer (reuses .detailed-drawer pattern) */
+  .sheet-backdrop.is-drawer {
+    top: var(--header-h);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 62;
+    padding: 0;
+    align-items: stretch;
+    justify-content: flex-end;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    pointer-events: none;
+    animation: none;
+  }
+
+  .sheet-panel.is-drawer {
+    pointer-events: auto;
+    width: min(92vw, 420px);
+    max-width: 420px;
+    height: 100%;
+    max-height: 100%;
+    border: none;
+    border-left: 1px solid var(--border-strong);
+    border-radius: 0;
+    box-shadow: -10px 0 28px rgba(0, 0, 0, 0.36);
+    animation: drawer-slide-in 0.18s ease-out;
+  }
+
+  [data-theme='caribe_light'] .sheet-panel.is-drawer,
+  [data-theme='light'] .sheet-panel.is-drawer {
+    box-shadow: -8px 0 26px rgba(17, 17, 19, 0.12);
+  }
+
+  .sheet-panel.is-drawer .sheet-header {
+    padding: 13px 16px;
+    background: var(--bg-elevated);
+    flex-shrink: 0;
+  }
+
+  .sheet-panel.is-drawer .sheet-body {
+    flex: 1;
+    padding: 14px 16px 24px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body:has(.sheet-backdrop.is-drawer) .toast {
+    right: 440px;
+  }
+
   .payment-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

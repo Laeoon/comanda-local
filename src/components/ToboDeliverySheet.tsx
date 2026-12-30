@@ -34,7 +34,13 @@ export function ToboDeliverySheet({
   onLeavePending,
 }: ToboDeliverySheetProps) {
   return (
-    <BottomSheet open={open} title={title} onClose={onClose} id="tobo-delivery-sheet">
+    <BottomSheet
+      open={open}
+      title={title}
+      onClose={onClose}
+      id="tobo-delivery-sheet"
+      variant="drawer"
+    >
       {open && (
         <ToboDeliveryBody
           key={`${title}-${deliveredUnits}-${totalUnits}`}

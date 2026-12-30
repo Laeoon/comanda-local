@@ -447,6 +447,7 @@ export function ComandaCheckoutSheet({
       title={`Cobrar · ${activeTab?.nombre ?? ''}`}
       onClose={onClose}
       id="checkout-sheet"
+      variant="drawer"
     >
       {open && activeTab && (
         <ComandaCheckoutBody

@@ -25,7 +25,7 @@ function isEditableElement(el: Element | null): boolean {
 }
 
 function hasOpenModal(): boolean {
-  return Boolean(document.querySelector('[role="dialog"], .sheet-backdrop'));
+  return Boolean(document.querySelector('[role="dialog"], .sheet-backdrop, [data-panel="drawer"]'));
 }
 
 export function AccountCombobox({

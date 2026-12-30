@@ -45,6 +45,7 @@ export function ProductAssignmentSheet({
       title={product ? `Asignación · ${product.nombre}` : 'Asignar insumos'}
       onClose={onClose}
       id="product-assignment-sheet"
+      variant="drawer"
     >
       {product && (
         <ProductAssignmentBody

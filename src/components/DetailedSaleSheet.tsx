@@ -75,7 +75,9 @@ export function DetailedSaleSheet({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current();
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], .sheet-backdrop, [data-panel="drawer"]')) return;
+      onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     const releaseBack = pushBackOverlay('detailed-sale-drawer', () => {

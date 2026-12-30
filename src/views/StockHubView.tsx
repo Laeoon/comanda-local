@@ -807,6 +807,7 @@ export function StockHubView({
         title={editingItem ? 'Editar insumo' : 'Nuevo insumo'}
         onClose={() => setFormOpen(false)}
         id="stock-item-form-sheet"
+        variant="drawer"
       >
         <form className="form-stack" onSubmit={handleSaveStockForm}>
           {!editingItem && allowedStockAreas.length > 1 && (
@@ -1051,6 +1052,7 @@ export function StockHubView({
         title={logMode === 'waste' ? 'Registrar merma / dañado' : 'Consumo interno / cortesía'}
         onClose={() => setLogMode(null)}
         id="stock-event-sheet"
+        variant="drawer"
       >
         <form className="form-stack" onSubmit={handleSubmitLog}>
           <div className="field-group">

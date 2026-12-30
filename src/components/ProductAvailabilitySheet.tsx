@@ -27,6 +27,7 @@ export function ProductAvailabilitySheet({
       title="Disponibilidad del menú"
       onClose={onClose}
       id="product-availability-sheet"
+      variant="drawer"
     >
       {open && (
         <ProductAvailabilityBody

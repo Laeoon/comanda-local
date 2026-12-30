@@ -75,6 +75,7 @@ export function ItemModifierSheet({
       title={product ? product.nombre : 'Opciones'}
       onClose={onClose}
       id="item-modifier-sheet"
+      variant="drawer"
     >
       {product && (
         <ItemModifierBody
