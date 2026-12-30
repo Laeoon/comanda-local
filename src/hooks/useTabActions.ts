@@ -173,8 +173,7 @@ export function useTabActions({
   const handleDeleteTab = (tabId: string) => {
     const deleted = openTabs.find((t) => t.id === tabId);
     if (!deleted) return;
-    const remaining = openTabs.filter((t) => t.id !== tabId);
-    const nextActive = selectedTabId === tabId ? (remaining[0]?.id ?? null) : selectedTabId;
+    const nextActive = selectedTabId === tabId ? null : selectedTabId;
     setSelectedTabId(nextActive);
 
     if (useCloud) {
@@ -226,21 +225,11 @@ export function useTabActions({
       return;
     }
     const now = new Date().toISOString();
-    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
+    const targetTab = selectedTabId ? (openTabs.find((t) => t.id === selectedTabId) ?? null) : null;
 
     if (!targetTab) {
-      targetTab = {
-        id: generateId('tab'),
-        nombre: 'Mesa 1',
-        serviceType: 'local',
-        createdByUid: actorUid,
-        createdByName: actorName,
-        createdAt: now,
-        updatedAt: now,
-        items: [],
-        draftItems: [],
-      };
-      setSelectedTabId(targetTab.id);
+      showToast('Selecciona o crea una cuenta primero.', 'warn');
+      return;
     }
 
     const currentDraft = targetTab.draftItems ?? [];
@@ -283,13 +272,10 @@ export function useTabActions({
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
     } else {
-      const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        openTabs: exists
-          ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
-          : [...prev.openTabs, updatedTab],
+        openTabs: prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t)),
         activeTabId: updatedTab.id,
       }));
     }
@@ -304,21 +290,11 @@ export function useTabActions({
     selection: ModifiedOrderSelection,
   ) => {
     const now = new Date().toISOString();
-    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
+    const targetTab = selectedTabId ? (openTabs.find((t) => t.id === selectedTabId) ?? null) : null;
 
     if (!targetTab) {
-      targetTab = {
-        id: generateId('tab'),
-        nombre: 'Mesa 1',
-        serviceType: 'local',
-        createdByUid: actorUid,
-        createdByName: actorName,
-        createdAt: now,
-        updatedAt: now,
-        items: [],
-        draftItems: [],
-      };
-      setSelectedTabId(targetTab.id);
+      showToast('Selecciona o crea una cuenta primero.', 'warn');
+      return;
     }
 
     const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);
@@ -352,13 +328,10 @@ export function useTabActions({
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
     } else {
-      const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        openTabs: exists
-          ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
-          : [...prev.openTabs, updatedTab],
+        openTabs: prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t)),
         activeTabId: updatedTab.id,
       }));
     }
@@ -370,20 +343,11 @@ export function useTabActions({
       return;
     }
     const now = new Date().toISOString();
-    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
+    const targetTab = selectedTabId ? (openTabs.find((t) => t.id === selectedTabId) ?? null) : null;
 
     if (!targetTab) {
-      targetTab = {
-        id: generateId('tab'),
-        nombre: 'Mesa 1',
-        serviceType: 'local',
-        createdByUid: actorUid,
-        createdByName: actorName,
-        createdAt: now,
-        updatedAt: now,
-        items: [],
-      };
-      setSelectedTabId(targetTab.id);
+      showToast('Selecciona o crea una cuenta primero.', 'warn');
+      return;
     }
 
     const existingIdx = targetTab.items.findIndex(
@@ -433,16 +397,13 @@ export function useTabActions({
       });
       void incrementProductUsageDoc(product.id, 1).catch(() => undefined);
     } else {
-      const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
         products: prev.products.map((p) =>
           p.id === product.id ? { ...p, usageCount: p.usageCount + 1 } : p,
         ),
-        openTabs: exists
-          ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
-          : [...prev.openTabs, updatedTab],
+        openTabs: prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t)),
         activeTabId: updatedTab.id,
       }));
     }
@@ -457,20 +418,11 @@ export function useTabActions({
     selection: ModifiedOrderSelection,
   ) => {
     const now = new Date().toISOString();
-    let targetTab = openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null;
+    const targetTab = selectedTabId ? (openTabs.find((t) => t.id === selectedTabId) ?? null) : null;
 
     if (!targetTab) {
-      targetTab = {
-        id: generateId('tab'),
-        nombre: 'Mesa 1',
-        serviceType: 'local',
-        createdByUid: actorUid,
-        createdByName: actorName,
-        createdAt: now,
-        updatedAt: now,
-        items: [],
-      };
-      setSelectedTabId(targetTab.id);
+      showToast('Selecciona o crea una cuenta primero.', 'warn');
+      return;
     }
 
     const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);

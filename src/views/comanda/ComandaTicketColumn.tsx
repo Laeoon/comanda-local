@@ -29,6 +29,7 @@ import {
 interface ComandaTicketColumnProps {
   businessName: string;
   activeTab: OpenTab | null;
+  openTabsCount: number;
   productMap: Map<string, Product>;
   draftLines: ComandaDraftLine[];
   draftUnits: number;
@@ -58,6 +59,7 @@ interface ComandaTicketColumnProps {
 export function ComandaTicketColumn({
   businessName,
   activeTab,
+  openTabsCount,
   productMap,
   draftLines,
   draftUnits,
@@ -135,9 +137,18 @@ export function ComandaTicketColumn({
   return (
     <div className="comanda-ticket-col">
       {!activeTab ? (
-        <div className="empty-state">
-          <h2 className="empty-state-title">Sin cuentas abiertas</h2>
-          <p className="empty-state-text">Crea una o busca un producto.</p>
+        <div
+          className="empty-state"
+          id={openTabsCount > 0 ? 'comanda-neutral-state' : 'comanda-empty-state'}
+        >
+          <h2 className="empty-state-title">
+            {openTabsCount > 0 ? 'Ninguna cuenta seleccionada' : 'Sin cuentas abiertas'}
+          </h2>
+          <p className="empty-state-text">
+            {openTabsCount > 0
+              ? `Elige una cuenta arriba (${openTabsCount} abierta${openTabsCount === 1 ? '' : 's'}) o crea una nueva.`
+              : 'Crea una cuenta para empezar a tomar pedidos.'}
+          </p>
           <button
             type="button"
             className="btn btn-primary"

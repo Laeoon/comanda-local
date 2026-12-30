@@ -150,7 +150,7 @@ export function ComandaView({
   }, [products]);
 
   const activeTab = useMemo(
-    () => openTabs.find((t) => t.id === activeTabId) ?? openTabs[0] ?? null,
+    () => (activeTabId ? (openTabs.find((t) => t.id === activeTabId) ?? null) : null),
     [openTabs, activeTabId],
   );
 
@@ -253,6 +253,10 @@ export function ComandaView({
       onNotify(`${product.nombre} no está disponible.`, 'warn');
       return;
     }
+    if (!activeTab) {
+      onNotify('Selecciona o crea una cuenta primero.', 'warn');
+      return;
+    }
     if (onAddProductDirect) {
       onAddProductDirect(product);
       return;
@@ -336,6 +340,7 @@ export function ComandaView({
           <ComandaTicketColumn
             businessName={businessName}
             activeTab={activeTab}
+            openTabsCount={openTabs.length}
             productMap={productMap}
             draftLines={draftLines}
             draftUnits={draftUnits}
@@ -380,7 +385,13 @@ export function ComandaView({
               canAddModified={Boolean(onAddModifiedProductDirect || onAddModifiedProductToDraft)}
               onPickProduct={handlePickProduct}
               onQuickDecrementProduct={onQuickDecrementProduct}
-              onOpenModifiers={(product) => setModifyingTarget({ mode: 'add', product })}
+              onOpenModifiers={(product) => {
+                if (!activeTab) {
+                  onNotify('Selecciona o crea una cuenta primero.', 'warn');
+                  return;
+                }
+                setModifyingTarget({ mode: 'add', product });
+              }}
             />
           )}
         </div>

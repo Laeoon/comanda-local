@@ -481,12 +481,14 @@ export function CajaView({
           )}
           <button
             type="button"
+            id="btn-caja-export-backup"
             className="btn btn-secondary btn-sm"
             onClick={onExportBackup}
-            aria-label="Exportar respaldo"
+            aria-label="Descargar respaldo completo"
+            title="Descargar respaldo completo"
           >
             <IconDownload size={16} />
-            <span>Exportar</span>
+            <span>Respaldo</span>
           </button>
         </div>
       </div>

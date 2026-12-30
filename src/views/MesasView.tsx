@@ -64,9 +64,11 @@ interface MesasViewProps {
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
   ) => Promise<boolean> | boolean | void;
+  statusFilter?: MesasStatusFilter;
+  onChangeStatusFilter?: (next: MesasStatusFilter) => void;
 }
 
-type StatusFilter = 'all' | 'open' | 'paid' | 'detailed';
+export type MesasStatusFilter = 'all' | 'open' | 'paid' | 'detailed';
 
 const QUICK_TAB_PRESETS = [
   'Mesa 1',
@@ -100,10 +102,14 @@ export function MesasView({
   onSettleDebt,
   canEditClosedPayment = false,
   onUpdateClosedTabPayments,
+  statusFilter,
+  onChangeStatusFilter,
 }: MesasViewProps) {
   const [mesasSection, setMesasSection] = useState<'turno' | 'deudas'>('turno');
   const [debtQuery, setDebtQuery] = useState('');
-  const [filter, setFilter] = useState<StatusFilter>('all');
+  const [localFilter, setLocalFilter] = useState<MesasStatusFilter>('open');
+  const filter = statusFilter ?? localFilter;
+  const setFilter = onChangeStatusFilter ?? setLocalFilter;
   const [newTabOpen, setNewTabOpen] = useState(false);
   const [newTabName, setNewTabName] = useState('');
   const [expandedPaidId, setExpandedPaidId] = useState<string | null>(null);
@@ -538,22 +544,22 @@ export function MesasView({
           <button
             type="button"
             role="tab"
-            id="mesas-filter-all"
-            aria-selected={filter === 'all'}
-            className={`filter-chip ${filter === 'all' ? 'active' : ''}`}
-            onClick={() => setFilter('all')}
-          >
-            Todas ({totals.totalCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
             id="mesas-filter-open"
             aria-selected={filter === 'open'}
             className={`filter-chip ${filter === 'open' ? 'active' : ''}`}
             onClick={() => setFilter('open')}
           >
             Abiertas ({openCards.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mesas-filter-all"
+            aria-selected={filter === 'all'}
+            className={`filter-chip ${filter === 'all' ? 'active' : ''}`}
+            onClick={() => setFilter('all')}
+          >
+            Todas ({totals.totalCount})
           </button>
           <button
             type="button"
@@ -580,8 +586,21 @@ export function MesasView({
 
       {/* Unified Overview List */}
       {visibleCount === 0 ? (
-        <div className="empty-state">
-          <h3 className="empty-state-title">Sin cuentas en esta vista</h3>
+        <div className="empty-state" id={`mesas-empty-${filter}`}>
+          <h3 className="empty-state-title">
+            {filter === 'open'
+              ? 'Sin cuentas abiertas'
+              : filter === 'paid'
+                ? 'Sin cuentas pagas en este turno'
+                : filter === 'detailed'
+                  ? 'Sin ventas al detallado'
+                  : 'Sin cuentas en este turno'}
+          </h3>
+          {filter === 'open' && (
+            <p className="empty-state-text">
+              Todas las cuentas del turno están cerradas o aún no abres una mesa.
+            </p>
+          )}
           {filter === 'detailed' ? (
             <button
               type="button"

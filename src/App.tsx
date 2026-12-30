@@ -44,7 +44,7 @@ import { isAlertsMuted, setAlertsMuted } from './utils/sound.ts';
 import type { AmountVisibilityMode } from './utils/privacy.ts';
 import { AuthGateView } from './views/AuthGateView';
 import { BossInboxSheet } from './views/BossInboxSheet';
-import { MesasView } from './views/MesasView';
+import { MesasView, type MesasStatusFilter } from './views/MesasView';
 
 const AjustesView = lazy(() =>
   import('./views/AjustesView').then((m) => ({ default: m.AjustesView })),
@@ -75,6 +75,19 @@ interface ToastState {
 }
 
 const SIDEBAR_COMPACT_KEY = 'comanda_local_sidebar_compact_v1';
+const MESAS_FILTER_KEY = 'comanda_local_mesas_filter_v1';
+
+function readInitialMesasFilter(): MesasStatusFilter {
+  try {
+    const stored = window.sessionStorage.getItem(MESAS_FILTER_KEY);
+    if (stored === 'all' || stored === 'open' || stored === 'paid' || stored === 'detailed') {
+      return stored;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'open';
+}
 
 const ROLE_PREVIEW_OPTIONS: Array<{ id: RolePreviewMode; label: string; desc: string }> = [
   { id: 'actual', label: 'Todos mis permisos', desc: 'Vista completa según tu cuenta' },
@@ -149,6 +162,15 @@ export default function App() {
 
   const [selectedTabId, setSelectedTabId] = useState<string | null>(() => localState.activeTabId);
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
+  const [mesasFilter, setMesasFilter] = useState<MesasStatusFilter>(readInitialMesasFilter);
+  const handleChangeMesasFilter = useCallback((next: MesasStatusFilter) => {
+    setMesasFilter(next);
+    try {
+      window.sessionStorage.setItem(MESAS_FILTER_KEY, next);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
   const [rolePreview, setRolePreview] = useState<RolePreviewMode>('actual');
   const [rolePreviewOpen, setRolePreviewOpen] = useState(false);
   const [adminPinUnlockedUid, setAdminPinUnlockedUid] = useState<string | null>(null);
@@ -474,7 +496,7 @@ export default function App() {
   }, [permissions]);
 
   const activeTab = useMemo(
-    () => openTabs.find((t) => t.id === selectedTabId) ?? openTabs[0] ?? null,
+    () => (selectedTabId ? (openTabs.find((t) => t.id === selectedTabId) ?? null) : null),
     [openTabs, selectedTabId],
   );
   const hasDraftTray =
@@ -1020,6 +1042,8 @@ export default function App() {
             onSettleDebt={handleSettleDebt}
             canEditClosedPayment={permissions.isAdmin}
             onUpdateClosedTabPayments={handleUpdateClosedTabPayments}
+            statusFilter={mesasFilter}
+            onChangeStatusFilter={handleChangeMesasFilter}
           />
         )}
 

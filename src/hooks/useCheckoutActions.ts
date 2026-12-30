@@ -255,7 +255,7 @@ export function useCheckoutActions({
       }
 
       const remainingOpenTabs = openTabs.filter((t) => t.id !== tabId);
-      const nextActiveTabId = remainingOpenTabs[0]?.id ?? null;
+      const nextActiveTabId: string | null = null;
       const doneMsg =
         payload.status === 'debt'
           ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
@@ -415,7 +415,7 @@ export function useCheckoutActions({
       const remainingOpenTabs = plan.isFullClose
         ? openTabs.filter((t) => t.id !== tabId)
         : openTabs.map((t) => (t.id === tabId ? updatedOpenTab : t));
-      const nextActiveTabId = plan.isFullClose ? (remainingOpenTabs[0]?.id ?? null) : tabId;
+      const nextActiveTabId = plan.isFullClose ? null : tabId;
       const doneMsg = plan.isFullClose
         ? `Cobrada ${plan.ticketName}: ${formatUsd(plan.totalUsd)}`
         : `Cobro parcial: ${plan.ticketName} (${formatUsd(plan.totalUsd)})`;
