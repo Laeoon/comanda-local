@@ -45,6 +45,12 @@ npm run lint && npx tsc -b && npm test && npm run build
 - `public/sw.js` — caché del service worker (`CACHE_NAME`, actual: `comanda-local-v23`).
 - `tests/` — 9 suites (`node --test tests/*.test.ts`).
 
+## 3b. Skills del repo (cargar según tarea)
+
+- `skills/firestore-rules-guard/SKILL.md` — cambios y presupuesto `< 1,000` AST en `firestore.rules`.
+- `skills/comanda-pos-invariants/SKILL.md` — invariantes de Caja, Comanda, Stock, privacidad, SW y copy.
+- `skills/comanda-v2-workflow/SKILL.md` — flujo por bloques DIY de `PLAN_V2.md` y commits limpios.
+
 ## 4. Invariantes críticas (NO romper)
 
 - **Límite de 1,000 expresiones en Firestore:**
