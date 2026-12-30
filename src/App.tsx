@@ -44,7 +44,26 @@ import {
 } from './types.ts';
 import { getBackNavigationController } from './utils/backNavigation.ts';
 import { formatRate, getBusinessDayKey, round2 } from './utils/format.ts';
-import { isAlertsMuted, setAlertsMuted } from './utils/sound.ts';
+import {
+  buildAlertSnapshot,
+  diffAlertSnapshots,
+  isDesktopViewport,
+  type LiveAlertEvent,
+  type OperationalAlertSnapshot,
+} from './utils/alerts.ts';
+import {
+  getNotificationPermission,
+  isAlertsMuted,
+  isWakeLockEnabled,
+  playAlertSound,
+  requestNotificationPermission,
+  setAlertsMuted,
+  setWakeLockEnabled,
+  supportsWakeLock,
+  triggerLiveAlert,
+  unlockAlertAudio,
+  vibrateAlert,
+} from './utils/sound.ts';
 import {
   getPrivacyAutoHideMs,
   loadPrivacyAutoHideMinutes,
@@ -195,6 +214,15 @@ export default function App() {
   const [inboxSheetOpen, setInboxSheetOpen] = useState(false);
   const [availabilitySheetOpen, setAvailabilitySheetOpen] = useState(false);
   const [alertsMutedState, setAlertsMutedState] = useState<boolean>(() => isAlertsMuted());
+  const [recentAlerts, setRecentAlerts] = useState<LiveAlertEvent[]>([]);
+  const [unreadAlertCount, setUnreadAlertCount] = useState(0);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => getNotificationPermission(),
+  );
+  const [wakeLockEnabled, setWakeLockEnabledState] = useState<boolean>(() => isWakeLockEnabled());
+  const alertSnapshotRef = useRef<OperationalAlertSnapshot | null>(null);
+  const inboxSheetOpenRef = useRef(false);
+  const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
   const [sidebarCompact, setSidebarCompact] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(SIDEBAR_COMPACT_KEY) === '1';
@@ -383,6 +411,151 @@ export default function App() {
     setAlertsMutedState(next);
     showToast(next ? 'Avisos silenciados en este dispositivo.' : 'Sonido y avisos activados.', 'neutral');
   };
+
+  const handleEnableNotifications = async () => {
+    unlockAlertAudio();
+    const result = await requestNotificationPermission();
+    setNotifPermission(result);
+    if (result === 'granted') {
+      showToast('Avisos fuera del navegador activados.', 'success');
+    } else if (result === 'denied') {
+      showToast('El navegador bloqueó los avisos.', 'danger');
+    } else if (result === 'unsupported') {
+      showToast('Este dispositivo no admite avisos del sistema.', 'warn');
+    }
+  };
+
+  const handleTestAlert = () => {
+    unlockAlertAudio();
+    const desktop = isDesktopViewport();
+    if (alertsMutedState) {
+      showToast('Los avisos están silenciados. Actívalos primero.', 'warn');
+      return;
+    }
+    triggerLiveAlert(
+      {
+        id: `test_${Date.now()}`,
+        kind: desktop ? 'low_stock' : 'order_kitchen',
+        title: desktop ? 'Aviso de prueba (5s)' : 'Alerta de prueba',
+        body: desktop
+          ? 'Así verás avisos de stock bajo o ítems apagados en PC.'
+          : 'Sonido fuerte, vibración y aviso activo en este teléfono.',
+        createdAt: new Date().toISOString(),
+        urgent: !desktop,
+      },
+      { desktop },
+    );
+    showToast(desktop ? 'Alerta de prueba enviada (5s).' : 'Alerta de prueba enviada.', 'success');
+  };
+
+  const handleToggleWakeLock = () => {
+    const next = !wakeLockEnabled;
+    setWakeLockEnabled(next);
+    setWakeLockEnabledState(next);
+    showToast(
+      next ? 'Pantalla encendida activa en este equipo.' : 'Bloqueo de pantalla normal.',
+      'neutral',
+    );
+  };
+
+  useEffect(() => {
+    inboxSheetOpenRef.current = inboxSheetOpen;
+  }, [inboxSheetOpen]);
+
+  useEffect(() => {
+    const onGesture = () => unlockAlertAudio();
+    window.addEventListener('pointerdown', onGesture, { passive: true, once: true });
+    window.addEventListener('keydown', onGesture, { passive: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!wakeLockEnabled || !supportsWakeLock()) {
+      const current = wakeLockSentinelRef.current;
+      wakeLockSentinelRef.current = null;
+      if (current) {
+        void current.release().catch(() => undefined);
+      }
+      return;
+    }
+    let active = true;
+    const requestLock = async () => {
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        };
+        if (!nav.wakeLock) return;
+        const sentinel = await nav.wakeLock.request('screen');
+        if (!active) {
+          void sentinel.release().catch(() => undefined);
+          return;
+        }
+        wakeLockSentinelRef.current = sentinel;
+      } catch {
+        // Wake Lock may be rejected on low battery or unsupported browser state
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void requestLock();
+      }
+    };
+    void requestLock();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      const current = wakeLockSentinelRef.current;
+      wakeLockSentinelRef.current = null;
+      if (current) {
+        void current.release().catch(() => undefined);
+      }
+    };
+  }, [wakeLockEnabled]);
+
+  useEffect(() => {
+    if (!useCloud || !cloud.ready) {
+      alertSnapshotRef.current = null;
+      return;
+    }
+    const nextSnap = buildAlertSnapshot(openTabs, products, stockItems, bossInbox);
+    if (alertSnapshotRef.current === null) {
+      alertSnapshotRef.current = nextSnap;
+      return;
+    }
+    const events = diffAlertSnapshots({
+      prev: alertSnapshotRef.current,
+      next: nextSnap,
+      openTabs,
+      products,
+      stockItems,
+      bossInbox,
+      permissions,
+      nowIso: new Date().toISOString(),
+    });
+    alertSnapshotRef.current = nextSnap;
+    if (events.length === 0) return;
+
+    const desktop = isDesktopViewport();
+    const timerId = window.setTimeout(() => {
+      setRecentAlerts((prev) => [...events, ...prev].slice(0, 20));
+      if (!inboxSheetOpenRef.current) {
+        setUnreadAlertCount((c) => c + events.length);
+      }
+    }, 0);
+
+    for (const evt of events) {
+      triggerLiveAlert(evt, { desktop });
+      if (desktop && (evt.kind === 'item_disabled' || evt.kind === 'low_stock')) {
+        showToast(`${evt.title}: ${evt.body}`, evt.kind === 'item_disabled' ? 'warn' : 'neutral');
+      }
+    }
+
+    return () => window.clearTimeout(timerId);
+  }, [useCloud, cloud.ready, openTabs, products, stockItems, bossInbox, permissions, showToast]);
 
   const handleChangePrivacyAutoHideMinutes = (minutes: PrivacyAutoHideMinutes) => {
     setPrivacyAutoHideMinutes(minutes);
@@ -586,9 +759,37 @@ export default function App() {
   );
 
   const headerInboxBadgeCount = useMemo(() => {
-    if (!permissions.canViewBossInbox || alertsMutedState) return 0;
-    return openBossInboxCount + (lowOrOutStockCount > 0 ? 1 : 0);
-  }, [permissions.canViewBossInbox, alertsMutedState, openBossInboxCount, lowOrOutStockCount]);
+    const alertBadge = unreadAlertCount > 0 ? unreadAlertCount : lowOrOutStockCount > 0 ? 1 : 0;
+    if (permissions.canViewBossInbox) {
+      return openBossInboxCount + alertBadge;
+    }
+    return alertBadge;
+  }, [permissions.canViewBossInbox, unreadAlertCount, openBossInboxCount, lowOrOutStockCount]);
+
+  useEffect(() => {
+    if (
+      !useCloud ||
+      alertsMutedState ||
+      pendingQueueCount <= 0 ||
+      isDesktopViewport() ||
+      (!permissions.canCocinero && !permissions.canBartender) ||
+      permissions.isAdmin
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      playAlertSound('order', { desktop: false });
+      vibrateAlert('order');
+    }, 35_000);
+    return () => window.clearInterval(id);
+  }, [
+    useCloud,
+    alertsMutedState,
+    pendingQueueCount,
+    permissions.canCocinero,
+    permissions.canBartender,
+    permissions.isAdmin,
+  ]);
 
   const defaultInboxArea: InboxArea = useMemo(() => {
     if (permissions.canCocinero && !permissions.canBartender && !permissions.canMesero) return 'cocina';
@@ -1077,8 +1278,11 @@ export default function App() {
             type="button"
             id="btn-boss-inbox"
             className="header-icon-btn"
-            onClick={() => setInboxSheetOpen(true)}
-            aria-label={permissions.canViewBossInbox ? 'Bandeja del Jefe' : 'Pedir al Jefe'}
+            onClick={() => {
+              setUnreadAlertCount(0);
+              setInboxSheetOpen(true);
+            }}
+            aria-label="Alertas y avisos"
           >
             <IconBell size={18} />
             {headerInboxBadgeCount > 0 && (
@@ -1481,12 +1685,21 @@ export default function App() {
         open={inboxSheetOpen}
         canViewBossInbox={permissions.canViewBossInbox}
         alertsMuted={alertsMutedState}
+        recentAlerts={recentAlerts}
+        notifPermission={notifPermission}
+        wakeLockEnabled={wakeLockEnabled}
+        wakeLockSupported={supportsWakeLock()}
         inboxItems={bossInbox}
         products={products}
         stockItems={stockItems}
         defaultArea={defaultInboxArea}
         onClose={() => setInboxSheetOpen(false)}
         onToggleMute={handleToggleAlertsMute}
+        onEnableNotifications={() => {
+          void handleEnableNotifications();
+        }}
+        onTestAlert={handleTestAlert}
+        onToggleWakeLock={handleToggleWakeLock}
         onSendRequest={handleSendBossRequest}
         onUpdateStatus={handleUpdateBossInboxStatus}
       />

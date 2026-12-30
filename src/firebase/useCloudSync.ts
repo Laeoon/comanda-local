@@ -1,5 +1,5 @@
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   AppSettings,
   BossInboxItem,
@@ -13,7 +13,6 @@ import type {
   UserProfile,
   WasteLog,
 } from '../types.ts';
-import { playSoftChime } from '../utils/sound.ts';
 import { auth, googleProvider } from './config.ts';
 import {
   ensureUserProfile,
@@ -75,9 +74,6 @@ export function useCloudSync() {
 
   const [cloud, setCloud] = useState<CloudDataBundle>(EMPTY_CLOUD_BUNDLE);
 
-  const prevPendingCountRef = useRef<number | null>(null);
-  const prevReadyCountRef = useRef<number | null>(null);
-
   // 1. Auth observer
   useEffect(() => {
     // Safety net: if the auth check never answers (slow storage on some phones), show the sign-in screen
@@ -89,8 +85,6 @@ export function useCloudSync() {
       if (!user) {
         setUserProfile(null);
         setLoadedUid(null);
-        prevPendingCountRef.current = null;
-        prevReadyCountRef.current = null;
         setCloud(EMPTY_CLOUD_BUNDLE);
       }
     });
@@ -200,23 +194,6 @@ export function useCloudSync() {
       subscribeCollection<OpenTab>(
         'openTabs',
         (openTabs) => {
-          // Play soft chime when new pending or ready orders arrive in real time
-          let pending = 0;
-          let ready = 0;
-          for (const t of openTabs) {
-            for (const item of t.items) {
-              if ((item.prepStatus ?? 'pending') === 'pending') pending += 1;
-              if (item.prepStatus === 'ready') ready += 1;
-            }
-          }
-          if (prevPendingCountRef.current !== null && pending > prevPendingCountRef.current) {
-            playSoftChime('order');
-          } else if (prevReadyCountRef.current !== null && ready > prevReadyCountRef.current) {
-            playSoftChime('ready');
-          }
-          prevPendingCountRef.current = pending;
-          prevReadyCountRef.current = ready;
-
           setCloud((prev) => ({ ...prev, openTabs }));
         },
         onSnapErr('openTabs'),
