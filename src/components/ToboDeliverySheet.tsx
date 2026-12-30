@@ -125,21 +125,18 @@ function ToboDeliveryBody({
   return (
     <div className="form-stack">
       <div className="card-elevated tabular" style={{ textAlign: 'center', padding: '12px' }}>
-        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-          Progreso del tobo
-        </div>
-        <div style={{ fontSize: '1.45rem', fontWeight: 900, marginTop: 2 }}>
+        <div style={{ fontSize: '1.45rem', fontWeight: 900 }}>
           {deliveredUnits} / {totalUnits} entregadas
         </div>
-        <div style={{ fontSize: '0.82rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}>
-          Por entregar: {remaining} · En esta tanda: {roundTotal}
+        <div style={{ fontSize: '0.82rem', color: 'var(--lagoon-strong)', fontWeight: 700, marginTop: 2 }}>
+          Faltan: {remaining} · Tanda: {roundTotal}
         </div>
       </div>
 
       {remaining > 0 && allowedBeers.length > 0 && (
         <div className="field-group">
-          <span className="field-label">Atajo: completar las {remaining} con</span>
-          <div className="payment-wrap-chips">
+          <span className="field-label">Completar ({remaining}) con</span>
+          <div className="payment-wrap-chips" style={{ maxWidth: '100%' }}>
             {allowedBeers.map((beer) => {
               const avail = getEffectiveProductAvailability(beer, stockItems);
               return (
@@ -176,13 +173,13 @@ function ToboDeliveryBody({
                 opacity: avail.available ? 1 : 0.55,
               }}
             >
-              <div style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 800, fontSize: '0.92rem' }}>{beer.nombre}</div>
                 <div className="tabular" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                   {avail.available ? `Stock: ${beer.stock}` : 'Agotado (OFF)'}
                 </div>
               </div>
-              <div className="qty-stepper">
+              <div className="qty-stepper" style={{ flexShrink: 0 }}>
                 <button
                   type="button"
                   className="qty-btn"
@@ -214,7 +211,7 @@ function ToboDeliveryBody({
         </div>
       )}
 
-      <div className="form-stack" style={{ gap: 8 }}>
+      <div className="collector-sticky-cta form-stack" style={{ gap: 8 }}>
         <button
           type="button"
           id="btn-confirm-tobo-round"
@@ -236,7 +233,7 @@ function ToboDeliveryBody({
               onClose();
             }}
           >
-            Agregar por rondas (0/{totalUnits} ahora)
+            Dejar pendiente (0/{totalUnits})
           </button>
         )}
       </div>

@@ -3,7 +3,19 @@ import { AccountCombobox } from '../../components/AccountCombobox';
 import { IconGrid, IconPlus } from '../../components/Icons';
 import { SearchInput } from '../../components/SearchInput';
 import type { OpenTab, Product } from '../../types.ts';
+import { isDesktopViewport } from '../../utils/alerts.ts';
 import { formatBs, formatUsd, normalizeText, usdToBs } from '../../utils/format.ts';
+
+function isEditableElement(el: Element | null): boolean {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return el.isContentEditable;
+}
+
+function hasOpenModal(): boolean {
+  return Boolean(document.querySelector('[role="dialog"], .sheet-backdrop'));
+}
 
 interface ComandaStickyBarProps {
   products: Product[];
@@ -31,9 +43,47 @@ export function ComandaStickyBar({
   onPickProduct,
 }: ComandaStickyBarProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const rawQueryRef = useRef('');
   const [rawQuery, setRawQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  const activeTabId = activeTab?.id ?? null;
+
+  useEffect(() => {
+    rawQueryRef.current = rawQuery;
+  }, [rawQuery]);
+
+  // Smart PC keyboard capture: when an account is selected, typing searches products directly.
+  // (When no account is selected, AccountCombobox captures typing to search/create an account.)
+  useEffect(() => {
+    if (!activeTabId || !isDesktopViewport()) return;
+    const timer = window.setTimeout(() => {
+      if (hasOpenModal() || isEditableElement(document.activeElement)) return;
+      searchInputRef.current?.focus({ preventScroll: true });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTabId]);
+
+  useEffect(() => {
+    if (!activeTabId) return;
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (!isDesktopViewport()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length !== 1) return;
+      if (hasOpenModal()) return;
+      if (isEditableElement(document.activeElement)) return;
+      const input = searchInputRef.current;
+      if (!input) return;
+      e.preventDefault();
+      input.focus({ preventScroll: true });
+      setSearchFocused(true);
+      const next = (rawQueryRef.current + e.key).slice(0, 48);
+      rawQueryRef.current = next;
+      setRawQuery(next);
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [activeTabId]);
 
   // Lightweight debounce (65ms) for smooth thumb typing
   useEffect(() => {
@@ -73,6 +123,7 @@ export function ComandaStickyBar({
 
   const handleSelectSuggestion = (product: Product) => {
     onPickProduct(product);
+    rawQueryRef.current = '';
     setRawQuery('');
     setDebouncedQuery('');
     requestAnimationFrame(() => {
@@ -100,6 +151,8 @@ export function ComandaStickyBar({
               id="comanda-account-search"
               openTabs={openTabs}
               activeTabId={activeTab?.id ?? null}
+              autoFocusDesktop={!activeTab}
+              captureTypingOnDesktop={!activeTab}
               onSelectTab={onSelectTab}
               onCreateTab={onQuickCreateTab}
               placeholder="Buscar o crear cuenta…"
@@ -186,7 +239,7 @@ export function ComandaStickyBar({
           onBlur={() => {
             window.setTimeout(() => setSearchFocused(false), 120);
           }}
-          placeholder="Buscar producto (+1 directo)..."
+          placeholder="Buscar producto..."
           ariaLabel="Buscar producto para agregar"
         />
 

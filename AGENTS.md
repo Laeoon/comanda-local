@@ -43,7 +43,7 @@ npm run lint && npx tsc -b && npm test && npm run build
 - `src/views/ComandaView.tsx` + `src/views/comanda/` — `ComandaStickyBar.tsx`, `ComandaTicketColumn.tsx`, `ComandaCatalogColumn.tsx`, `ComandaCheckoutSheet.tsx`, `SplitTabForm.tsx`, `comandaHelpers.ts`.
 - `src/views/` — `MesasView.tsx`, `AjustesView.tsx`, `StockHubView.tsx`, `InventarioView.tsx`, `StationQueueView.tsx`, `BossInboxSheet.tsx`, `TeamManageSection.tsx`, `AuthGateView.tsx`.
 - `src/utils/` — `privacy.ts` (enmascarado `**`), `format.ts` (`$`/`Bs`/BCV), `tabSplit.ts` (cobro parcial), `sound.ts`, `backNavigation.ts`, `imageCompress.ts`.
-- `public/sw.js` — caché del service worker (`CACHE_NAME`, actual: `comanda-local-v30`).
+- `public/sw.js` — caché del service worker (`CACHE_NAME`, actual: `comanda-local-v31`).
 - `tests/` — 9 suites (`node --test tests/*.test.ts`).
 
 ## 3b. Skills del repo (cargar según tarea)

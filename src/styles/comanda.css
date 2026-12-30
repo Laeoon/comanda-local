@@ -628,6 +628,7 @@
 /* Active Tab Card & Line Items */
 .active-tab-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -740,6 +741,8 @@
   padding: 11px 12px;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
   gap: 8px;
 }
 
@@ -792,9 +795,20 @@
 
 .order-line-bottom {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.order-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .qty-stepper {

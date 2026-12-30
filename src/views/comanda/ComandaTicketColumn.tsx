@@ -525,9 +525,6 @@ export function ComandaTicketColumn({
             <section aria-label="Productos en cuenta" className="form-stack" style={{ gap: 8 }}>
               <div className="section-header">
                 <span className="mono-kicker">En cuenta</span>
-                <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                  Toca − / + para corregir
-                </span>
               </div>
               <div className="order-lines" id="active-order-lines">
                 {confirmedLines.map((line) => {
@@ -611,7 +608,7 @@ export function ComandaTicketColumn({
                       </div>
 
                       <div className="order-line-bottom">
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <div className="order-line-actions">
                           {!waiterLockedAfterFirstRound && (
                             <div className="qty-stepper">
                               <button
@@ -702,7 +699,7 @@ export function ComandaTicketColumn({
                           )}
                         </div>
 
-                        {hasStockIssue ? (
+                        {line.isTobo ? null : hasStockIssue ? (
                           <span className="stock-alert-inline tabular">
                             <IconAlert size={14} />
                             {line.availableStock === 0

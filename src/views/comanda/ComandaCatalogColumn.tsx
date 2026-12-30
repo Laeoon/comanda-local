@@ -162,7 +162,7 @@ export function ComandaCatalogColumn({
                       </span>
                     ) : isWaiterBlocked ? (
                       <span className="status-pill neutral">Solo Caja</span>
-                    ) : isOut || isLow ? (
+                    ) : !product.isTobo && (isOut || isLow) ? (
                       <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
                         {isOut ? '0' : `${product.stock}`}
                       </span>
