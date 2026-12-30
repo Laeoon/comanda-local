@@ -172,8 +172,15 @@
   }
 
   .tabs-strip-row {
+    flex-direction: row;
     flex-wrap: nowrap;
+    align-items: center;
     gap: 10px;
+  }
+
+  .comanda-strip-primary,
+  .comanda-strip-secondary {
+    display: contents;
   }
 
   .comanda-account-search-wrap {
@@ -187,8 +194,13 @@
     order: 2;
   }
 
-  .comanda-strip-actions {
+  .comanda-detallado-btn {
+    margin-left: 0;
     order: 3;
+  }
+
+  .tab-new-btn {
+    order: 4;
   }
 
   /* Centered Desktop Modals instead of Mobile Bottom Sheets */

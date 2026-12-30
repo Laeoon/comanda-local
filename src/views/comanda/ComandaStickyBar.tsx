@@ -83,40 +83,30 @@ export function ComandaStickyBar({
   return (
     <div className="comanda-sticky">
       <div className="tabs-strip-row">
-        <button
-          type="button"
-          id="btn-back-mesas"
-          className="icon-btn mobile-only comanda-back-mesas-btn"
-          onClick={onGoToMesas}
-          aria-label="Ver todas las mesas"
-          title="Todas las mesas"
-        >
-          <IconGrid size={19} />
-        </button>
-
-        <div className="comanda-account-search-wrap">
-          <AccountCombobox
-            id="comanda-account-search"
-            openTabs={openTabs}
-            activeTabId={activeTab?.id ?? null}
-            onSelectTab={onSelectTab}
-            onCreateTab={onQuickCreateTab}
-            placeholder="Buscar o crear cuenta…"
-            ariaLabel="Buscar o crear cuenta abierta"
-          />
-        </div>
-
-        <div className="comanda-strip-actions">
+        <div className="comanda-strip-primary">
           <button
             type="button"
-            id="btn-comanda-detallado"
-            className="tab-subtle-btn"
-            onClick={onOpenDetailedSale}
-            aria-label="Venta al detallado"
-            title="Venta rápida al detallado"
+            id="btn-back-mesas"
+            className="icon-btn mobile-only comanda-back-mesas-btn"
+            onClick={onGoToMesas}
+            aria-label="Ver todas las mesas"
+            title="Todas las mesas"
           >
-            <span>Detallado</span>
+            <IconGrid size={19} />
           </button>
+
+          <div className="comanda-account-search-wrap">
+            <AccountCombobox
+              id="comanda-account-search"
+              openTabs={openTabs}
+              activeTabId={activeTab?.id ?? null}
+              onSelectTab={onSelectTab}
+              onCreateTab={onQuickCreateTab}
+              placeholder="Buscar o crear cuenta…"
+              ariaLabel="Buscar o crear cuenta abierta"
+            />
+          </div>
+
           <button
             type="button"
             id="btn-new-tab"
@@ -129,32 +119,45 @@ export function ComandaStickyBar({
           </button>
         </div>
 
-        {openTabs.length > 0 && (
-          <div className="tabs-scroll comanda-tabs-rail" role="tablist" aria-label="Cuentas abiertas">
-            {openTabs.map((tab) => {
-              const confirmedCount = tab.items.reduce((sum, i) => sum + i.cantidad, 0);
-              const pendingCount = (tab.draftItems ?? []).reduce((sum, i) => sum + i.cantidad, 0);
-              const isActive = activeTab?.id === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  id={`tab-pill-${tab.id}`}
-                  aria-selected={isActive}
-                  className={`tab-pill ${isActive ? 'active' : ''}`}
-                  onClick={() => onSelectTab(tab.id)}
-                >
-                  <span>{tab.nombre}</span>
-                  <span className="tab-pill-count tabular">{confirmedCount}</span>
-                  {pendingCount > 0 && (
-                    <span className="tab-pill-draft tabular">+{pendingCount}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div className="comanda-strip-secondary">
+          {openTabs.length > 0 && (
+            <div className="tabs-scroll comanda-tabs-rail" role="tablist" aria-label="Cuentas abiertas">
+              {openTabs.map((tab) => {
+                const confirmedCount = tab.items.reduce((sum, i) => sum + i.cantidad, 0);
+                const pendingCount = (tab.draftItems ?? []).reduce((sum, i) => sum + i.cantidad, 0);
+                const isActive = activeTab?.id === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`tab-pill-${tab.id}`}
+                    aria-selected={isActive}
+                    className={`tab-pill ${isActive ? 'active' : ''}`}
+                    onClick={() => onSelectTab(tab.id)}
+                  >
+                    <span>{tab.nombre}</span>
+                    <span className="tab-pill-count tabular">{confirmedCount}</span>
+                    {pendingCount > 0 && (
+                      <span className="tab-pill-draft tabular">+{pendingCount}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <button
+            type="button"
+            id="btn-comanda-detallado"
+            className="tab-subtle-btn comanda-detallado-btn"
+            onClick={onOpenDetailedSale}
+            aria-label="Venta al detallado"
+            title="Venta rápida al detallado"
+          >
+            <span>Detallado</span>
+          </button>
+        </div>
       </div>
 
       {/* Fast Lazy Autocomplete Search Bar */}

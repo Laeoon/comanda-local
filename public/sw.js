@@ -1,4 +1,4 @@
-const CACHE_NAME = 'comanda-local-v20';
+const CACHE_NAME = 'comanda-local-v21';
 const APP_SHELL = [
   './',
   './index.html',

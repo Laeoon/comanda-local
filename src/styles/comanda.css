@@ -14,9 +14,23 @@
 /* Open Tabs Strip & Unified Action Toolbar */
 .tabs-strip-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comanda-strip-primary {
+  display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.comanda-strip-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 
 .comanda-back-mesas-btn {
@@ -26,24 +40,18 @@
 }
 
 .comanda-account-search-wrap {
-  flex: 1 1 140px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
-.comanda-strip-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.comanda-detallado-btn {
+  margin-left: auto;
   flex-shrink: 0;
 }
 
-.comanda-tabs-rail {
-  flex: 1 0 100%;
-  order: 3;
-}
-
 .tabs-scroll {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
