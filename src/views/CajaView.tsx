@@ -73,6 +73,8 @@ interface CajaViewProps {
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
   ) => Promise<boolean> | boolean | void;
+  canVoidDebt?: boolean;
+  onVoidDebt?: (tabId: string, reason: string, note: string) => Promise<boolean> | boolean | void;
   canEditClosedPayment?: boolean;
   onUpdateClosedTabPayments?: (
     tabId: string,
@@ -114,6 +116,8 @@ export function CajaView({
   onCloseShift,
   onUpdateTodayCashFund,
   onSettleDebt,
+  canVoidDebt = false,
+  onVoidDebt,
   canEditClosedPayment = false,
   onUpdateClosedTabPayments,
   onExportBackup,
@@ -131,6 +135,8 @@ export function CajaView({
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
   const [settlingBusy, setSettlingBusy] = useState(false);
+  const [voidingDebtTab, setVoidingDebtTab] = useState<ClosedTab | null>(null);
+  const [voidingBusy, setVoidingBusy] = useState(false);
   const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<PaymentReceipt | null>(null);
   const [loadingReceiptId, setLoadingReceiptId] = useState<string | null>(null);
@@ -677,7 +683,9 @@ export function CajaView({
           onChangeDebtQuery={setDebtQuery}
           showDebt={showDebt}
           businessName={businessName}
+          canVoidDebt={canVoidDebt && Boolean(onVoidDebt)}
           onSettleDebtTab={setSettlingDebtTab}
+          onVoidDebtTab={setVoidingDebtTab}
           onNotify={onNotify}
         />
       ) : cajaSection === 'juridicos' ? (
@@ -782,6 +790,19 @@ export function CajaView({
             }
           } finally {
             setSettlingBusy(false);
+          }
+        }}
+        voidingDebtTab={voidingDebtTab}
+        voidingBusy={voidingBusy}
+        onCloseVoidDebt={() => setVoidingDebtTab(null)}
+        onConfirmVoidDebt={async (tabId, reason, note) => {
+          if (voidingBusy || !onVoidDebt) return false;
+          setVoidingBusy(true);
+          try {
+            const res = await onVoidDebt(tabId, reason, note);
+            return res !== false;
+          } finally {
+            setVoidingBusy(false);
           }
         }}
         viewingReceipt={viewingReceipt}

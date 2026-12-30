@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { AccountCombobox } from '../components/AccountCombobox';
 import { BottomSheet } from '../components/BottomSheet';
 import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
-import { IconCheck, IconCopy, IconEdit, IconPlus } from '../components/Icons';
+import { IconCheck, IconCopy, IconEdit, IconPlus, IconTrash } from '../components/Icons';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import { SearchInput } from '../components/SearchInput';
+import { VoidDebtSheet } from '../components/VoidDebtSheet';
 import { formatWhatsAppTabText } from '../data/accounting.ts';
 import type {
   ClosedTab,
@@ -45,7 +46,7 @@ interface MesasViewProps {
   amountVisibility?: AmountVisibilityMode;
   onChangeAmountVisibility?: (mode: AmountVisibilityMode) => void;
   onOpenTabInComanda: (tabId: string) => void;
-  onCreateTabAndOpen: (name: string) => void;
+  onCreateTabAndOpen: (nombre: string) => void;
   onOpenDetailedSale: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
   onSettleDebt: (
@@ -56,6 +57,8 @@ interface MesasViewProps {
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
   ) => Promise<boolean> | boolean | void;
+  canVoidDebt?: boolean;
+  onVoidDebt?: (tabId: string, reason: string, note: string) => Promise<boolean> | boolean | void;
   canEditClosedPayment?: boolean;
   onUpdateClosedTabPayments?: (
     tabId: string,
@@ -101,6 +104,8 @@ export function MesasView({
   onOpenDetailedSale,
   onNotify,
   onSettleDebt,
+  canVoidDebt = false,
+  onVoidDebt,
   canEditClosedPayment = false,
   onUpdateClosedTabPayments,
   statusFilter,
@@ -116,6 +121,8 @@ export function MesasView({
   const [expandedPaidId, setExpandedPaidId] = useState<string | null>(null);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
   const [settlingBusy, setSettlingBusy] = useState(false);
+  const [voidingDebtTab, setVoidingDebtTab] = useState<ClosedTab | null>(null);
+  const [voidingBusy, setVoidingBusy] = useState(false);
   const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
 
   const showRevenue = isScopeVisible(amountVisibility, 'aggregate_revenue');
@@ -441,17 +448,31 @@ export function MesasView({
                   <div className="mesa-card-items">
                     {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {canCharge && (
                       <button
                         type="button"
                         id={`mesa-settle-debt-${debt.id}`}
                         className="btn btn-sm btn-primary"
-                        style={{ flex: 1 }}
+                        style={{ flex: 1, minWidth: 140 }}
                         onClick={() => setSettlingDebtTab(debt)}
                       >
                         <IconCheck size={16} />
                         <span>Cobrar deuda</span>
+                      </button>
+                    )}
+                    {canVoidDebt && onVoidDebt && (
+                      <button
+                        type="button"
+                        id={`mesa-void-debt-${debt.id}`}
+                        className="btn btn-sm btn-ghost"
+                        style={{ color: 'var(--danger-text)', padding: '0 10px', flexShrink: 0 }}
+                        onClick={() => setVoidingDebtTab(debt)}
+                        aria-label={`Anular deuda de ${debt.nombre}`}
+                        title="Dar de baja sin impacto en Caja"
+                      >
+                        <IconTrash size={15} />
+                        <span>Anular</span>
                       </button>
                     )}
                     <button
@@ -935,6 +956,23 @@ export function MesasView({
             receiptUploads,
           );
           return res !== false;
+        }}
+      />
+
+      {/* Void Debt Modal (Admin only) */}
+      <VoidDebtSheet
+        tab={voidingDebtTab}
+        busy={voidingBusy}
+        onClose={() => setVoidingDebtTab(null)}
+        onConfirmVoid={async (tabId, reason, note) => {
+          if (voidingBusy || !onVoidDebt) return false;
+          setVoidingBusy(true);
+          try {
+            const res = await onVoidDebt(tabId, reason, note);
+            return res !== false;
+          } finally {
+            setVoidingBusy(false);
+          }
         }}
       />
     </div>

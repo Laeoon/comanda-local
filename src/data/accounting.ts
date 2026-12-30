@@ -579,6 +579,7 @@ export function computeClosureSummary(
   const rateSet = new Set<number>();
 
   for (const tab of closedTabs) {
+    if (tab.status === 'voided') continue;
     rateSet.add(tab.bcvRateSnapshot);
     for (const item of tab.items) {
       totalUnits += item.cantidad;
@@ -903,7 +904,8 @@ function formatHourRangeLabel(hour24: number): string {
  * intended strictly for Full View (`amountVisibility === 'full'`) inside Caja.
  */
 export function computeShiftInsights(closedTabs: ReadonlyArray<ClosedTab>): ShiftInsights {
-  if (closedTabs.length === 0) {
+  const activeTabs = closedTabs.filter((t) => t.status !== 'voided');
+  if (activeTabs.length === 0) {
     return {
       totalTickets: 0,
       paidCount: 0,
@@ -927,7 +929,7 @@ export function computeShiftInsights(closedTabs: ReadonlyArray<ClosedTab>): Shif
   const hourBuckets = new Map<number, { count: number; revenueUsd: number }>();
   const productMap = new Map<string, TopProductMetric>();
 
-  for (const tab of closedTabs) {
+  for (const tab of activeTabs) {
     if (tab.status === 'debt') debtCount += 1;
     else paidCount += 1;
     if (tab.kind === 'detallado') detailedCount += 1;
@@ -982,7 +984,7 @@ export function computeShiftInsights(closedTabs: ReadonlyArray<ClosedTab>): Shif
     .sort((a, b) => b.quantity - a.quantity || b.revenueUsd - a.revenueUsd)
     .slice(0, 5);
 
-  const totalTickets = closedTabs.length;
+  const totalTickets = activeTabs.length;
   return {
     totalTickets,
     paidCount,

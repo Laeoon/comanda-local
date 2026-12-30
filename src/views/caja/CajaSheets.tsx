@@ -2,6 +2,7 @@ import { BottomSheet } from '../../components/BottomSheet';
 import { EditClosedPaymentSheet } from '../../components/EditClosedPaymentSheet';
 import { IconCheck, IconCopy, IconDownload, IconTrash } from '../../components/Icons';
 import { PaymentCollector, type PendingReceiptUpload } from '../../components/PaymentCollector';
+import { VoidDebtSheet } from '../../components/VoidDebtSheet';
 import type {
   ClosedTab,
   PaymentAllocation,
@@ -29,6 +30,10 @@ interface CajaSheetsProps {
     tipChannelId?: PaymentChannelId,
     receiptUploads?: PendingReceiptUpload[],
   ) => Promise<void>;
+  voidingDebtTab: ClosedTab | null;
+  voidingBusy: boolean;
+  onCloseVoidDebt: () => void;
+  onConfirmVoidDebt: (tabId: string, reason: string, note: string) => Promise<boolean>;
   viewingReceipt: PaymentReceipt | null;
   onCloseReceipt: () => void;
   closeShiftOpen: boolean;
@@ -62,6 +67,10 @@ export function CajaSheets({
   settlingBusy,
   onCloseSettleDebt,
   onSettleDebtSubmit,
+  voidingDebtTab,
+  voidingBusy,
+  onCloseVoidDebt,
+  onConfirmVoidDebt,
   viewingReceipt,
   onCloseReceipt,
   closeShiftOpen,
@@ -78,6 +87,14 @@ export function CajaSheets({
 }: CajaSheetsProps) {
   return (
     <>
+      {/* Void Debt Bottom Sheet (Admin only) */}
+      <VoidDebtSheet
+        tab={voidingDebtTab}
+        busy={voidingBusy}
+        onClose={onCloseVoidDebt}
+        onConfirmVoid={onConfirmVoidDebt}
+      />
+
       {/* Settle Debt Bottom Sheet */}
       <BottomSheet
         open={Boolean(settlingDebtTab)}

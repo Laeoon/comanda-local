@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { IconCheck, IconCopy } from '../../components/Icons';
+import { IconCheck, IconCopy, IconTrash } from '../../components/Icons';
 import { SearchInput } from '../../components/SearchInput';
 import { formatWhatsAppTabText } from '../../data/accounting.ts';
 import type { ClosedTab } from '../../types.ts';
@@ -19,7 +19,9 @@ interface CajaDeudasPanelProps {
   onChangeDebtQuery: (query: string) => void;
   showDebt: boolean;
   businessName: string;
+  canVoidDebt?: boolean;
   onSettleDebtTab: (tab: ClosedTab) => void;
+  onVoidDebtTab?: (tab: ClosedTab) => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
 }
 
@@ -29,7 +31,9 @@ export function CajaDeudasPanel({
   onChangeDebtQuery,
   showDebt,
   businessName,
+  canVoidDebt = false,
   onSettleDebtTab,
+  onVoidDebtTab,
   onNotify,
 }: CajaDeudasPanelProps) {
   const allDebtTotals = useMemo(() => {
@@ -140,17 +144,31 @@ export function CajaDeudasPanel({
                 {debt.items.map((i) => `${i.cantidad}× ${i.nombre}`).join(' · ')}
               </div>
 
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   id={`btn-settle-debt-${debt.id}`}
                   className="btn btn-sm btn-primary"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 160 }}
                   onClick={() => onSettleDebtTab(debt)}
                 >
                   <IconCheck size={17} />
                   <span>Cobrar / Liquidar deuda</span>
                 </button>
+                {canVoidDebt && onVoidDebtTab && (
+                  <button
+                    type="button"
+                    id={`btn-void-debt-${debt.id}`}
+                    className="btn btn-sm btn-ghost"
+                    style={{ color: 'var(--danger-text)', padding: '0 10px', flexShrink: 0 }}
+                    onClick={() => onVoidDebtTab(debt)}
+                    aria-label={`Anular deuda de ${debt.nombre}`}
+                    title="Dar de baja sin impacto en Caja"
+                  >
+                    <IconTrash size={15} />
+                    <span>Anular</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   id={`btn-copy-debt-${debt.id}`}

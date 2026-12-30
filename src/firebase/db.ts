@@ -20,6 +20,7 @@ import {
 import { createDefaultMenuProducts } from '../data/menuCatalog.ts';
 import type {
   AppSettings,
+  AuditLogEntry,
   BossInboxItem,
   ClosedTab,
   InboxStatus,
@@ -677,6 +678,35 @@ export async function settleClosedTabDebtDoc(
   }
   batch.update(doc(db, 'closedTabs', tabId), updatePayload);
   await batch.commit();
+}
+
+export async function voidClosedTabDebtDoc(
+  tabId: string,
+  patch: {
+    voidReason: string;
+    voidNote?: string;
+    voidedAt: string;
+    voidedByUid: string;
+    voidedByName: string;
+  },
+  auditEntry: AuditLogEntry,
+): Promise<void> {
+  const updatePayload = stripUndefined({
+    status: 'voided',
+    voidReason: patch.voidReason,
+    ...(patch.voidNote ? { voidNote: patch.voidNote } : {}),
+    voidedAt: patch.voidedAt,
+    voidedByUid: patch.voidedByUid,
+    voidedByName: patch.voidedByName,
+  });
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'closedTabs', tabId), updatePayload);
+  batch.set(doc(db, 'auditLogs', auditEntry.id), stripUndefined(auditEntry));
+  await batch.commit();
+}
+
+export async function appendAuditLogDoc(entry: AuditLogEntry): Promise<void> {
+  await setDoc(doc(db, 'auditLogs', entry.id), stripUndefined(entry));
 }
 
 export async function deleteClosedTabDoc(tabId: string): Promise<void> {

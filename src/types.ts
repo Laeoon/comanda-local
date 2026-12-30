@@ -176,7 +176,13 @@ export interface ClosedTabItem {
   noteSummary?: string;
 }
 
-export type ClosedTabStatus = 'paid' | 'debt';
+export type ClosedTabStatus = 'paid' | 'debt' | 'voided';
+
+export const DEFAULT_VOID_DEBT_REASONS: readonly string[] = [
+  'Cobrada por gerencia',
+  'Acuerdo / Condonada',
+  'Error de registro',
+];
 
 export interface ClosedTab {
   id: string;
@@ -194,11 +200,37 @@ export interface ClosedTab {
   tipChannelId?: PaymentChannelId;
   debtNote?: string;
   settledAt?: string;
+  voidReason?: string;
+  voidNote?: string;
+  voidedAt?: string;
+  voidedByUid?: string;
+  voidedByName?: string;
   closedByUid?: string;
   closedByName?: string;
   totalUsd: number;
   totalBs: number;
   items: ClosedTabItem[];
+}
+
+export type AuditLogAction =
+  | 'void_debt'
+  | 'cash_fund_edit'
+  | 'channel_config_change'
+  | 'settings_change';
+
+export interface AuditLogEntry {
+  id: string;
+  action: AuditLogAction;
+  dayKey: string;
+  actorUid: string;
+  actorName: string;
+  targetId?: string;
+  targetLabel?: string;
+  reason?: string;
+  note?: string;
+  amountUsd?: number;
+  amountBs?: number;
+  createdAt: string;
 }
 
 export interface JuridicoCheck {

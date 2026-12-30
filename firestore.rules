@@ -665,6 +665,7 @@ service cloud.firestore {
           'id', 'nombre', 'kind', 'serviceType', 'deliveryFeeUsd',
           'closedAt', 'dayKey', 'bcvRateSnapshot', 'status', 'payments',
           'tipUsd', 'tipBs', 'tipChannelId', 'debtNote', 'settledAt',
+          'voidReason', 'voidNote', 'voidedAt', 'voidedByUid', 'voidedByName',
           'closedByUid', 'closedByName', 'totalUsd', 'totalBs', 'items'
         ])
         && isValidClosedTabFields(d);
@@ -966,6 +967,19 @@ service cloud.firestore {
       allow delete: if isActiveMeseroOrCharger();
     }
 
+    function isValidVoidFields(d) {
+      let vr = d.get('voidReason', '');
+      let vn = d.get('voidNote', '');
+      let va = d.get('voidedAt', '');
+      let vu = d.get('voidedByUid', '');
+      let vm = d.get('voidedByName', '');
+      return vr is string && vr.size() >= 1 && vr.size() <= 120
+        && vn is string && vn.size() <= 300
+        && va is string && va.size() >= 1 && va.size() <= 40
+        && vu is string && vu.size() >= 1 && vu.size() <= 128
+        && vm is string && vm.size() >= 1 && vm.size() <= 120;
+    }
+
     function canCreateClosedTabWithAuth(isBoss, d, tabId) {
       return isValidClosedTab(d)
         && d.id == tabId
@@ -973,13 +987,25 @@ service cloud.firestore {
         && (
           (d.status == 'paid'
             && hasValidPaidPayments(d)
+            && !('voidReason' in d)
+            && !('voidedAt' in d)
             && (isBoss || (!('settledAt' in d) && !('debtNote' in d))))
           || (d.status == 'debt'
             && d.payments.size() == 0
             && d.tipUsd == 0
             && d.tipBs == 0
             && !('tipChannelId' in d)
-            && !('settledAt' in d))
+            && !('settledAt' in d)
+            && !('voidReason' in d)
+            && !('voidedAt' in d))
+          || (isBoss
+            && d.status == 'voided'
+            && d.payments.size() == 0
+            && d.tipUsd == 0
+            && d.tipBs == 0
+            && !('tipChannelId' in d)
+            && !('settledAt' in d)
+            && isValidVoidFields(d))
         );
     }
 
@@ -1003,7 +1029,7 @@ service cloud.firestore {
       let tb = d.get('tipBs', -1);
       let dn = d.get('debtNote', '');
       let sa = d.get('settledAt', '');
-      return d.get('status', '') in ['paid', 'debt']
+      return d.get('status', '') in ['paid', 'debt', 'voided']
         && d.get('payments', 0) is list
         && tu is number && tu >= 0 && tu <= 100000
         && tb is number && tb >= 0 && tb <= 100000000
@@ -1015,6 +1041,7 @@ service cloud.firestore {
     function canUpdateClosedTabWithAuth(isBoss, d, prev) {
       let ak = d.diff(prev).affectedKeys();
       return isValidClosedTabPaymentPatch(d)
+        && prev.status != 'voided'
         && (
           (prev.status == 'debt'
             && d.status == 'paid'
@@ -1026,6 +1053,19 @@ service cloud.firestore {
             && d.tipUsd >= prev.tipUsd
             && d.tipBs >= prev.tipBs
             && hasValidPaidPayments(d))
+          || (isBoss
+            && prev.status == 'debt'
+            && d.status == 'voided'
+            && ak.hasOnly([
+              'status', 'voidReason', 'voidNote', 'voidedAt', 'voidedByUid', 'voidedByName'
+            ])
+            && d.payments.size() == 0
+            && d.tipUsd == 0
+            && d.tipBs == 0
+            && !('tipChannelId' in d)
+            && !('settledAt' in d)
+            && isValidVoidFields(d)
+            && d.voidedByUid == request.auth.uid)
           || (isBoss
             && ak.hasOnly([
               'status', 'payments', 'tipUsd', 'tipBs', 'tipChannelId', 'debtNote', 'settledAt'
@@ -1184,6 +1224,35 @@ service cloud.firestore {
           'status', 'updatedAt'
         ]);
       allow delete: if isBossOrAdmin();
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'action', 'dayKey', 'actorUid', 'actorName', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'action', 'dayKey', 'actorUid', 'actorName',
+          'targetId', 'targetLabel', 'reason', 'note', 'amountUsd', 'amountBs', 'createdAt'
+        ])
+        && isNonEmptyString(data.id, 80)
+        && data.action in ['void_debt', 'cash_fund_edit', 'channel_config_change', 'settings_change']
+        && isValidDayKey(data.dayKey)
+        && isNonEmptyString(data.actorUid, 128)
+        && isNonEmptyString(data.actorName, 120)
+        && isOptionalString(data, 'targetId', 80)
+        && isOptionalString(data, 'targetLabel', 120)
+        && isOptionalString(data, 'reason', 120)
+        && isOptionalString(data, 'note', 300)
+        && isOptionalNumberRange(data, 'amountUsd', 0, 1000000)
+        && isOptionalNumberRange(data, 'amountBs', 0, 1000000000)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list: if isBossOrAdmin();
+      allow create: if isBossOrAdmin()
+        && isValidAuditLog(request.resource.data)
+        && request.resource.data.id == logId
+        && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
     }
 
     // Default deny for all other paths

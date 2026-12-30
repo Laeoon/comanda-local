@@ -13,10 +13,12 @@ import {
   saveClosedTabDoc,
   saveJuridicoCheckDoc,
   settleClosedTabDebtDoc,
+  voidClosedTabDebtDoc,
 } from '../firebase/db.ts';
 import type {
   AppSettings,
   AppState,
+  AuditLogEntry,
   ClosedTab,
   JuridicoCheck,
   OpenTab,
@@ -824,6 +826,107 @@ export function useCheckoutActions({
     return true;
   };
 
+  // Void an unpaid debt without impacting Fondo Caja or shift closure (Admin only + /auditLogs)
+  const handleVoidDebt = async (
+    tabId: string,
+    reason: string,
+    note: string,
+  ): Promise<boolean> => {
+    if (!permissions.isAdmin) {
+      showToast('Solo Admin puede anular deudas.', 'warn');
+      return false;
+    }
+    if (closingTabIdsRef.current.has(tabId)) return false;
+    const target = closedTabs.find((t) => t.id === tabId && t.status === 'debt');
+    if (!target) return false;
+    const cleanReason = reason.trim().slice(0, 120);
+    if (!cleanReason) return false;
+    const cleanNote = note.trim().slice(0, 300);
+
+    closingTabIdsRef.current.add(tabId);
+    try {
+      const nowIso = new Date().toISOString();
+      const voidedTab: ClosedTab = {
+        ...target,
+        status: 'voided',
+        payments: [],
+        tipUsd: 0,
+        tipBs: 0,
+        voidReason: cleanReason,
+        ...(cleanNote ? { voidNote: cleanNote } : {}),
+        voidedAt: nowIso,
+        voidedByUid: actorUid,
+        voidedByName: actorName,
+      };
+      delete voidedTab.tipChannelId;
+      delete voidedTab.settledAt;
+
+      const auditEntry: AuditLogEntry = {
+        id: generateId('audit'),
+        action: 'void_debt',
+        dayKey: target.dayKey,
+        actorUid,
+        actorName,
+        targetId: target.id,
+        targetLabel: target.nombre,
+        reason: cleanReason,
+        ...(cleanNote ? { note: cleanNote } : {}),
+        amountUsd: target.totalUsd,
+        amountBs: target.totalBs,
+        createdAt: nowIso,
+      };
+
+      if (useCloud) {
+        try {
+          await voidClosedTabDebtDoc(
+            tabId,
+            {
+              voidReason: cleanReason,
+              ...(cleanNote ? { voidNote: cleanNote } : {}),
+              voidedAt: nowIso,
+              voidedByUid: actorUid,
+              voidedByName: actorName,
+            },
+            auditEntry,
+          );
+          showToast(`Deuda anulada: ${target.nombre} (sin impacto en Caja).`, 'neutral');
+          return true;
+        } catch (err: unknown) {
+          console.error('[Comanda] voidClosedTabDebtDoc:', err);
+          const code =
+            err && typeof err === 'object' && 'code' in err
+              ? String((err as { code: unknown }).code)
+              : '';
+          showToast(
+            code ? `No se pudo anular la deuda (${code}).` : 'No se pudo anular la deuda.',
+            'danger',
+          );
+          return false;
+        }
+      }
+
+      try {
+        const raw = window.localStorage.getItem('comanda_local_audit_logs_v1');
+        const prevLogs = raw ? (JSON.parse(raw) as AuditLogEntry[]) : [];
+        window.localStorage.setItem(
+          'comanda_local_audit_logs_v1',
+          JSON.stringify([auditEntry, ...prevLogs].slice(0, 200)),
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        closedTabs: prev.closedTabs.map((t) => (t.id === tabId ? voidedTab : t)),
+      }));
+      showToast(`Deuda anulada: ${target.nombre} (sin impacto en Caja).`, 'neutral');
+      return true;
+    } finally {
+      closingTabIdsRef.current.delete(tabId);
+    }
+  };
+
   return {
     handleFetchReceipt,
     handleCloseTabPaid,
@@ -832,6 +935,7 @@ export function useCheckoutActions({
     handleQuickDetailedSale,
     handleToggleJuridicoCheck,
     handleSettleDebt,
+    handleVoidDebt,
     handleUpdateClosedTabPayments,
   };
 }

@@ -28,7 +28,7 @@ import {
   type AmountVisibilityMode,
 } from '../../utils/privacy.ts';
 
-export type CajaHistoryFilter = 'all' | 'paid' | 'debt' | 'detailed' | 'mixed';
+export type CajaHistoryFilter = 'all' | 'paid' | 'debt' | 'voided' | 'detailed' | 'mixed';
 
 interface CajaTicketsPanelProps {
   businessName: string;
@@ -80,23 +80,31 @@ export function CajaTicketsPanel({
   onNotify,
 }: CajaTicketsPanelProps) {
   const insights = useMemo(() => computeShiftInsights(visibleTabs), [visibleTabs]);
+  const hasVoidedTabs = useMemo(
+    () => visibleTabs.some((t) => t.status === 'voided'),
+    [visibleTabs],
+  );
 
   const filteredHistoryTabs = useMemo(() => {
     const q = normalizeText(historyQuery);
     return visibleTabs.filter((tab) => {
       if (historyFilter === 'paid' && tab.status !== 'paid') return false;
       if (historyFilter === 'debt' && tab.status !== 'debt') return false;
+      if (historyFilter === 'voided' && tab.status !== 'voided') return false;
       if (historyFilter === 'detailed' && tab.kind !== 'detallado') return false;
       if (historyFilter === 'mixed' && !(tab.status === 'paid' && tab.payments.length > 1)) return false;
       if (!q) return true;
       const inName = normalizeText(tab.nombre).includes(q);
       const inDebtNote = tab.debtNote ? normalizeText(tab.debtNote).includes(q) : false;
+      const inVoid =
+        (tab.voidReason && normalizeText(tab.voidReason).includes(q)) ||
+        (tab.voidNote && normalizeText(tab.voidNote).includes(q));
       const inPayments = tab.payments.some(
         (p) =>
           (p.reference && normalizeText(p.reference).includes(q)) ||
           normalizeText(p.labelSnapshot ?? getChannelLabel(p.channelId, paymentChannels)).includes(q),
       );
-      return inName || inDebtNote || inPayments;
+      return inName || inDebtNote || inVoid || inPayments;
     });
   }, [visibleTabs, historyFilter, historyQuery, paymentChannels]);
 
@@ -249,6 +257,9 @@ export function CajaTicketsPanel({
                   { id: 'all', label: 'Todas' },
                   { id: 'paid', label: 'Pagas' },
                   { id: 'debt', label: 'Deuda' },
+                  ...(hasVoidedTabs || historyFilter === 'voided'
+                    ? [{ id: 'voided' as const, label: 'Anuladas' }]
+                    : []),
                   { id: 'detailed', label: 'Detallado' },
                   { id: 'mixed', label: 'Mixto' },
                 ] as const
@@ -283,18 +294,26 @@ export function CajaTicketsPanel({
           <div className="order-lines" id="caja-closed-list">
             {filteredHistoryTabs.map((tab) => {
               const isExpanded = expandedId === tab.id;
+              const isVoided = tab.status === 'voided';
               const showCardAmount = showTicketHeader || isExpanded;
               const paymentSummaryLabel =
-                tab.status === 'debt'
-                  ? 'Deuda'
-                  : tab.payments.length > 1
-                    ? `Mixto (${tab.payments.length})`
-                    : tab.payments[0]
-                      ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
-                      : 'Cobrado';
+                isVoided
+                  ? 'Anulada'
+                  : tab.status === 'debt'
+                    ? 'Deuda'
+                    : tab.payments.length > 1
+                      ? `Mixto (${tab.payments.length})`
+                      : tab.payments[0]
+                        ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
+                        : 'Cobrado';
 
               return (
-                <article key={tab.id} className="closed-card" id={`closed-tab-${tab.id}`}>
+                <article
+                  key={tab.id}
+                  className="closed-card"
+                  id={`closed-tab-${tab.id}`}
+                  style={isVoided ? { opacity: 0.78 } : undefined}
+                >
                   <button
                     type="button"
                     className="closed-card-trigger"
@@ -308,11 +327,13 @@ export function CajaTicketsPanel({
                           <span className="status-pill neutral">Detallado</span>
                         )}
                         <span
-                          className={`status-pill ${tab.status === 'debt' ? 'debt' : 'ok'}`}
+                          className={`status-pill ${
+                            isVoided ? 'out' : tab.status === 'debt' ? 'debt' : 'ok'
+                          }`}
                         >
                           {paymentSummaryLabel}
                         </span>
-                        {tab.tipUsd > 0 && showCardAmount && (
+                        {tab.tipUsd > 0 && !isVoided && showCardAmount && (
                           <span className="status-pill neutral tabular">
                             +{formatUsd(tab.tipUsd)} propina
                           </span>
@@ -324,11 +345,19 @@ export function CajaTicketsPanel({
                       >
                         {selectedPeriod === 'all' ? `${formatDayLabel(tab.dayKey)} · ` : ''}
                         {formatTime(tab.closedAt)} · BCV Bs {formatRate(tab.bcvRateSnapshot)}
+                        {isVoided && tab.voidReason ? ` · ${tab.voidReason}` : ''}
                       </div>
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexShrink: 0 }}>
-                      <div className="tabular" style={{ textAlign: 'right' }}>
+                      <div
+                        className="tabular"
+                        style={{
+                          textAlign: 'right',
+                          textDecoration: isVoided ? 'line-through' : undefined,
+                          color: isVoided ? 'var(--text-muted)' : undefined,
+                        }}
+                      >
                         <div
                           className={!showCardAmount ? 'masked-value' : ''}
                           style={{ fontSize: '0.96rem', fontWeight: 800 }}
@@ -337,7 +366,11 @@ export function CajaTicketsPanel({
                         </div>
                         <div
                           className={!showCardAmount ? 'masked-value' : ''}
-                          style={{ fontSize: '0.77rem', color: 'var(--lagoon-strong)', fontWeight: 700 }}
+                          style={{
+                            fontSize: '0.77rem',
+                            color: isVoided ? 'var(--text-muted)' : 'var(--lagoon-strong)',
+                            fontWeight: 700,
+                          }}
                         >
                           {displayBs(tab.totalBs, showCardAmount)}
                         </div>
@@ -369,6 +402,34 @@ export function CajaTicketsPanel({
                           </span>
                         </div>
                       ))}
+
+                      {isVoided && (
+                        <div
+                          style={{
+                            marginTop: 6,
+                            paddingTop: 8,
+                            borderTop: '1px dashed var(--border-default)',
+                            fontSize: '0.78rem',
+                            color: 'var(--text-secondary)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 3,
+                          }}
+                        >
+                          <strong style={{ color: 'var(--danger-text)' }}>
+                            Deuda anulada · Sin impacto en Fondo Caja ni en Cierre
+                          </strong>
+                          {tab.voidReason && <span>Motivo: {tab.voidReason}</span>}
+                          {tab.voidNote && <span>Nota: {tab.voidNote}</span>}
+                          {(tab.voidedByName || tab.voidedAt) && (
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              {tab.voidedByName ? `Por ${tab.voidedByName}` : ''}
+                              {tab.voidedByName && tab.voidedAt ? ' · ' : ''}
+                              {tab.voidedAt ? formatTime(tab.voidedAt) : ''}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {tab.status === 'paid' && tab.payments.length > 0 && (
                         <div

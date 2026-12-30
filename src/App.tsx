@@ -669,6 +669,7 @@ export default function App() {
     handleQuickDetailedSale,
     handleToggleJuridicoCheck,
     handleSettleDebt,
+    handleVoidDebt,
     handleUpdateClosedTabPayments,
   } = useCheckoutActions({
     useCloud,
@@ -1040,6 +1041,8 @@ export default function App() {
             onOpenDetailedSale={() => setDetailedSheetOpen(true)}
             onNotify={showToast}
             onSettleDebt={handleSettleDebt}
+            canVoidDebt={permissions.isAdmin}
+            onVoidDebt={handleVoidDebt}
             canEditClosedPayment={permissions.isAdmin}
             onUpdateClosedTabPayments={handleUpdateClosedTabPayments}
             statusFilter={mesasFilter}
@@ -1156,6 +1159,8 @@ export default function App() {
               }}
               onUpdateTodayCashFund={handleUpdateTodayCashFund}
               onSettleDebt={handleSettleDebt}
+              canVoidDebt={permissions.isAdmin}
+              onVoidDebt={handleVoidDebt}
               canEditClosedPayment={permissions.isAdmin}
               onUpdateClosedTabPayments={handleUpdateClosedTabPayments}
               onExportBackup={handleExportBackup}

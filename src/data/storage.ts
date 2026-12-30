@@ -592,7 +592,8 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
     };
   }
 
-  const status: ClosedTabStatus = raw.status === 'debt' ? 'debt' : 'paid';
+  const status: ClosedTabStatus =
+    raw.status === 'debt' ? 'debt' : raw.status === 'voided' ? 'voided' : 'paid';
   const parsedPayments = Array.isArray(raw.payments)
     ? raw.payments
         .map(sanitizePaymentAllocation)
@@ -600,7 +601,7 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
     : [];
 
   const payments =
-    status === 'debt'
+    status === 'debt' || status === 'voided'
       ? []
       : parsedPayments.length > 0
         ? parsedPayments
@@ -612,12 +613,15 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
             },
           ];
 
-  const tipUsd = round2(sanitizeNumber(raw.tipUsd, 0, 0));
-  const tipBs = round2(
-    sanitizeNumber(raw.tipBs, tipUsd > 0 ? usdToBs(tipUsd, bcvRateSnapshot) : 0, 0),
-  );
+  const tipUsd = status === 'voided' ? 0 : round2(sanitizeNumber(raw.tipUsd, 0, 0));
+  const tipBs =
+    status === 'voided'
+      ? 0
+      : round2(sanitizeNumber(raw.tipBs, tipUsd > 0 ? usdToBs(tipUsd, bcvRateSnapshot) : 0, 0));
   const tipChannelId =
-    typeof raw.tipChannelId === 'string' && VALID_CHANNEL_IDS.has(raw.tipChannelId as PaymentChannelId)
+    status !== 'voided' &&
+    typeof raw.tipChannelId === 'string' &&
+    VALID_CHANNEL_IDS.has(raw.tipChannelId as PaymentChannelId)
       ? (raw.tipChannelId as PaymentChannelId)
       : undefined;
 
@@ -638,6 +642,26 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
     typeof raw.closedByName === 'string' && raw.closedByName.trim()
       ? raw.closedByName.trim()
       : undefined;
+  const voidReason =
+    status === 'voided' && typeof raw.voidReason === 'string' && raw.voidReason.trim()
+      ? raw.voidReason.trim().slice(0, 120)
+      : undefined;
+  const voidNote =
+    status === 'voided' && typeof raw.voidNote === 'string' && raw.voidNote.trim()
+      ? raw.voidNote.trim().slice(0, 300)
+      : undefined;
+  const voidedAt =
+    status === 'voided' && typeof raw.voidedAt === 'string' && raw.voidedAt.trim()
+      ? raw.voidedAt.trim().slice(0, 40)
+      : undefined;
+  const voidedByUid =
+    status === 'voided' && typeof raw.voidedByUid === 'string' && raw.voidedByUid.trim()
+      ? raw.voidedByUid.trim().slice(0, 128)
+      : undefined;
+  const voidedByName =
+    status === 'voided' && typeof raw.voidedByName === 'string' && raw.voidedByName.trim()
+      ? raw.voidedByName.trim().slice(0, 120)
+      : undefined;
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `closed_imp_${index}`,
@@ -652,9 +676,14 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
     payments,
     tipUsd,
     tipBs,
-    tipChannelId,
+    ...(tipChannelId ? { tipChannelId } : {}),
     debtNote: typeof raw.debtNote === 'string' && raw.debtNote.trim() ? raw.debtNote.trim() : undefined,
-    settledAt: typeof raw.settledAt === 'string' ? raw.settledAt : undefined,
+    settledAt: status !== 'voided' && typeof raw.settledAt === 'string' ? raw.settledAt : undefined,
+    ...(voidReason ? { voidReason } : {}),
+    ...(voidNote ? { voidNote } : {}),
+    ...(voidedAt ? { voidedAt } : {}),
+    ...(voidedByUid ? { voidedByUid } : {}),
+    ...(voidedByName ? { voidedByName } : {}),
     ...(closedByUid ? { closedByUid } : {}),
     ...(closedByName ? { closedByName } : {}),
     totalUsd,
