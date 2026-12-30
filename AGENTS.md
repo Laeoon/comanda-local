@@ -51,6 +51,7 @@ npm run lint && npx tsc -b && npm test && npm run build
 - `skills/firestore-rules-guard/SKILL.md` — cambios y presupuesto `< 1,000` AST en `firestore.rules`.
 - `skills/comanda-pos-invariants/SKILL.md` — invariantes de Caja, Comanda, Stock, privacidad, SW y copy.
 - `skills/comanda-v2-workflow/SKILL.md` — flujo por bloques DIY de `PLAN_V2.md` y commits limpios.
+- `skills/anti-ai-slop-ui/SKILL.md` — bloqueo de AI slop CSS, etiquetas redundantes, copy de relleno y botones inútiles.
 
 ## 4. Invariantes críticas (NO romper)
 
