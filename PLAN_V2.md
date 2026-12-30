@@ -19,8 +19,8 @@ Evolucionar **Comanda Local (PLAY · CAFÉ)** con flujos **DIY sin código** par
 | **Bloque 0 — Alertas Fuertes + Popups + Campanita** | ✅ Hecho | `b68e8da` | Bell fuerte + vibración móvil, popup 5s en PC, pestaña `Alertas` para Caja/equipo (stock bajo e ítems OFF), recordatorio 35s Cocina/Barra, Wake Lock. |
 | **Bloque 1 — Inventario DIY + Cascada OFF + Descuento en Ronda** | ✅ Hecho | `88cf2e7` | Insumos `counted` vs `toggle` (Hay/No hay), vínculos DIY `linkedProducts`, apagado en cascada en Comanda y QR, descuento al enviar ronda + diálogo Error vs Merma al borrar ítem enviado. |
 | **Bloque 2 — Opciones DIY (Hamburguesas/Tequeños) + Tobos por Rondas** | ✅ Hecho | `11f522e` | `optionGroups` editables por Admin/Cocinero/Bartender (sin tocar precios), 5 hamburguesas (Pan + proteínas) + Tequeños mixtos (Queso, Pepperoni, Chistorra, Tocineta), `Tobo x10 ($12)` unificado + `Tobo 10 Solera Verde ($14)` aparte con `pendingTobos` post-pago. |
-| **Bloque 3 — Menú Público por QR (`?menu=1`)** | ✅ Hecho | — | `publicMenu/current` sin datos privados/stock, logo `PLAY · CAFÉ`, descripción corta, opciones en vivo, `$`/`Bs` BCV, QR descargable/imprimible en Ajustes. |
-| **Bloque 4 — Rol Real del Mesero (Híbrido) + Botón QR** | ⏳ Pendiente | — | Tras el 1er pedido enviado, Mesero puro solo suma cervezas/tobos y lee estado/tobos (sin borrar/editar lo enviado). `Mesero + Cobro Soft` mantiene operación libre sin ver cierre de Caja. Botón `QR Menú` en header. |
+| **Bloque 3 — Menú Público por QR (`?menu=1`)** | ✅ Hecho | `08321bf` | `publicMenu/current` sin datos privados/stock, logo `PLAY · CAFÉ`, descripción corta, opciones en vivo, `$`/`Bs` BCV, QR descargable/imprimible en Ajustes. |
+| **Bloque 4 — Rol Real del Mesero (Híbrido) + Botón QR** | ✅ Hecho | — | Tras el 1er pedido enviado, Mesero puro solo suma cervezas/tobos y lee estado/tobos (sin borrar/editar lo enviado). `Mesero + Cobro Soft` mantiene operación libre sin ver cierre de Caja. Botón `QR Menú` en header. |
 
 ---
 

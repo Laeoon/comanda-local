@@ -53,6 +53,7 @@ import {
   countOperationalStaffOnShift,
   getEffectivePermissions,
   isCajaCapableProfile,
+  isPureWaiter,
 } from './types.ts';
 import { getBackNavigationController } from './utils/backNavigation.ts';
 import { formatRate, getBusinessDayKey, round2 } from './utils/format.ts';
@@ -1382,6 +1383,21 @@ export default function App() {
             </button>
           )}
 
+          {(permissions.canMesero ||
+            permissions.canCharge ||
+            permissions.canCajaFull ||
+            permissions.isAdmin) && (
+            <button
+              type="button"
+              id="btn-header-qr-menu"
+              className="role-preview-chip"
+              onClick={() => setQrMenuOpen(true)}
+              aria-label="Mostrar QR del menú"
+            >
+              QR
+            </button>
+          )}
+
           <button
             type="button"
             id="btn-boss-inbox"
@@ -1491,6 +1507,7 @@ export default function App() {
               bcvRate={settings.bcvRate}
               paymentChannels={settings.paymentChannels}
               canCharge={permissions.canCharge}
+              isPureWaiter={isPureWaiter(permissions)}
               canToggleProducts={permissions.canToggleProducts}
               offProductsCount={offProductsCount}
               onOpenAvailability={() => setAvailabilitySheetOpen(true)}

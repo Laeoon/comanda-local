@@ -1020,9 +1020,17 @@ service cloud.firestore {
     }
 
     function canUpdateOpenTabAsProfile(p, d, prev) {
-      return profileIsActiveMeseroOrCharger(p)
-        || (profileIsActiveKitchenOrBar(p)
-          && d.diff(prev).affectedKeys().hasOnly(['items', 'updatedAt']));
+      return profileIsBossOrAdmin(p)
+        || (p.status == 'approved'
+          && p.onShift == true
+          && (
+            p.stations.cajeroSoft == true
+            || p.stations.cajeroFull == true
+            || (p.stations.mesero == true
+              && (prev.items.size() == 0 || d.items.size() >= prev.items.size()))
+            || ((p.stations.cocinero == true || p.stations.bartender == true)
+              && d.diff(prev).affectedKeys().hasOnly(['items', 'updatedAt']))
+          ));
     }
 
     function canUpdateOpenTab(d, prev) {
@@ -1034,11 +1042,29 @@ service cloud.firestore {
             && canUpdateOpenTabAsProfile(callerProfile(), d, prev)));
     }
 
+    function canDeleteOpenTabAsProfile(p, prev) {
+      return profileIsBossOrAdmin(p)
+        || (p.status == 'approved'
+          && p.onShift == true
+          && (
+            p.stations.cajeroSoft == true
+            || p.stations.cajeroFull == true
+            || (p.stations.mesero == true && prev.items.size() == 0)
+          ));
+    }
+
+    function canDeleteOpenTab(prev) {
+      return request.auth != null
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && canDeleteOpenTabAsProfile(callerProfile(), prev)));
+    }
+
     match /openTabs/{tabId} {
       allow get, list: if isActiveStaff();
       allow create: if canCreateOpenTab(request.resource.data, tabId);
       allow update: if canUpdateOpenTab(request.resource.data, resource.data);
-      allow delete: if isActiveMeseroOrCharger();
+      allow delete: if resource != null && canDeleteOpenTab(resource.data);
     }
 
     function isValidVoidFields(d) {

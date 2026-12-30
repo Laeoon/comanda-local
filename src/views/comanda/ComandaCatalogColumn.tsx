@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { getEffectiveProductAvailability } from '../../data/inventory.ts';
 import { sortCategoriesByMenuOrder } from '../../data/menuCatalog.ts';
+import { canWaiterAddProductAfterFirstRound } from '../../types.ts';
 import type { OpenTab, Product, StockItem } from '../../types.ts';
 import { formatBs, formatUsd, usdToBs } from '../../utils/format.ts';
 import { productHasModifiers } from './comandaHelpers';
@@ -13,6 +14,7 @@ interface ComandaCatalogColumnProps {
   quickCategory: string;
   onChangeQuickCategory: (category: string) => void;
   canToggleProducts: boolean;
+  waiterLockedAfterFirstRound?: boolean;
   offProductsCount: number;
   onOpenAvailability?: () => void;
   canAddModified: boolean;
@@ -29,6 +31,7 @@ export function ComandaCatalogColumn({
   quickCategory,
   onChangeQuickCategory,
   canToggleProducts,
+  waiterLockedAfterFirstRound = false,
   offProductsCount,
   onOpenAvailability,
   canAddModified,
@@ -112,15 +115,20 @@ export function ComandaCatalogColumn({
         <div className="quick-products-grid">
           {quickProducts.map((product) => {
             const avail = getEffectiveProductAvailability(product, stockItems);
+            const isWaiterBlocked =
+              waiterLockedAfterFirstRound && !canWaiterAddProductAfterFirstRound(product);
             const isUnavailable = !avail.available;
-            const isOut = product.stock === 0 || isUnavailable;
+            const isOut = product.stock === 0 || isUnavailable || isWaiterBlocked;
             const isLow =
-              !isUnavailable && product.stock > 0 && product.stock <= product.stockMinimo;
+              !isUnavailable && !isWaiterBlocked && product.stock > 0 && product.stock <= product.stockMinimo;
             const priceBs = usdToBs(product.precioUsd, bcvRate);
             const inTabQty = activeTabQtyByProduct.get(product.id) ?? 0;
             const hasMods = productHasModifiers(product);
-            const showMinusBtn = inTabQty > 0 && Boolean(activeTab && onQuickDecrementProduct);
-            const showOptBtn = !isUnavailable && hasMods && canAddModified;
+            const showMinusBtn =
+              !waiterLockedAfterFirstRound &&
+              inTabQty > 0 &&
+              Boolean(activeTab && onQuickDecrementProduct);
+            const showOptBtn = !isUnavailable && !isWaiterBlocked && hasMods && canAddModified;
 
             return (
               <div
@@ -152,6 +160,8 @@ export function ComandaCatalogColumn({
                           ? `OFF · ${avail.blockedByStockNames[0]}`
                           : 'OFF'}
                       </span>
+                    ) : isWaiterBlocked ? (
+                      <span className="status-pill neutral">Solo Caja</span>
                     ) : isOut || isLow ? (
                       <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
                         {isOut ? '0' : `${product.stock}`}

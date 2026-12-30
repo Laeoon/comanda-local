@@ -5,6 +5,7 @@ import { ToboDeliverySheet } from '../components/ToboDeliverySheet';
 import type { PendingReceiptUpload } from '../components/PaymentCollector';
 import { getEffectiveProductAvailability } from '../data/inventory.ts';
 import { computeOptionPriceDeltaUsd, TOBO_12_BEER_IDS } from '../data/options.ts';
+import { canWaiterAddProductAfterFirstRound } from '../types.ts';
 import type {
   OpenTab,
   PaymentAllocation,
@@ -33,6 +34,7 @@ interface ComandaViewProps {
   bcvRate: number;
   paymentChannels: PaymentChannelConfig[];
   canCharge?: boolean;
+  isPureWaiter?: boolean;
   canToggleProducts?: boolean;
   offProductsCount?: number;
   onOpenAvailability?: () => void;
@@ -110,6 +112,7 @@ export function ComandaView({
   bcvRate,
   paymentChannels,
   canCharge = true,
+  isPureWaiter = false,
   canToggleProducts = false,
   offProductsCount = 0,
   onOpenAvailability,
@@ -178,6 +181,9 @@ export function ComandaView({
   const activeTab = useMemo(
     () => (activeTabId ? (openTabs.find((t) => t.id === activeTabId) ?? null) : null),
     [openTabs, activeTabId],
+  );
+  const waiterLockedAfterFirstRound = Boolean(
+    isPureWaiter && activeTab && activeTab.items.length > 0,
   );
 
   // Quantity of each product across all open tabs (confirmed + staged rounds)
@@ -291,6 +297,10 @@ export function ComandaView({
       onNotify('Selecciona o crea una cuenta primero.', 'warn');
       return;
     }
+    if (waiterLockedAfterFirstRound && !canWaiterAddProductAfterFirstRound(product)) {
+      onNotify('Tras el primer pedido, solo Caja agrega comida o tragos.', 'warn');
+      return;
+    }
     if (product.isTobo && onAddToboToTab) {
       setToboModal({ mode: 'add', product });
       return;
@@ -393,6 +403,7 @@ export function ComandaView({
             tabTotalBs={tabTotalBs}
             bcvRate={bcvRate}
             canCharge={canCharge}
+            waiterLockedAfterFirstRound={waiterLockedAfterFirstRound}
             defaultDeliveryFeeUsd={defaultDeliveryFeeUsd}
             canUpdateLineModifiers={Boolean(onUpdateLineModifiers)}
             onNotify={onNotify}
@@ -434,14 +445,21 @@ export function ComandaView({
               quickCategory={quickCategory}
               onChangeQuickCategory={setQuickCategory}
               canToggleProducts={canToggleProducts}
+              waiterLockedAfterFirstRound={waiterLockedAfterFirstRound}
               offProductsCount={offProductsCount}
               onOpenAvailability={onOpenAvailability}
               canAddModified={Boolean(onAddModifiedProductDirect || onAddModifiedProductToDraft)}
               onPickProduct={handlePickProduct}
-              onQuickDecrementProduct={onQuickDecrementProduct}
+              onQuickDecrementProduct={
+                waiterLockedAfterFirstRound ? undefined : onQuickDecrementProduct
+              }
               onOpenModifiers={(product) => {
                 if (!activeTab) {
                   onNotify('Selecciona o crea una cuenta primero.', 'warn');
+                  return;
+                }
+                if (waiterLockedAfterFirstRound && !canWaiterAddProductAfterFirstRound(product)) {
+                  onNotify('Tras el primer pedido, solo Caja agrega comida o tragos.', 'warn');
                   return;
                 }
                 setModifyingTarget({ mode: 'add', product });

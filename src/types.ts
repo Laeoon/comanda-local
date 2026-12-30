@@ -648,3 +648,19 @@ export function countOperationalStaffOnShift(users: readonly UserProfile[]): num
 export function isCajaCapableProfile(user: UserProfile): boolean {
   return user.status === 'approved' && (user.isOwner || user.isAdmin || user.stations.cajeroFull);
 }
+
+export function isPureWaiter(permissions: EffectivePermissions): boolean {
+  return (
+    permissions.canMesero &&
+    !permissions.canCharge &&
+    !permissions.canCajaFull &&
+    !permissions.isAdmin &&
+    !permissions.isOwner
+  );
+}
+
+export function canWaiterAddProductAfterFirstRound(
+  product: Pick<Product, 'isQuickBeer' | 'isTobo'>,
+): boolean {
+  return Boolean(product.isQuickBeer || product.isTobo);
+}

@@ -40,6 +40,7 @@ interface ComandaTicketColumnProps {
   tabTotalBs: number;
   bcvRate: number;
   canCharge: boolean;
+  waiterLockedAfterFirstRound?: boolean;
   defaultDeliveryFeeUsd: number;
   canUpdateLineModifiers: boolean;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
@@ -72,6 +73,7 @@ export function ComandaTicketColumn({
   tabTotalBs,
   bcvRate,
   canCharge,
+  waiterLockedAfterFirstRound = false,
   defaultDeliveryFeeUsd,
   canUpdateLineModifiers,
   onNotify,
@@ -205,44 +207,58 @@ export function ComandaTicketColumn({
                   >
                     <IconCopy size={16} />
                   </button>
+                  {!waiterLockedAfterFirstRound && (
+                    <button
+                      type="button"
+                      id="btn-split-tab"
+                      className="btn btn-xs btn-secondary"
+                      style={{ minHeight: 38, padding: '0 10px' }}
+                      onClick={() => onOpenSplit()}
+                      aria-label="Separar cuenta"
+                      title="Separar cuenta"
+                    >
+                      <IconSplit size={16} />
+                      <span>Separar</span>
+                    </button>
+                  )}
+                </>
+              )}
+              {!waiterLockedAfterFirstRound && (
+                <>
                   <button
                     type="button"
-                    id="btn-split-tab"
-                    className="btn btn-xs btn-secondary"
-                    style={{ minHeight: 38, padding: '0 10px' }}
-                    onClick={() => onOpenSplit()}
-                    aria-label="Separar cuenta"
-                    title="Separar cuenta"
+                    id="btn-rename-tab"
+                    className="icon-btn"
+                    style={{ width: 38, height: 38 }}
+                    onClick={onOpenRename}
+                    aria-label="Renombrar cuenta"
+                    title="Renombrar cuenta"
                   >
-                    <IconSplit size={16} />
-                    <span>Separar</span>
+                    <IconEdit size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-delete-tab"
+                    className="icon-btn"
+                    style={{ width: 38, height: 38, color: 'var(--danger-text)' }}
+                    onClick={onOpenDelete}
+                    aria-label="Cancelar cuenta"
+                    title="Cancelar cuenta"
+                  >
+                    <IconTrash size={16} />
                   </button>
                 </>
               )}
-              <button
-                type="button"
-                id="btn-rename-tab"
-                className="icon-btn"
-                style={{ width: 38, height: 38 }}
-                onClick={onOpenRename}
-                aria-label="Renombrar cuenta"
-                title="Renombrar cuenta"
-              >
-                <IconEdit size={16} />
-              </button>
-              <button
-                type="button"
-                id="btn-delete-tab"
-                className="icon-btn"
-                style={{ width: 38, height: 38, color: 'var(--danger-text)' }}
-                onClick={onOpenDelete}
-                aria-label="Cancelar cuenta"
-                title="Cancelar cuenta"
-              >
-                <IconTrash size={16} />
-              </button>
             </div>
           </div>
+
+          {waiterLockedAfterFirstRound && (
+            <div className="banner neutral" id="waiter-hybrid-banner" style={{ marginBottom: 8 }}>
+              <span>
+                Primer pedido enviado: solo podés sumar cervezas/tobos. Otros cambios los registra Caja.
+              </span>
+            </div>
+          )}
 
           {onUpdateTabService && (
             <div
@@ -595,77 +611,80 @@ export function ComandaTicketColumn({
 
                       <div className="order-line-bottom">
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <div className="qty-stepper">
-                            <button
-                              type="button"
-                              id={`qty-minus-${line.lineKey}`}
-                              className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
-                              onClick={() => {
-                                if (
-                                  onRequestRemoveSentLine &&
-                                  (line.stockDeducted || line.prepStatus)
-                                ) {
-                                  onRequestRemoveSentLine(activeTab, line, targetKey);
-                                } else {
+                          {!waiterLockedAfterFirstRound && (
+                            <div className="qty-stepper">
+                              <button
+                                type="button"
+                                id={`qty-minus-${line.lineKey}`}
+                                className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
+                                onClick={() => {
+                                  if (
+                                    onRequestRemoveSentLine &&
+                                    (line.stockDeducted || line.prepStatus)
+                                  ) {
+                                    onRequestRemoveSentLine(activeTab, line, targetKey);
+                                  } else {
+                                    onSetConfirmedItemQty(
+                                      activeTab.id,
+                                      targetKey,
+                                      Math.max(0, line.cantidad - 1),
+                                    );
+                                  }
+                                }}
+                                aria-label={`Restar 1 ${line.nombre} de la cuenta`}
+                              >
+                                −
+                              </button>
+                              <span className="qty-value tabular">{line.cantidad}</span>
+                              <button
+                                type="button"
+                                id={`qty-plus-${line.lineKey}`}
+                                className="qty-btn plus"
+                                onClick={() =>
                                   onSetConfirmedItemQty(
                                     activeTab.id,
                                     targetKey,
-                                    Math.max(0, line.cantidad - 1),
-                                  );
+                                    line.cantidad + 1,
+                                  )
                                 }
-                              }}
-                              aria-label={`Restar 1 ${line.nombre} de la cuenta`}
-                            >
-                              −
-                            </button>
-                            <span className="qty-value tabular">{line.cantidad}</span>
-                            <button
-                              type="button"
-                              id={`qty-plus-${line.lineKey}`}
-                              className="qty-btn plus"
-                              onClick={() =>
-                                onSetConfirmedItemQty(
-                                  activeTab.id,
-                                  targetKey,
-                                  line.cantidad + 1,
-                                )
-                              }
-                              aria-label={`Sumar 1 ${line.nombre} en la cuenta`}
-                            >
-                              +
-                            </button>
-                          </div>
-                          {(() => {
-                            const prod = productMap.get(line.productId);
-                            const showOptionsLabel =
-                              productHasModifiers(prod) || modParts.length > 0;
-                            if (!prod || !canUpdateLineModifiers) return null;
-                            return (
-                              <button
-                                type="button"
-                                id={`line-options-${line.lineKey}`}
-                                className="btn btn-xs btn-secondary"
-                                onClick={() =>
-                                  onEditLineModifiers({
-                                    mode: 'edit',
-                                    tabId: activeTab.id,
-                                    lineKey: targetKey,
-                                    product: prod,
-                                    initialSelection: {
-                                      quantity: line.cantidad,
-                                      removed: line.removed,
-                                      extras: line.extras,
-                                      selectedOptions: line.selectedOptions,
-                                      mixerLabel: line.mixerLabel,
-                                      note: line.note,
-                                    },
-                                  })
-                                }
+                                aria-label={`Sumar 1 ${line.nombre} en la cuenta`}
                               >
-                                {showOptionsLabel ? 'Opciones' : 'Nota'}
+                                +
                               </button>
-                            );
-                          })()}
+                            </div>
+                          )}
+                          {!waiterLockedAfterFirstRound &&
+                            (() => {
+                              const prod = productMap.get(line.productId);
+                              const showOptionsLabel =
+                                productHasModifiers(prod) || modParts.length > 0;
+                              if (!prod || !canUpdateLineModifiers) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  id={`line-options-${line.lineKey}`}
+                                  className="btn btn-xs btn-secondary"
+                                  onClick={() =>
+                                    onEditLineModifiers({
+                                      mode: 'edit',
+                                      tabId: activeTab.id,
+                                      lineKey: targetKey,
+                                      product: prod,
+                                      initialSelection: {
+                                        quantity: line.cantidad,
+                                        removed: line.removed,
+                                        extras: line.extras,
+                                        selectedOptions: line.selectedOptions,
+                                        mixerLabel: line.mixerLabel,
+                                        note: line.note,
+                                      },
+                                    })
+                                  }
+                                >
+                                  {showOptionsLabel ? 'Opciones' : 'Nota'}
+                                </button>
+                              );
+                            })()}
                           {line.isTobo &&
                             (line.toboDelivered ?? 0) < (line.toboTotal ?? 10) &&
                             onOpenToboDelivery && (
@@ -677,14 +696,16 @@ export function ComandaTicketColumn({
                                 + Tanda
                               </button>
                             )}
-                          <button
-                            type="button"
-                            id={`qty-split-${line.lineKey}`}
-                            className="btn btn-xs btn-ghost"
-                            onClick={() => onOpenSplit(line.lineKey)}
-                          >
-                            Separar
-                          </button>
+                          {!waiterLockedAfterFirstRound && (
+                            <button
+                              type="button"
+                              id={`qty-split-${line.lineKey}`}
+                              className="btn btn-xs btn-ghost"
+                              onClick={() => onOpenSplit(line.lineKey)}
+                            >
+                              Separar
+                            </button>
+                          )}
                         </div>
 
                         {hasStockIssue ? (
