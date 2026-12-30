@@ -24,6 +24,7 @@ import type {
   AppState,
   AuditLogEntry,
   ClosedTab,
+  InternalConsumptionCategory,
   JuridicoCheck,
   OpenTab,
   PaymentAllocation,
@@ -195,6 +196,11 @@ export function useCheckoutActions({
       | {
           status: 'debt';
           debtNote: string;
+        }
+      | {
+          status: 'voided';
+          category: InternalConsumptionCategory;
+          note: string;
         },
   ): Promise<boolean> => {
     if (closingTabIdsRef.current.has(tabId)) return false;
@@ -259,48 +265,79 @@ export function useCheckoutActions({
             })
           : { linkedPayments: [], receipts: [] };
 
+      const courtesyLabels: Record<InternalConsumptionCategory, string> = {
+        jefe: 'Consumo interno · Jefe',
+        cortesia: 'Cortesía · Invitado',
+        personal: 'Consumo interno · Personal',
+      };
+
       const closedRecord: ClosedTab =
-        payload.status === 'debt'
+        payload.status === 'voided'
           ? {
-              id: generateId('debt'),
+              id: generateId('int'),
               nombre: tab.nombre,
-              ...(inheritedKind ? { kind: inheritedKind } : {}),
+              kind: 'interno',
               ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
               ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
               closedAt: nowIso,
               dayKey,
               bcvRateSnapshot: rateSnapshot,
-              status: 'debt',
+              status: 'voided',
               payments: [],
               tipUsd: 0,
               tipBs: 0,
-              debtNote: payload.debtNote || undefined,
+              voidReason: courtesyLabels[payload.category],
+              ...(payload.note ? { voidNote: payload.note } : {}),
+              voidedAt: nowIso,
+              voidedByUid: actorUid,
+              voidedByName: actorName,
               closedByUid: actorUid,
               closedByName: actorName,
               totalUsd,
               totalBs,
               items: closedItems,
             }
-          : {
-              id: generateId('sale'),
-              nombre: tab.nombre,
-              ...(inheritedKind ? { kind: inheritedKind } : {}),
-              ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
-              ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
-              closedAt: nowIso,
-              dayKey,
-              bcvRateSnapshot: rateSnapshot,
-              status: 'paid',
-              payments: linkedPayments,
-              tipUsd: round2(payload.tipUsd),
-              tipBs: round2(payload.tipBs),
-              tipChannelId: payload.tipChannelId,
-              closedByUid: actorUid,
-              closedByName: actorName,
-              totalUsd,
-              totalBs,
-              items: closedItems,
-            };
+          : payload.status === 'debt'
+            ? {
+                id: generateId('debt'),
+                nombre: tab.nombre,
+                ...(inheritedKind ? { kind: inheritedKind } : {}),
+                ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
+                ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
+                closedAt: nowIso,
+                dayKey,
+                bcvRateSnapshot: rateSnapshot,
+                status: 'debt',
+                payments: [],
+                tipUsd: 0,
+                tipBs: 0,
+                debtNote: payload.debtNote || undefined,
+                closedByUid: actorUid,
+                closedByName: actorName,
+                totalUsd,
+                totalBs,
+                items: closedItems,
+              }
+            : {
+                id: generateId('sale'),
+                nombre: tab.nombre,
+                ...(inheritedKind ? { kind: inheritedKind } : {}),
+                ...(tab.serviceType ? { serviceType: tab.serviceType } : {}),
+                ...(deliveryFeeUsd > 0 ? { deliveryFeeUsd } : {}),
+                closedAt: nowIso,
+                dayKey,
+                bcvRateSnapshot: rateSnapshot,
+                status: 'paid',
+                payments: linkedPayments,
+                tipUsd: round2(payload.tipUsd),
+                tipBs: round2(payload.tipBs),
+                tipChannelId: payload.tipChannelId,
+                closedByUid: actorUid,
+                closedByName: actorName,
+                totalUsd,
+                totalBs,
+                items: closedItems,
+              };
 
       // Deduct only items not already deducted on round-send (prevents double deduction!)
       const checkoutDeltas = computeItemsStockDeltas(tab.items, stockItems, {
@@ -311,10 +348,17 @@ export function useCheckoutActions({
       const remainingOpenTabs = openTabs.filter((t) => t.id !== tabId);
       const nextActiveTabId: string | null = null;
       const doneMsg =
-        payload.status === 'debt'
-          ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
-          : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`;
-      const doneTone = payload.status === 'debt' ? 'warn' : 'success';
+        payload.status === 'voided'
+          ? `Consumo interno / cortesía registrado: ${tab.nombre}`
+          : payload.status === 'debt'
+            ? `Deuda registrada: ${tab.nombre} (${formatUsd(totalUsd)})`
+            : `Cobrada ${tab.nombre}: ${formatUsd(totalUsd)}`;
+      const doneTone =
+        payload.status === 'voided'
+          ? 'neutral'
+          : payload.status === 'debt'
+            ? 'warn'
+            : 'success';
 
       if (useCloud) {
         try {
@@ -403,6 +447,12 @@ export function useCheckoutActions({
 
   const handleCloseTabAsDebt = (tabId: string, debtNote: string): Promise<boolean> =>
     closeTabInternal(tabId, { status: 'debt', debtNote });
+
+  const handleCloseTabAsInternalCourtesy = (
+    tabId: string,
+    category: InternalConsumptionCategory,
+    note: string,
+  ): Promise<boolean> => closeTabInternal(tabId, { status: 'voided', category, note });
 
   // Direct partial checkout ("Pago solo lo mío") without manually splitting the table
   const handlePartialPayTab = async (
@@ -1026,6 +1076,7 @@ export function useCheckoutActions({
     handleFetchReceipt,
     handleCloseTabPaid,
     handleCloseTabAsDebt,
+    handleCloseTabAsInternalCourtesy,
     handlePartialPayTab,
     handleQuickDetailedSale,
     handleToggleJuridicoCheck,

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { IconEdit, IconPlus, IconTrash } from '../components/Icons';
+import { ProductAssignmentSheet } from '../components/ProductAssignmentSheet';
 import { ProductOptionsEditorSheet } from '../components/ProductOptionsEditorSheet';
 import { SearchInput } from '../components/SearchInput';
+import { getStockTrackingMode } from '../data/inventory.ts';
 import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
 import type { Product, ProductOptionGroup, StockItem } from '../types';
 import { DEFAULT_CATEGORIES } from '../types';
@@ -21,9 +23,13 @@ interface InventarioViewProps {
   bcvRate: number;
   canEditCatalog?: boolean;
   canEditOptions?: boolean;
+  canManageKitchenStock?: boolean;
+  canManageBarStock?: boolean;
+  canManageEmpaques?: boolean;
   onAddProduct: (data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProduct: (id: string, data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProductOptions?: (productId: string, optionGroups: ProductOptionGroup[]) => void;
+  onSaveStockItem?: (item: StockItem) => void;
   onDeleteProduct: (id: string) => void;
   onAdjustStock: (id: string, delta: number) => void;
   onSetStock: (id: string, stock: number) => void;
@@ -38,9 +44,13 @@ export function InventarioView({
   bcvRate,
   canEditCatalog = true,
   canEditOptions = false,
+  canManageKitchenStock = false,
+  canManageBarStock = false,
+  canManageEmpaques = false,
   onAddProduct,
   onUpdateProduct,
   onUpdateProductOptions,
+  onSaveStockItem,
   onDeleteProduct,
   onAdjustStock,
   onSetStock,
@@ -60,9 +70,34 @@ export function InventarioView({
   const [precioRaw, setPrecioRaw] = useState('');
   const [stockRaw, setStockRaw] = useState('0');
   const [minStockRaw, setMinStockRaw] = useState('5');
+  const [isTobo, setIsTobo] = useState(false);
+  const [toboUnitsRaw, setToboUnitsRaw] = useState('10');
+  const [toboBeerIds, setToboBeerIds] = useState<string[]>([]);
   const [formError, setFormError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [optionsProduct, setOptionsProduct] = useState<Product | null>(null);
+  const [assignProduct, setAssignProduct] = useState<Product | null>(null);
+
+  const liveBeerCandidates = useMemo(
+    () =>
+      products
+        .filter((p) => !p.isTobo && (p.categoria === 'Cervezas' || p.isQuickBeer))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
+    [products],
+  );
+
+  const linkedStockByProduct = useMemo(() => {
+    const map = new Map<string, Array<{ nombre: string; qty: number; isToggle: boolean; available: boolean }>>();
+    for (const s of stockItems) {
+      const isToggle = getStockTrackingMode(s) === 'toggle';
+      for (const l of s.linkedProducts ?? []) {
+        const list = map.get(l.productId) ?? [];
+        list.push({ nombre: s.nombre, qty: l.qty, isToggle, available: s.available });
+        map.set(l.productId, list);
+      }
+    }
+    return map;
+  }, [stockItems]);
 
   const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
   const stockTimersRef = useRef<Map<string, number>>(new Map());
@@ -164,6 +199,9 @@ export function InventarioView({
     setPrecioRaw('');
     setStockRaw('10');
     setMinStockRaw('5');
+    setIsTobo(false);
+    setToboUnitsRaw('10');
+    setToboBeerIds([]);
     setFormError('');
     setConfirmDelete(false);
     setFormOpen(true);
@@ -182,6 +220,9 @@ export function InventarioView({
     setPrecioRaw(product.precioUsd.toFixed(2));
     setStockRaw(String(product.stock));
     setMinStockRaw(String(product.stockMinimo));
+    setIsTobo(Boolean(product.isTobo));
+    setToboUnitsRaw(String(product.toboUnits ?? 10));
+    setToboBeerIds(product.toboBeerIds ? [...product.toboBeerIds] : []);
     setFormError('');
     setConfirmDelete(false);
     setFormOpen(true);
@@ -205,13 +246,33 @@ export function InventarioView({
     }
     const stock = Math.max(0, Math.floor(Number.parseInt(stockRaw || '0', 10) || 0));
     const stockMinimo = Math.max(0, Math.floor(Number.parseInt(minStockRaw || '0', 10) || 0));
+    const existing = editingId ? products.find((p) => p.id === editingId) : undefined;
+    const toboUnits = Math.max(1, Math.min(50, Math.floor(Number.parseInt(toboUnitsRaw || '10', 10) || 10)));
 
-    const payload = {
+    const payload: Omit<Product, 'id' | 'usageCount'> = {
+      ...(existing
+        ? {
+            available: existing.available,
+            station: existing.station,
+            isQuickBeer: existing.isQuickBeer,
+            isService: existing.isService,
+            description: existing.description,
+            optionGroups: existing.optionGroups,
+            removableIngredients: existing.removableIngredients,
+            extras: existing.extras,
+            mixerChoices: existing.mixerChoices,
+            recipe: existing.recipe,
+          }
+        : {}),
       nombre: trimmedName,
       categoria: finalCat,
       precioUsd: round2(price),
       stock,
       stockMinimo,
+      isTobo: isTobo || undefined,
+      toboUnits: isTobo ? toboUnits : undefined,
+      toboBeerIds: isTobo && toboBeerIds.length > 0 ? toboBeerIds : undefined,
+      ...(isTobo ? { station: 'barra' as const, isQuickBeer: true } : {}),
     };
 
     if (editingId) {
@@ -334,7 +395,31 @@ export function InventarioView({
                               : `OK (mín. ${product.stockMinimo})`}
                         </span>
                       )}
+                      {product.isTobo && (
+                        <span className="status-pill debt tabular">
+                          Tobo x{product.toboUnits ?? 10}
+                        </span>
+                      )}
                     </div>
+                    {(() => {
+                      const links = linkedStockByProduct.get(product.id) ?? [];
+                      if (links.length === 0) return null;
+                      return (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                          {links.map((l) => (
+                            <span
+                              key={l.nombre}
+                              className={`status-pill tabular ${!l.available ? 'out' : 'neutral'}`}
+                              style={{ fontSize: '0.69rem' }}
+                            >
+                              {l.isToggle
+                                ? `${l.available ? 'Depende' : 'OFF'}: ${l.nombre}`
+                                : `${l.nombre} −${l.qty}`}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
@@ -443,6 +528,16 @@ export function InventarioView({
                         onClick={() => onReportInternal(product)}
                       >
                         Interno
+                      </button>
+                    )}
+                    {onSaveStockItem && (canEditCatalog || canEditOptions) && (
+                      <button
+                        type="button"
+                        id={`assign-prod-${product.id}`}
+                        className="btn btn-xs btn-secondary"
+                        onClick={() => setAssignProduct(product)}
+                      >
+                        Insumos
                       </button>
                     )}
                     {onUpdateProductOptions && (canEditCatalog || canEditOptions) && (
@@ -593,6 +688,61 @@ export function InventarioView({
             </div>
           </div>
 
+          {/* Configurable Tobo by Rounds (reads live beers dynamically — zero hardcoding) */}
+          <div className="card-elevated form-stack" style={{ gap: 8 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.88rem', fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                id="prod-is-tobo"
+                checked={isTobo}
+                onChange={(e) => setIsTobo(e.target.checked)}
+              />
+              <span>Es Tobo por rondas (descuenta cervezas al entregar)</span>
+            </label>
+            {isTobo && (
+              <>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="prod-tobo-units">
+                    Cervezas por tobo
+                  </label>
+                  <input
+                    id="prod-tobo-units"
+                    type="number"
+                    min={1}
+                    max={50}
+                    className="field-input tabular"
+                    value={toboUnitsRaw}
+                    onChange={(e) => setToboUnitsRaw(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <span className="field-label">Cervezas permitidas en este tobo</span>
+                  <div className="payment-wrap-chips">
+                    {liveBeerCandidates.map((beer) => {
+                      const checked = toboBeerIds.includes(beer.id);
+                      return (
+                        <button
+                          key={beer.id}
+                          type="button"
+                          className={`filter-chip ${checked ? 'active' : ''}`}
+                          onClick={() =>
+                            setToboBeerIds((prev) =>
+                              prev.includes(beer.id)
+                                ? prev.filter((id) => id !== beer.id)
+                                : [...prev, beer.id],
+                            )
+                          }
+                        >
+                          {beer.nombre}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
           {formError && <div className="field-error">{formError}</div>}
 
           <div className="form-row-2">
@@ -654,6 +804,20 @@ export function InventarioView({
           onUpdateProductOptions?.(productId, optionGroups);
         }}
       />
+      {onSaveStockItem && (
+        <ProductAssignmentSheet
+          product={assignProduct}
+          stockItems={stockItems}
+          canManageKitchenStock={canManageKitchenStock}
+          canManageBarStock={canManageBarStock}
+          canManageEmpaques={canManageEmpaques}
+          onClose={() => setAssignProduct(null)}
+          onSaveStockItem={onSaveStockItem}
+          onOpenOptionsEditor={
+            onUpdateProductOptions ? (prod) => setOptionsProduct(prod) : undefined
+          }
+        />
+      )}
     </div>
   );
 }

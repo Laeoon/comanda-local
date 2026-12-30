@@ -8,8 +8,9 @@ import {
   adjustProductsStockTx,
   adjustStockItemsTx,
   deleteOpenTabDoc,
+  mutateOpenTabItemsTx,
+  saveStationAlertDoc,
   saveWasteLogDoc,
-  updateOpenTabItemsDoc,
   upsertOpenTabDoc,
 } from '../firebase/db.ts';
 import {
@@ -22,8 +23,10 @@ import type {
   AppState,
   NavTab,
   OpenTab,
+  OrderKind,
   PrepStatus,
   Product,
+  StationAlert,
   StockItem,
   TabItem,
   TabServiceType,
@@ -68,6 +71,7 @@ interface UseTabActionsParams {
   setLocalState: Dispatch<SetStateAction<AppState>>;
   setLocalStockItems?: Dispatch<SetStateAction<StockItem[]>>;
   setLocalWasteLogs: Dispatch<SetStateAction<WasteLog[]>>;
+  setLocalStationAlerts?: Dispatch<SetStateAction<StationAlert[]>>;
   setSelectedTabId: Dispatch<SetStateAction<string | null>>;
   setActiveNav: Dispatch<SetStateAction<NavTab>>;
   showToast: ShowToastFn;
@@ -87,6 +91,7 @@ export function useTabActions({
   setLocalState,
   setLocalStockItems,
   setLocalWasteLogs,
+  setLocalStationAlerts,
   setSelectedTabId,
   setActiveNav,
   showToast,
@@ -175,10 +180,16 @@ export function useTabActions({
     }
   };
 
-  const handleCreateTab = (name: string) => {
+  const handleCreateTab = (name: string, options?: { kind?: OrderKind }) => {
     const now = new Date().toISOString();
     const normalized = normalizeText(name);
     const isDetallado = normalized.startsWith('detallado');
+    const resolvedKind: OrderKind | undefined =
+      options?.kind === 'interno'
+        ? 'interno'
+        : options?.kind === 'detallado' || isDetallado
+          ? 'detallado'
+          : undefined;
     const serviceType: TabServiceType = normalized.includes('llevar')
       ? 'llevar'
       : normalized.includes('delivery')
@@ -187,7 +198,7 @@ export function useTabActions({
     const newTab: OpenTab = {
       id: generateId('tab'),
       nombre: name,
-      ...(isDetallado ? { kind: 'detallado' as const } : {}),
+      ...(resolvedKind ? { kind: resolvedKind } : {}),
       serviceType,
       ...(serviceType === 'delivery'
         ? { deliveryFeeUsd: settings.defaultDeliveryFeeUsd ?? 2 }
@@ -211,7 +222,12 @@ export function useTabActions({
         activeTabId: newTab.id,
       }));
     }
-    showToast(`Cuenta "${name}" creada.`, 'success');
+    showToast(
+      resolvedKind === 'interno'
+        ? `Cuenta interna "${name}" creada.`
+        : `Cuenta "${name}" creada.`,
+      'success',
+    );
   };
 
   const handleRenameTab = (tabId: string, newName: string) => {
@@ -266,13 +282,20 @@ export function useTabActions({
   const handleDeleteTab = (tabId: string) => {
     const deleted = openTabs.find((t) => t.id === tabId);
     if (!deleted) return;
+    const deductedItems = deleted.items.filter((i) => i.stockDeducted);
     const nextActive = selectedTabId === tabId ? null : selectedTabId;
     setSelectedTabId(nextActive);
 
     if (useCloud) {
-      void deleteOpenTabDoc(tabId).catch(() => {
-        showToast('No se pudo cancelar la cuenta.', 'danger');
-      });
+      void deleteOpenTabDoc(tabId)
+        .then(() => {
+          if (deductedItems.length > 0) {
+            applyStockDeltas(deductedItems, 1);
+          }
+        })
+        .catch(() => {
+          showToast('No se pudo cancelar la cuenta.', 'danger');
+        });
       showToast('Cuenta cancelada.', 'neutral', () => {
         const restoredTab: OpenTab = {
           ...deleted,
@@ -282,6 +305,9 @@ export function useTabActions({
         };
         void upsertOpenTabDoc(restoredTab)
           .then(() => {
+            if (deductedItems.length > 0) {
+              applyStockDeltas(deductedItems, -1);
+            }
             setSelectedTabId(deleted.id);
             showToast('Cuenta restaurada.', 'success');
           })
@@ -299,6 +325,9 @@ export function useTabActions({
         openTabs: prev.openTabs.filter((t) => t.id !== tabId),
         activeTabId: nextActive,
       }));
+      if (deductedItems.length > 0) {
+        applyStockDeltas(deductedItems, 1);
+      }
       showToast('Cuenta cancelada.', 'neutral', () => {
         setLocalState((prev) => ({
           ...prev,
@@ -306,6 +335,9 @@ export function useTabActions({
           openTabs: prevOpenTabs,
           activeTabId: prevActiveId,
         }));
+        if (deductedItems.length > 0) {
+          applyStockDeltas(deductedItems, -1);
+        }
         setSelectedTabId(prevActiveId);
         showToast('Cuenta restaurada.', 'success');
       });
@@ -349,6 +381,7 @@ export function useTabActions({
       : [
           ...currentDraft,
           {
+            lineId: generateId('line'),
             productId: product.id,
             nombre: product.nombre,
             precioUsd: product.precioUsd,
@@ -473,31 +506,59 @@ export function useTabActions({
       stockDeducted: true,
     };
 
-    const nextItems: TabItem[] =
-      existingIdx >= 0
-        ? targetTab.items.map((i, idx) =>
-            idx === existingIdx
-              ? {
-                  ...i,
-                  nombre: product.nombre,
-                  precioUsd: product.precioUsd,
-                  cantidad: i.cantidad + 1,
-                  orderedAt: now,
-                  stockDeducted: true,
-                }
-              : i,
-          )
-        : [...targetTab.items, addedItem];
-
-    const updatedTab: OpenTab = { ...targetTab, updatedAt: now, items: nextItems };
     const usageBump = new Map([[product.id, 1]]);
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab).catch(() => {
+      void mutateOpenTabItemsTx(
+        targetTab.id,
+        (currentItems) => {
+          const liveIdx = currentItems.findIndex(
+            (i) =>
+              i.productId === product.id &&
+              !hasItemModifiers(i) &&
+              (i.prepStatus === undefined ||
+                i.prepStatus === 'pending' ||
+                Boolean(product.isQuickBeer)),
+          );
+          return liveIdx >= 0
+            ? currentItems.map((i, idx) =>
+                idx === liveIdx
+                  ? {
+                      ...i,
+                      lineId: i.lineId ?? generateId('line'),
+                      nombre: product.nombre,
+                      precioUsd: product.precioUsd,
+                      cantidad: i.cantidad + 1,
+                      orderedAt: now,
+                      stockDeducted: true,
+                    }
+                  : i,
+              )
+            : [...currentItems, addedItem];
+        },
+        now,
+      ).catch(() => {
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
       applyStockDeltas([addedItem], -1, usageBump);
     } else {
+      const nextItems: TabItem[] =
+        existingIdx >= 0
+          ? targetTab.items.map((i, idx) =>
+              idx === existingIdx
+                ? {
+                    ...i,
+                    lineId: i.lineId ?? generateId('line'),
+                    nombre: product.nombre,
+                    precioUsd: product.precioUsd,
+                    cantidad: i.cantidad + 1,
+                    orderedAt: now,
+                    stockDeducted: true,
+                  }
+                : i,
+            )
+          : [...targetTab.items, addedItem];
+      const updatedTab: OpenTab = { ...targetTab, updatedAt: now, items: nextItems };
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
@@ -562,19 +623,23 @@ export function useTabActions({
       stockDeducted: true,
     };
 
-    const updatedTab: OpenTab = {
-      ...targetTab,
-      updatedAt: now,
-      items: [...targetTab.items, newItem],
-    };
     const usageBump = new Map([[product.id, qty]]);
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab).catch(() => {
+      void mutateOpenTabItemsTx(
+        targetTab.id,
+        (currentItems) => [...currentItems, newItem],
+        now,
+      ).catch(() => {
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
       applyStockDeltas([newItem], -1, usageBump);
     } else {
+      const updatedTab: OpenTab = {
+        ...targetTab,
+        updatedAt: now,
+        items: [...targetTab.items, newItem],
+      };
       const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
       setLocalState((prev) => ({
         ...prev,
@@ -601,41 +666,46 @@ export function useTabActions({
     const optionsDelta = computeOptionPriceDeltaUsd(selection.selectedOptions);
     const unitUsd = round2(product.precioUsd + extrasSum + optionsDelta);
 
-    const nextItems = target.items.map((item, idx) => {
-      if (!matchesTabItemKey(item, idx, lineKey)) return item;
-      const updatedItem: TabItem = {
-        lineId: item.lineId,
-        productId: item.productId,
-        nombre: item.nombre,
-        precioUsd: unitUsd,
-        cantidad: Math.max(1, selection.quantity),
-        station: item.station,
-        isQuickBeer: item.isQuickBeer,
-        prepStatus: item.prepStatus,
-        orderedAt: item.orderedAt,
-        ...(item.stockDeducted ? { stockDeducted: true } : {}),
-      };
-      if (selection.removed.length > 0) updatedItem.removed = selection.removed;
-      if (selection.extras.length > 0) updatedItem.extras = selection.extras;
-      if (selection.selectedOptions && selection.selectedOptions.length > 0) {
-        updatedItem.selectedOptions = selection.selectedOptions;
-      }
-      if (selection.mixer) {
-        updatedItem.mixerLabel = selection.mixer.label;
-        if (selection.mixer.deductions.length > 0) {
-          updatedItem.mixerDeductions = selection.mixer.deductions;
+    const applyModifierUpdate = (items: TabItem[]) =>
+      items.map((item, idx) => {
+        if (!matchesTabItemKey(item, idx, lineKey)) return item;
+        const updatedItem: TabItem = {
+          lineId: item.lineId ?? generateId('line'),
+          productId: item.productId,
+          nombre: item.nombre,
+          precioUsd: unitUsd,
+          cantidad: Math.max(1, selection.quantity),
+          station: item.station,
+          isQuickBeer: item.isQuickBeer,
+          prepStatus: item.prepStatus,
+          orderedAt: item.orderedAt,
+          ...(item.stockDeducted ? { stockDeducted: true } : {}),
+        };
+        if (selection.removed.length > 0) updatedItem.removed = selection.removed;
+        if (selection.extras.length > 0) updatedItem.extras = selection.extras;
+        if (selection.selectedOptions && selection.selectedOptions.length > 0) {
+          updatedItem.selectedOptions = selection.selectedOptions;
         }
-      }
-      if (selection.note) updatedItem.note = selection.note;
-      return updatedItem;
-    });
+        if (selection.mixer) {
+          updatedItem.mixerLabel = selection.mixer.label;
+          if (selection.mixer.deductions.length > 0) {
+            updatedItem.mixerDeductions = selection.mixer.deductions;
+          }
+        }
+        if (selection.note) updatedItem.note = selection.note;
+        return updatedItem;
+      });
 
-    const updatedTab: OpenTab = { ...target, updatedAt: now, items: nextItems };
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab).catch(() => {
+      void mutateOpenTabItemsTx(tabId, applyModifierUpdate, now).catch(() => {
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
     } else {
+      const updatedTab: OpenTab = {
+        ...target,
+        updatedAt: now,
+        items: applyModifierUpdate(target.items),
+      };
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
@@ -654,35 +724,58 @@ export function useTabActions({
     const now = new Date().toISOString();
     const safeQty = Math.max(0, Math.floor(nextQty));
     const deltaQty = safeQty - prevItem.cantidad;
-    const nextItems =
-      safeQty === 0
-        ? target.items.filter((_, idx) => idx !== prevIdx)
-        : target.items.map((i, idx) => (idx === prevIdx ? { ...i, cantidad: safeQty } : i));
-    const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
+    if (deltaQty === 0) return;
+
+    const mutateQty = (items: TabItem[]) => {
+      const liveIdx = items.findIndex((i, idx) => matchesTabItemKey(i, idx, itemKey));
+      if (liveIdx < 0) return null;
+      return safeQty === 0
+        ? items.filter((_, idx) => idx !== liveIdx)
+        : items.map((i, idx) => (idx === liveIdx ? { ...i, cantidad: safeQty } : i));
+    };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updated).catch(() => {
-        showToast('No se pudo guardar la cuenta.', 'danger');
-      });
-      if (prevItem.stockDeducted && deltaQty !== 0) {
-        applyStockDeltas(
-          [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
-          deltaQty > 0 ? -1 : 1,
-        );
-      }
-      showToast(safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.', 'success', () => {
-        void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() }).catch(() => {
-          showToast('No se pudo guardar la cuenta.', 'danger');
+      void mutateOpenTabItemsTx(tabId, mutateQty, now)
+        .then((res) => {
+          if (!res.ok) return;
+          if (prevItem.stockDeducted && deltaQty !== 0) {
+            applyStockDeltas(
+              [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
+              deltaQty > 0 ? -1 : 1,
+            );
+          }
+          showToast(safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.', 'success', () => {
+            const restoreTime = new Date().toISOString();
+            void mutateOpenTabItemsTx(
+              tabId,
+              (cur) => {
+                const liveIdx = cur.findIndex((i, idx) => matchesTabItemKey(i, idx, itemKey));
+                if (liveIdx >= 0) {
+                  return cur.map((i, idx) =>
+                    idx === liveIdx ? { ...i, cantidad: prevItem.cantidad } : i,
+                  );
+                }
+                return [...cur, prevItem];
+              },
+              restoreTime,
+            ).catch(() => {
+              showToast('No se pudo restaurar el ítem.', 'danger');
+            });
+            if (prevItem.stockDeducted && deltaQty !== 0) {
+              applyStockDeltas(
+                [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
+                deltaQty > 0 ? 1 : -1,
+              );
+            }
+            showToast('Cambio deshecho.', 'neutral');
+          });
+        })
+        .catch(() => {
+          showToast('No se pudo actualizar la cuenta.', 'danger');
         });
-        if (prevItem.stockDeducted && deltaQty !== 0) {
-          applyStockDeltas(
-            [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
-            deltaQty > 0 ? 1 : -1,
-          );
-        }
-        showToast('Cambio deshecho.', 'neutral');
-      });
     } else {
+      const nextItems = mutateQty(target.items) ?? target.items;
+      const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
       const prevOpenTabs = localState.openTabs;
       setLocalState((prev) => ({
         ...prev,
@@ -838,20 +931,22 @@ export function useTabActions({
       toboRounds: [...(item.toboRounds ?? []), applied.round],
       prepStatus: applied.nextDelivered >= totalUnits ? 'delivered' : 'pending',
     };
-    const updatedTab: OpenTab = {
-      ...target,
-      updatedAt: now,
-      items: target.items.map((it, iIdx) => (iIdx === idx ? nextItem : it)),
-    };
+    const updateRoundItems = (items: TabItem[]) =>
+      items.map((it, iIdx) => (matchesTabItemKey(it, iIdx, lineKey) ? nextItem : it));
 
     if (useCloud) {
-      void upsertOpenTabDoc(updatedTab).catch(() => {
+      void mutateOpenTabItemsTx(tabId, updateRoundItems, now).catch(() => {
         showToast('No se pudo actualizar el tobo.', 'danger');
       });
       if (beerTx.length > 0) {
         void adjustProductsStockTx(beerTx).catch(() => undefined);
       }
     } else {
+      const updatedTab: OpenTab = {
+        ...target,
+        updatedAt: now,
+        items: updateRoundItems(target.items),
+      };
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
@@ -906,8 +1001,8 @@ export function useTabActions({
     setActiveNav('comanda');
   };
 
-  const handleCreateTabAndOpen = (name: string) => {
-    handleCreateTab(name);
+  const handleCreateTabAndOpen = (name: string, options?: { kind?: OrderKind }) => {
+    handleCreateTab(name, options);
     setActiveNav('comanda');
   };
 
@@ -1225,22 +1320,58 @@ export function useTabActions({
   };
 
   // --- Station Queues (Cocina & Barra) ---
+  const emitStationAlert = (params: {
+    station: 'cocina' | 'barra';
+    action: 'cancelled' | 'waste';
+    tabId: string;
+    tabName: string;
+    itemName: string;
+    quantity: number;
+    reason: string;
+    note?: string;
+    now: Date;
+  }) => {
+    const nowIso = params.now.toISOString();
+    const alert: StationAlert = {
+      id: generateId('salert'),
+      dayKey: getBusinessDayKey(params.now, settings.shiftCutoffHour),
+      station: params.station,
+      action: params.action,
+      tabId: params.tabId,
+      tabName: params.tabName,
+      itemName: params.itemName,
+      quantity: params.quantity,
+      reason: params.reason,
+      ...(params.note?.trim() ? { note: params.note.trim().slice(0, 300) } : {}),
+      byUid: actorUid,
+      byName: actorName,
+      createdAt: nowIso,
+    };
+    if (useCloud) {
+      void saveStationAlertDoc(alert).catch(() => undefined);
+    } else if (setLocalStationAlerts) {
+      setLocalStationAlerts((prev) => [alert, ...prev].slice(0, 60));
+    }
+  };
+
   const handleUpdateItemPrepStatus = (tabId: string, lineKey: string, nextStatus: PrepStatus) => {
     const target = openTabs.find((t) => t.id === tabId);
     if (!target) return;
     const now = new Date().toISOString();
-    const updated: OpenTab = {
-      ...target,
-      updatedAt: now,
-      items: target.items.map((item, idx) =>
+    const mutate = (items: TabItem[]) =>
+      items.map((item, idx) =>
         matchesTabItemKey(item, idx, lineKey) ? { ...item, prepStatus: nextStatus } : item,
-      ),
-    };
+      );
     if (useCloud) {
-      void updateOpenTabItemsDoc(tabId, updated.items, now).catch(() => {
+      void mutateOpenTabItemsTx(tabId, mutate, now).catch(() => {
         showToast('No se pudo actualizar el estado.', 'danger');
       });
     } else {
+      const updated: OpenTab = {
+        ...target,
+        updatedAt: now,
+        items: mutate(target.items),
+      };
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
@@ -1249,27 +1380,67 @@ export function useTabActions({
     }
   };
 
-  const handleCancelPendingItem = (tabId: string, lineKey: string) => {
+  const handleCancelPendingItem = (
+    tabId: string,
+    lineKey: string,
+    reason?: string,
+    note?: string,
+  ) => {
     const target = openTabs.find((t) => t.id === tabId);
     if (!target) return;
-    const now = new Date().toISOString();
-    const updated: OpenTab = {
-      ...target,
-      updatedAt: now,
-      items: target.items.filter((item, idx) => !matchesTabItemKey(item, idx, lineKey)),
+    const matchedIdx = target.items.findIndex((i, idx) => matchesTabItemKey(i, idx, lineKey));
+    if (matchedIdx < 0) return;
+    const matchedItem = target.items[matchedIdx];
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const station: 'cocina' | 'barra' = matchedItem.station === 'cocina' ? 'cocina' : 'barra';
+    const cleanReason = reason?.trim() || 'Cancelado antes de preparar';
+
+    const mutate = (items: TabItem[]) => {
+      const idx = items.findIndex((item, itemIdx) => matchesTabItemKey(item, itemIdx, lineKey));
+      if (idx < 0) return null;
+      return items.filter((_, itemIdx) => itemIdx !== idx);
     };
-    if (useCloud) {
-      void updateOpenTabItemsDoc(tabId, updated.items, now).catch(() => {
-        showToast('No se pudo cancelar el pedido.', 'danger');
+
+    const finishSideEffects = () => {
+      if (matchedItem.stockDeducted) {
+        applyStockDeltas([matchedItem], 1);
+      }
+      emitStationAlert({
+        station,
+        action: 'cancelled',
+        tabId: target.id,
+        tabName: target.nombre,
+        itemName: matchedItem.nombre,
+        quantity: matchedItem.cantidad,
+        reason: cleanReason,
+        note,
+        now: nowDate,
       });
+      showToast(
+        `Cancelado (${cleanReason}) · devuelto al stock y avisado a Caja.`,
+        'neutral',
+      );
+    };
+
+    if (useCloud) {
+      void mutateOpenTabItemsTx(tabId, mutate, now)
+        .then((res) => {
+          if (res.ok) finishSideEffects();
+        })
+        .catch(() => {
+          showToast('No se pudo cancelar el pedido.', 'danger');
+        });
     } else {
+      const nextItems = mutate(target.items) ?? target.items;
+      const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
         openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
       }));
+      finishSideEffects();
     }
-    showToast('Pedido cancelado antes de preparar.', 'neutral');
   };
 
   const handleReturnSentItemToStock = (tabId: string, lineKey: string, qtyToRemove = 1) => {
@@ -1279,42 +1450,77 @@ export function useTabActions({
     if (idx < 0) return;
     const item = target.items[idx];
     const removeQty = Math.min(item.cantidad, Math.max(1, Math.floor(qtyToRemove)));
-    const nextQty = item.cantidad - removeQty;
     const now = new Date().toISOString();
-    const nextItems =
-      nextQty <= 0
-        ? target.items.filter((_, itemIdx) => itemIdx !== idx)
-        : target.items.map((it, itemIdx) => (itemIdx === idx ? { ...it, cantidad: nextQty } : it));
-    const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
+
+    const mutate = (items: TabItem[]) => {
+      const liveIdx = items.findIndex((i, itemIdx) => matchesTabItemKey(i, itemIdx, lineKey));
+      if (liveIdx < 0) return null;
+      const liveItem = items[liveIdx];
+      const nextQty = liveItem.cantidad - removeQty;
+      return nextQty <= 0
+        ? items.filter((_, itemIdx) => itemIdx !== liveIdx)
+        : items.map((it, itemIdx) => (itemIdx === liveIdx ? { ...it, cantidad: nextQty } : it));
+    };
 
     if (useCloud) {
-      void upsertOpenTabDoc(updated).catch(() => {
-        showToast('No se pudo actualizar la cuenta.', 'danger');
-      });
+      void mutateOpenTabItemsTx(tabId, mutate, now)
+        .then((res) => {
+          if (!res.ok) return;
+          if (item.stockDeducted) {
+            applyStockDeltas([{ ...item, cantidad: removeQty }], 1);
+          }
+          showToast(`Devuelto al stock: ${removeQty}× ${item.nombre}.`, 'success');
+        })
+        .catch(() => {
+          showToast('No se pudo actualizar la cuenta.', 'danger');
+        });
     } else {
+      const nextItems = mutate(target.items) ?? target.items;
+      const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
         openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
       }));
+      if (item.stockDeducted) {
+        applyStockDeltas([{ ...item, cantidad: removeQty }], 1);
+      }
+      showToast(`Devuelto al stock: ${removeQty}× ${item.nombre}.`, 'success');
     }
-
-    if (item.stockDeducted) {
-      applyStockDeltas([{ ...item, cantidad: removeQty }], 1);
-    }
-    showToast(`Devuelto al stock: ${removeQty}× ${item.nombre}.`, 'success');
   };
 
-  const handleReportItemWaste = (tab: OpenTab, item: TabItem, lineKey: string) => {
+  const handleReportItemWaste = (
+    tab: OpenTab,
+    item: TabItem,
+    lineKey: string,
+    options?: {
+      reason?: string;
+      quantity?: number;
+      note?: string;
+      fromStation?: 'cocina' | 'barra';
+    },
+  ) => {
     const now = new Date();
     const nowIso = now.toISOString();
     const dayKey = getBusinessDayKey(now, settings.shiftCutoffHour);
+    const wasteQty = Math.min(item.cantidad, Math.max(1, Math.floor(options?.quantity ?? item.cantidad)));
+    const wasteItem: TabItem = { ...item, cantidad: wasteQty };
+    const cleanReason = options?.reason?.trim() || 'Devuelto / dañado';
+    const station: 'cocina' | 'barra' =
+      options?.fromStation ?? (item.station === 'cocina' ? 'cocina' : 'barra');
+    const summaryNote = [buildTabItemNoteSummary(item), options?.note?.trim()]
+      .filter(Boolean)
+      .join(' · ');
 
-    // 1. Remove item from open tab
-    const updatedTab: OpenTab = {
-      ...tab,
-      updatedAt: nowIso,
-      items: tab.items.filter((i, idx) => !matchesTabItemKey(i, idx, lineKey)),
+    // 1. Remove only the wasted quantity from open tab atomically
+    const mutate = (items: TabItem[]) => {
+      const liveIdx = items.findIndex((i, idx) => matchesTabItemKey(i, idx, lineKey));
+      if (liveIdx < 0) return null;
+      const liveItem = items[liveIdx];
+      const nextQty = liveItem.cantidad - wasteQty;
+      return nextQty <= 0
+        ? items.filter((_, idx) => idx !== liveIdx)
+        : items.map((it, idx) => (idx === liveIdx ? { ...it, cantidad: nextQty } : it));
     };
 
     // 2. Deduct stock ONLY if not already deducted when the round was sent
@@ -1323,43 +1529,70 @@ export function useTabActions({
     const log: WasteLog = {
       id: generateId('waste'),
       dayKey,
-      area: item.station === 'cocina' ? 'cocina' : 'barra',
+      area: station,
       source: 'cuenta',
       tabName: tab.nombre,
       itemName: item.nombre,
-      quantity: item.cantidad,
+      quantity: wasteQty,
       unit: 'uds',
-      reason: 'Devuelto / dañado',
-      note: buildTabItemNoteSummary(item),
-      valueUsd: round2(item.precioUsd * item.cantidad),
+      reason: cleanReason,
+      ...(summaryNote ? { note: summaryNote } : {}),
+      valueUsd: round2(item.precioUsd * wasteQty),
       reportedByUid: actorUid,
       reportedByName: actorName,
       createdAt: nowIso,
     };
 
-    if (useCloud) {
-      void updateOpenTabItemsDoc(tab.id, updatedTab.items, nowIso).catch(() => {
-        showToast('No se pudo quitar el producto de la cuenta.', 'danger');
-      });
-      void saveWasteLogDoc(log).catch(() => {
-        showToast('No se pudo registrar la merma.', 'danger');
-      });
-      if (shouldDeduct) {
-        applyStockDeltas([item], -1);
+    const finishSideEffects = () => {
+      if (useCloud) {
+        void saveWasteLogDoc(log).catch(() => {
+          showToast('No se pudo registrar la merma.', 'danger');
+        });
+      } else {
+        setLocalWasteLogs((prev) => [log, ...prev]);
       }
+      if (shouldDeduct) {
+        applyStockDeltas([wasteItem], -1);
+      }
+      if (options?.fromStation) {
+        emitStationAlert({
+          station: options.fromStation,
+          action: 'waste',
+          tabId: tab.id,
+          tabName: tab.nombre,
+          itemName: item.nombre,
+          quantity: wasteQty,
+          reason: cleanReason,
+          note: options.note,
+          now,
+        });
+      }
+      showToast(
+        options?.fromStation
+          ? `Merma registrada (${cleanReason}) y avisado a Caja.`
+          : `Merma registrada: ${wasteQty}× ${item.nombre}.`,
+        'warn',
+      );
+    };
+
+    if (useCloud) {
+      void mutateOpenTabItemsTx(tab.id, mutate, nowIso)
+        .then((res) => {
+          if (res.ok) finishSideEffects();
+        })
+        .catch(() => {
+          showToast('No se pudo quitar el producto de la cuenta.', 'danger');
+        });
     } else {
+      const nextItems = mutate(tab.items) ?? tab.items;
+      const updatedTab: OpenTab = { ...tab, updatedAt: nowIso, items: nextItems };
       setLocalState((prev) => ({
         ...prev,
         updatedAt: nowIso,
         openTabs: prev.openTabs.map((t) => (t.id === tab.id ? updatedTab : t)),
       }));
-      if (shouldDeduct) {
-        applyStockDeltas([item], -1);
-      }
-      setLocalWasteLogs((prev) => [log, ...prev]);
+      finishSideEffects();
     }
-
-    showToast(`Merma registrada: ${item.cantidad}× ${item.nombre}.`, 'warn');
   };
 
   return {

@@ -33,7 +33,9 @@ import type {
   Product,
   ProductOptionGroup,
   ShiftCashFund,
+  StationAlert,
   StockItem,
+  TabItem,
   UserPrivate,
   UserProfile,
   WasteLog,
@@ -698,6 +700,55 @@ export async function updateOpenTabItemsDoc(
     items: stripUndefined(items),
     updatedAt,
   });
+}
+
+/**
+ * Atomically mutates only `items` and `updatedAt` inside a Firestore transaction
+ * so Caja, Cocina, and Barra never overwrite each other or leave ghost items stuck.
+ */
+export async function mutateOpenTabItemsTx(
+  tabId: string,
+  mutator: (currentItems: TabItem[]) => TabItem[] | null,
+  updatedAt: string,
+): Promise<{ ok: boolean; items: TabItem[] }> {
+  const ref = doc(db, 'openTabs', tabId);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return { ok: false, items: [] };
+    const data = snap.data() as OpenTab;
+    const currentItems = Array.isArray(data.items) ? data.items : [];
+    const nextItems = mutator(currentItems);
+    if (nextItems === null) {
+      return { ok: false, items: currentItems };
+    }
+    tx.update(ref, {
+      items: stripUndefined(nextItems),
+      updatedAt,
+    });
+    return { ok: true, items: nextItems };
+  });
+}
+
+export async function saveStationAlertDoc(alert: StationAlert): Promise<void> {
+  await setDoc(doc(db, 'stationAlerts', alert.id), stripUndefined(alert));
+}
+
+export async function applyCatalogAndStockUpgradeBatch(
+  productsToUpsert: readonly Product[],
+  stockItemsToCreate: readonly StockItem[],
+): Promise<void> {
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const p of productsToUpsert) {
+    ops.push((batch) => batch.set(doc(db, 'products', p.id), stripUndefined(p)));
+  }
+  for (const s of stockItemsToCreate) {
+    ops.push((batch) => batch.set(doc(db, 'stockItems', s.id), stripUndefined(s)));
+  }
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + 400)) op(batch);
+    await batch.commit();
+  }
 }
 
 export async function deleteOpenTabDoc(tabId: string): Promise<void> {

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { BottomSheet } from '../components/BottomSheet';
 import { IconAlert, IconCheck } from '../components/Icons';
 import { ToboDeliverySheet } from '../components/ToboDeliverySheet';
 import { formatSelectedOptionsSummary } from '../data/options.ts';
@@ -23,11 +24,53 @@ interface StationQueueViewProps {
   alertsMuted: boolean;
   onToggleMute: () => void;
   onUpdateItemStatus: (tabId: string, lineKey: string, nextStatus: PrepStatus) => void;
-  onCancelPendingItem: (tabId: string, lineKey: string) => void;
-  onReportItemWaste: (tab: OpenTab, item: TabItem, lineKey: string) => void;
+  onCancelPendingItem: (tabId: string, lineKey: string, reason?: string, note?: string) => void;
+  onReportItemWaste: (
+    tab: OpenTab,
+    item: TabItem,
+    lineKey: string,
+    options?: {
+      reason?: string;
+      quantity?: number;
+      note?: string;
+      fromStation?: 'cocina' | 'barra';
+    },
+  ) => void;
   onDeliverPendingToboRound?: (toboId: string, beers: ToboRoundBeer[]) => void;
   onDeliverOpenToboRound?: (tabId: string, lineKey: string, beers: ToboRoundBeer[]) => void;
 }
+
+const KITCHEN_CANCEL_REASONS = [
+  'Sin ingrediente',
+  'Error de comanda',
+  'Cliente canceló',
+  'Demora de cocina',
+  'Otro',
+];
+
+const KITCHEN_WASTE_REASONS = [
+  'Quemado / dañado',
+  'Devuelto por cliente',
+  'Error de preparación',
+  'Se cayó / accidente',
+  'Otro',
+];
+
+const BAR_CANCEL_REASONS = [
+  'Sin ingrediente / licor',
+  'Error de comanda',
+  'Cliente canceló',
+  'Sin hielo / mezclador',
+  'Otro',
+];
+
+const BAR_WASTE_REASONS = [
+  'Botella partida',
+  'Congelada / mala',
+  'Devuelto por cliente',
+  'Error de preparación',
+  'Otro',
+];
 
 interface QueueTicket {
   tab: OpenTab;
@@ -62,6 +105,35 @@ export function StationQueueView({
     item: TabItem;
     lineKey: string;
   } | null>(null);
+  const [stationAction, setStationAction] = useState<{
+    mode: 'cancel' | 'waste';
+    station: 'cocina' | 'barra';
+    tab: OpenTab;
+    item: TabItem;
+    lineKey: string;
+  } | null>(null);
+  const [actionReason, setActionReason] = useState('');
+  const [actionNote, setActionNote] = useState('');
+
+  const openStationAction = (
+    mode: 'cancel' | 'waste',
+    station: 'cocina' | 'barra',
+    tab: OpenTab,
+    item: TabItem,
+    lineKey: string,
+  ) => {
+    const presets =
+      station === 'cocina'
+        ? mode === 'cancel'
+          ? KITCHEN_CANCEL_REASONS
+          : KITCHEN_WASTE_REASONS
+        : mode === 'cancel'
+          ? BAR_CANCEL_REASONS
+          : BAR_WASTE_REASONS;
+    setActionReason(presets[0]);
+    setActionNote('');
+    setStationAction({ mode, station, tab, item, lineKey });
+  };
 
   const activePendingTobos = useMemo(
     () => pendingTobos.filter((t) => t.status === 'pending' && t.deliveredUnits < t.totalUnits),
@@ -338,8 +410,8 @@ export function StationQueueView({
                         type="button"
                         className="btn btn-sm btn-ghost"
                         style={{ color: 'var(--danger-text)' }}
-                        onClick={() => onCancelPendingItem(tab.id, lineKey)}
-                        title="Cancelar antes de preparar (devuelve stock)"
+                        onClick={() => openStationAction('cancel', resolvedStation, tab, item, lineKey)}
+                        title="Cancelar antes de preparar (devuelve stock y avisa a Caja)"
                       >
                         Cancelar
                       </button>
@@ -360,7 +432,7 @@ export function StationQueueView({
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
-                        onClick={() => onReportItemWaste(tab, item, lineKey)}
+                        onClick={() => openStationAction('waste', resolvedStation, tab, item, lineKey)}
                       >
                         <IconAlert size={15} />
                         <span>Dañado</span>
@@ -381,7 +453,7 @@ export function StationQueueView({
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
-                        onClick={() => onReportItemWaste(tab, item, lineKey)}
+                        onClick={() => openStationAction('waste', resolvedStation, tab, item, lineKey)}
                       >
                         Devuelto
                       </button>
@@ -424,6 +496,114 @@ export function StationQueueView({
           }
         }}
       />
+
+      {/* Station Mandatory Reason Sheet (Cocina & Barra parity) */}
+      <BottomSheet
+        open={Boolean(stationAction)}
+        title={
+          stationAction
+            ? stationAction.mode === 'cancel'
+              ? `Cancelar en ${stationAction.station === 'cocina' ? 'Cocina' : 'Barra'}`
+              : `Merma / devuelto en ${stationAction.station === 'cocina' ? 'Cocina' : 'Barra'}`
+            : 'Motivo'
+        }
+        onClose={() => setStationAction(null)}
+        id="station-action-reason-sheet"
+      >
+        {stationAction && (
+          <form
+            className="form-stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!actionReason.trim()) return;
+              if (stationAction.mode === 'cancel') {
+                onCancelPendingItem(
+                  stationAction.tab.id,
+                  stationAction.lineKey,
+                  actionReason.trim(),
+                  actionNote.trim() || undefined,
+                );
+              } else {
+                onReportItemWaste(
+                  stationAction.tab,
+                  stationAction.item,
+                  stationAction.lineKey,
+                  {
+                    reason: actionReason.trim(),
+                    note: actionNote.trim() || undefined,
+                    fromStation: stationAction.station,
+                  },
+                );
+              }
+              setStationAction(null);
+            }}
+          >
+            <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+              <strong>{stationAction.tab.nombre}</strong>: {stationAction.item.cantidad}×{' '}
+              {stationAction.item.nombre}.{' '}
+              {stationAction.mode === 'cancel'
+                ? 'Se quita en ambos lados, devuelve stock y avisa a Caja.'
+                : 'Se quita de la cuenta, registra merma y avisa a Caja.'}
+            </p>
+
+            <div className="field-group">
+              <span className="field-label">Motivo obligatorio</span>
+              <div className="payment-wrap-chips">
+                {(stationAction.station === 'cocina'
+                  ? stationAction.mode === 'cancel'
+                    ? KITCHEN_CANCEL_REASONS
+                    : KITCHEN_WASTE_REASONS
+                  : stationAction.mode === 'cancel'
+                    ? BAR_CANCEL_REASONS
+                    : BAR_WASTE_REASONS
+                ).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`filter-chip ${actionReason === preset ? 'active-danger' : ''}`}
+                    onClick={() => setActionReason(preset)}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="station-action-note">
+                Detalle (opcional)
+              </label>
+              <input
+                id="station-action-note"
+                type="text"
+                className="field-input"
+                value={actionNote}
+                onChange={(e) => setActionNote(e.target.value)}
+                placeholder="Ej. Mesa pidió cambiarlo…"
+                maxLength={120}
+              />
+            </div>
+
+            <div className="form-row-2">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setStationAction(null)}
+              >
+                Volver
+              </button>
+              <button
+                type="submit"
+                id="btn-confirm-station-action"
+                className="btn btn-danger-solid"
+                disabled={!actionReason.trim()}
+              >
+                {stationAction.mode === 'cancel' ? 'Confirmar cancelación' : 'Registrar y avisar'}
+              </button>
+            </div>
+          </form>
+        )}
+      </BottomSheet>
     </div>
   );
 }

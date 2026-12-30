@@ -223,7 +223,7 @@ export interface TabItem {
   stockDeducted?: boolean;
 }
 
-export type OrderKind = 'mesa' | 'detallado';
+export type OrderKind = 'mesa' | 'detallado' | 'interno';
 
 export interface OpenTab {
   id: string;
@@ -358,6 +358,24 @@ export interface InternalConsumption {
 
 export type InboxArea = 'cocina' | 'barra' | 'salon' | 'caja' | 'empaques';
 export type InboxStatus = 'open' | 'seen' | 'done';
+
+export type StationAlertAction = 'cancelled' | 'waste';
+
+export interface StationAlert {
+  id: string;
+  dayKey: string;
+  station: 'cocina' | 'barra';
+  action: StationAlertAction;
+  tabId: string;
+  tabName: string;
+  itemName: string;
+  quantity: number;
+  reason: string;
+  note?: string;
+  byUid: string;
+  byName: string;
+  createdAt: string;
+}
 
 export interface BossInboxItem {
   id: string;

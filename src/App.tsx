@@ -18,6 +18,7 @@ import { ProductAvailabilitySheet } from './components/ProductAvailabilitySheet'
 import { QrMenuModal } from './components/QrMenuModal';
 import { applyToboDeliveryRound } from './data/options.ts';
 import { buildPublicMenuDocument } from './data/publicMenu.ts';
+import { buildV2CatalogAndStockUpgrade } from './data/starterStock.ts';
 import { loadState, saveState } from './data/storage.ts';
 import {
   adjustProductsStockTx,
@@ -44,6 +45,7 @@ import type {
   PendingToboRecord,
   RolePreviewMode,
   ShiftCashFund,
+  StationAlert,
   StockItem,
   ToboRoundBeer,
   UserProfile,
@@ -206,6 +208,7 @@ export default function App() {
   const [localPendingTobos, setLocalPendingTobos] = useState<PendingToboRecord[]>(() =>
     readLocalJson<PendingToboRecord[]>('comanda_local_pending_tobos_v1', []),
   );
+  const [localStationAlerts, setLocalStationAlerts] = useState<StationAlert[]>([]);
 
   const [selectedTabId, setSelectedTabId] = useState<string | null>(() => localState.activeTabId);
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
@@ -342,6 +345,12 @@ export default function App() {
   const wasteLogs = useCloud ? cloud.wasteLogs : localWasteLogs;
   const internalConsumption = useCloud ? cloud.internalConsumption : localInternalConsumption;
   const bossInbox = useCloud ? cloud.bossInbox : localBossInbox;
+  const stationAlerts = useCloud ? cloud.stationAlerts : localStationAlerts;
+
+  const hasPendingV2Upgrade = useMemo(
+    () => buildV2CatalogAndStockUpgrade(products, stockItems).hasPendingUpgrade,
+    [products, stockItems],
+  );
 
   const effectiveStateForAjustes: AppState = useMemo(
     () => ({
@@ -567,7 +576,13 @@ export default function App() {
       alertSnapshotRef.current = null;
       return;
     }
-    const nextSnap = buildAlertSnapshot(openTabs, products, stockItems, bossInbox);
+    const nextSnap = buildAlertSnapshot(
+      openTabs,
+      products,
+      stockItems,
+      bossInbox,
+      stationAlerts,
+    );
     if (alertSnapshotRef.current === null) {
       alertSnapshotRef.current = nextSnap;
       return;
@@ -579,7 +594,9 @@ export default function App() {
       products,
       stockItems,
       bossInbox,
+      stationAlerts,
       permissions,
+      actorUid,
       nowIso: new Date().toISOString(),
     });
     alertSnapshotRef.current = nextSnap;
@@ -595,13 +612,37 @@ export default function App() {
 
     for (const evt of events) {
       triggerLiveAlert(evt, { desktop });
-      if (desktop && (evt.kind === 'item_disabled' || evt.kind === 'low_stock')) {
-        showToast(`${evt.title}: ${evt.body}`, evt.kind === 'item_disabled' ? 'warn' : 'neutral');
+      if (
+        desktop &&
+        (evt.kind === 'item_disabled' ||
+          evt.kind === 'low_stock' ||
+          evt.kind === 'station_cancel' ||
+          evt.kind === 'station_waste')
+      ) {
+        showToast(
+          `${evt.title}: ${evt.body}`,
+          evt.kind === 'station_waste'
+            ? 'danger'
+            : evt.kind === 'item_disabled' || evt.kind === 'station_cancel'
+              ? 'warn'
+              : 'neutral',
+        );
       }
     }
 
     return () => window.clearTimeout(timerId);
-  }, [useCloud, cloud.ready, openTabs, products, stockItems, bossInbox, permissions, showToast]);
+  }, [
+    useCloud,
+    cloud.ready,
+    openTabs,
+    products,
+    stockItems,
+    bossInbox,
+    stationAlerts,
+    permissions,
+    actorUid,
+    showToast,
+  ]);
 
   const handleChangePrivacyAutoHideMinutes = (minutes: PrivacyAutoHideMinutes) => {
     setPrivacyAutoHideMinutes(minutes);
@@ -991,7 +1032,6 @@ export default function App() {
     handleSetConfirmedItemQty,
     handleAddToboToTab,
     handleDeliverToboRoundOnTab,
-    handleReturnSentItemToStock,
     handleSplitTabItems,
     handleUpdateItemPrepStatus,
     handleCancelPendingItem,
@@ -1010,6 +1050,7 @@ export default function App() {
     setLocalState,
     setLocalStockItems,
     setLocalWasteLogs,
+    setLocalStationAlerts,
     setSelectedTabId,
     setActiveNav,
     showToast,
@@ -1019,6 +1060,7 @@ export default function App() {
     handleFetchReceipt,
     handleCloseTabPaid,
     handleCloseTabAsDebt,
+    handleCloseTabAsInternalCourtesy,
     handlePartialPayTab,
     handleQuickDetailedSale,
     handleToggleJuridicoCheck,
@@ -1061,6 +1103,7 @@ export default function App() {
     handleLogInternalConsumption,
     handleSendBossRequest,
     handleUpdateBossInboxStatus,
+    handleSyncV2CatalogAndStarterStock,
   } = useInventoryActions({
     useCloud,
     actorUid,
@@ -1531,13 +1574,14 @@ export default function App() {
               onRepeatLastRound={handleRepeatLastRound}
               onCommitDraftRound={handleCommitDraftRound}
               onSetConfirmedItemQty={handleSetConfirmedItemQty}
-              onReturnSentItemToStock={handleReturnSentItemToStock}
               onReportItemWaste={handleReportItemWaste}
               onAddToboToTab={handleAddToboToTab}
               onDeliverToboRoundOnTab={handleDeliverToboRoundOnTab}
               onSplitTabItems={handleSplitTabItems}
               onCloseTabPaid={handleCloseTabPaid}
               onCloseTabAsDebt={handleCloseTabAsDebt}
+              allowInternalCourtesy={permissions.canCajaFull || permissions.isAdmin}
+              onCloseTabAsInternalCourtesy={handleCloseTabAsInternalCourtesy}
               onPartialPayTab={handlePartialPayTab}
             />
           )}
@@ -1566,6 +1610,10 @@ export default function App() {
               products={products}
               stockItems={stockItems}
               bcvRate={settings.bcvRate}
+              hasPendingV2Upgrade={hasPendingV2Upgrade}
+              onSyncV2Catalog={
+                permissions.isAdmin ? handleSyncV2CatalogAndStarterStock : undefined
+              }
               onAddProduct={handleAddProduct}
               onUpdateProduct={handleUpdateProduct}
               onUpdateProductOptions={handleUpdateProductOptionGroups}
@@ -1648,6 +1696,10 @@ export default function App() {
               privacyAutoHideMinutes={privacyAutoHideMinutes}
               onChangePrivacyAutoHideMinutes={handleChangePrivacyAutoHideMinutes}
               onOpenQrMenu={() => setQrMenuOpen(true)}
+              onSyncV2Catalog={
+                permissions.isAdmin ? handleSyncV2CatalogAndStarterStock : undefined
+              }
+              hasPendingV2Upgrade={hasPendingV2Upgrade}
             />
           )}
         </Suspense>

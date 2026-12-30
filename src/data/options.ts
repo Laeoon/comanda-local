@@ -25,8 +25,8 @@ const BREAD_GROUP: ProductOptionGroup = {
   requiredCount: 1,
   allowRepeat: false,
   choices: [
-    { id: 'pan_brioche', label: 'Brioche' },
-    { id: 'pan_batata', label: 'Batata' },
+    { id: 'pan_brioche', label: 'Brioche', stockId: 'stk_cocina_pan_brioche', qtyPerUnit: 1 },
+    { id: 'pan_batata', label: 'Batata', stockId: 'stk_cocina_pan_batata', qtyPerUnit: 1 },
   ],
 };
 
@@ -50,10 +50,20 @@ export function getDefaultOptionGroupsForProductId(
           requiredCount: 1,
           allowRepeat: false,
           choices: [
-            { id: 'prot_carne', label: 'Carne' },
-            { id: 'prot_pollo_plancha', label: 'Pollo a la plancha' },
-            { id: 'prot_pollo_frito', label: 'Pollo frito' },
-            { id: 'prot_chuleta', label: 'Chuleta' },
+            { id: 'prot_carne', label: 'Carne', stockId: 'stk_cocina_carne', qtyPerUnit: 1 },
+            {
+              id: 'prot_pollo_plancha',
+              label: 'Pollo a la plancha',
+              stockId: 'stk_cocina_pollo_plancha',
+              qtyPerUnit: 1,
+            },
+            {
+              id: 'prot_pollo_frito',
+              label: 'Pollo crispy',
+              stockId: 'stk_cocina_pollo_crispy',
+              qtyPerUnit: 1,
+            },
+            { id: 'prot_chuleta', label: 'Chuleta', stockId: 'stk_cocina_chuleta', qtyPerUnit: 1 },
           ],
         },
       ];
@@ -66,9 +76,19 @@ export function getDefaultOptionGroupsForProductId(
           requiredCount: 1,
           allowRepeat: false,
           choices: [
-            { id: 'prot_carne', label: 'Carne' },
-            { id: 'prot_pollo_plancha', label: 'Pollo a la plancha' },
-            { id: 'prot_pollo_frito', label: 'Pollo frito' },
+            { id: 'prot_carne', label: 'Carne', stockId: 'stk_cocina_carne', qtyPerUnit: 1 },
+            {
+              id: 'prot_pollo_plancha',
+              label: 'Pollo a la plancha',
+              stockId: 'stk_cocina_pollo_plancha',
+              qtyPerUnit: 1,
+            },
+            {
+              id: 'prot_pollo_frito',
+              label: 'Pollo crispy',
+              stockId: 'stk_cocina_pollo_crispy',
+              qtyPerUnit: 1,
+            },
           ],
         },
       ];
@@ -81,9 +101,19 @@ export function getDefaultOptionGroupsForProductId(
           requiredCount: 2,
           allowRepeat: true,
           choices: [
-            { id: 'prot_carne', label: 'Carne' },
-            { id: 'prot_pollo_plancha', label: 'Pollo a la plancha' },
-            { id: 'prot_pollo_frito', label: 'Pollo frito' },
+            { id: 'prot_carne', label: 'Carne', stockId: 'stk_cocina_carne', qtyPerUnit: 1 },
+            {
+              id: 'prot_pollo_plancha',
+              label: 'Pollo a la plancha',
+              stockId: 'stk_cocina_pollo_plancha',
+              qtyPerUnit: 1,
+            },
+            {
+              id: 'prot_pollo_frito',
+              label: 'Pollo crispy',
+              stockId: 'stk_cocina_pollo_crispy',
+              qtyPerUnit: 1,
+            },
           ],
         },
       ];
@@ -96,8 +126,18 @@ export function getDefaultOptionGroupsForProductId(
           requiredCount: 1,
           allowRepeat: false,
           choices: [
-            { id: 'prot_pollo_plancha', label: 'Pollo a la plancha' },
-            { id: 'prot_pollo_frito', label: 'Pollo frito' },
+            {
+              id: 'prot_pollo_plancha',
+              label: 'Pollo a la plancha',
+              stockId: 'stk_cocina_pollo_plancha',
+              qtyPerUnit: 1,
+            },
+            {
+              id: 'prot_pollo_frito',
+              label: 'Pollo crispy',
+              stockId: 'stk_cocina_pollo_crispy',
+              qtyPerUnit: 1,
+            },
           ],
         },
       ];
@@ -110,9 +150,19 @@ export function getDefaultOptionGroupsForProductId(
           requiredCount: 3,
           allowRepeat: true,
           choices: [
-            { id: 'prot_carne', label: 'Carne' },
-            { id: 'prot_pollo_plancha', label: 'Pollo a la plancha' },
-            { id: 'prot_pollo_frito', label: 'Pollo frito' },
+            { id: 'prot_carne', label: 'Carne', stockId: 'stk_cocina_carne', qtyPerUnit: 1 },
+            {
+              id: 'prot_pollo_plancha',
+              label: 'Pollo a la plancha',
+              stockId: 'stk_cocina_pollo_plancha',
+              qtyPerUnit: 1,
+            },
+            {
+              id: 'prot_pollo_frito',
+              label: 'Pollo crispy',
+              stockId: 'stk_cocina_pollo_crispy',
+              qtyPerUnit: 1,
+            },
           ],
         },
       ];
@@ -124,10 +174,25 @@ export function getDefaultOptionGroupsForProductId(
           requiredCount: 6,
           allowRepeat: true,
           choices: [
-            { id: 'teq_queso', label: 'Queso' },
-            { id: 'teq_pepperoni', label: 'Pepperoni' },
-            { id: 'teq_chistorra', label: 'Chistorra' },
-            { id: 'teq_tocineta', label: 'Tocineta' },
+            { id: 'teq_queso', label: 'Queso', stockId: 'stk_cocina_teq_queso', qtyPerUnit: 1 },
+            {
+              id: 'teq_pepperoni',
+              label: 'Pepperoni',
+              stockId: 'stk_cocina_teq_pepperoni',
+              qtyPerUnit: 1,
+            },
+            {
+              id: 'teq_chistorra',
+              label: 'Chistorra',
+              stockId: 'stk_cocina_teq_chistorra',
+              qtyPerUnit: 1,
+            },
+            {
+              id: 'teq_tocineta',
+              label: 'Tocineta',
+              stockId: 'stk_cocina_teq_tocineta',
+              qtyPerUnit: 1,
+            },
           ],
         },
       ];

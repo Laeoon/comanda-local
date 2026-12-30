@@ -3,6 +3,7 @@ import { BottomSheet } from '../../components/BottomSheet';
 import { IconAlert } from '../../components/Icons';
 import { PaymentCollector, type PendingReceiptUpload } from '../../components/PaymentCollector';
 import type {
+  InternalConsumptionCategory,
   OpenTab,
   PaymentAllocation,
   PaymentChannelConfig,
@@ -34,6 +35,12 @@ interface ComandaCheckoutSheetProps {
     receiptUploads?: PendingReceiptUpload[],
   ) => Promise<boolean> | boolean | void;
   onCloseTabAsDebt: (tabId: string, debtNote: string) => Promise<boolean> | boolean | void;
+  allowInternalCourtesy?: boolean;
+  onCloseTabAsInternalCourtesy?: (
+    tabId: string,
+    category: InternalConsumptionCategory,
+    note: string,
+  ) => Promise<boolean> | boolean | void;
   onPartialPayTab?: (
     tabId: string,
     moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
@@ -61,6 +68,8 @@ interface ComandaCheckoutBodyProps {
   onDiscardDraft: (tabId: string) => void;
   onCloseTabPaid: ComandaCheckoutSheetProps['onCloseTabPaid'];
   onCloseTabAsDebt: ComandaCheckoutSheetProps['onCloseTabAsDebt'];
+  allowInternalCourtesy?: boolean;
+  onCloseTabAsInternalCourtesy?: ComandaCheckoutSheetProps['onCloseTabAsInternalCourtesy'];
   onPartialPayTab?: ComandaCheckoutSheetProps['onPartialPayTab'];
 }
 
@@ -79,6 +88,8 @@ function ComandaCheckoutBody({
   onDiscardDraft,
   onCloseTabPaid,
   onCloseTabAsDebt,
+  allowInternalCourtesy = false,
+  onCloseTabAsInternalCourtesy,
   onPartialPayTab,
 }: ComandaCheckoutBodyProps) {
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -348,6 +359,8 @@ function ComandaCheckoutBody({
             totalBs={tabTotalBs}
             bcvRate={bcvRate}
             allowDebt
+            allowInternalCourtesy={allowInternalCourtesy && Boolean(onCloseTabAsInternalCourtesy)}
+            defaultMode={activeTab.kind === 'interno' ? 'courtesy' : 'single'}
             busy={checkoutBusy}
             confirmPaidLabel="Confirmar cobro"
             onConfirmPaid={async (payments, tipUsd, tipBs, tipChannelId, receiptUploads) => {
@@ -381,6 +394,26 @@ function ComandaCheckoutBody({
                 setCheckoutBusy(false);
               }
             }}
+            onConfirmInternalCourtesy={
+              onCloseTabAsInternalCourtesy
+                ? async (category, note) => {
+                    if (checkoutBusy) return;
+                    setCheckoutBusy(true);
+                    try {
+                      const ok = await onCloseTabAsInternalCourtesy(
+                        activeTab.id,
+                        category,
+                        note,
+                      );
+                      if (ok !== false) {
+                        onClose();
+                      }
+                    } finally {
+                      setCheckoutBusy(false);
+                    }
+                  }
+                : undefined
+            }
           />
         </>
       )}
@@ -404,6 +437,8 @@ export function ComandaCheckoutSheet({
   onDiscardDraft,
   onCloseTabPaid,
   onCloseTabAsDebt,
+  allowInternalCourtesy = false,
+  onCloseTabAsInternalCourtesy,
   onPartialPayTab,
 }: ComandaCheckoutSheetProps) {
   return (
@@ -430,6 +465,8 @@ export function ComandaCheckoutSheet({
           onDiscardDraft={onDiscardDraft}
           onCloseTabPaid={onCloseTabPaid}
           onCloseTabAsDebt={onCloseTabAsDebt}
+          allowInternalCourtesy={allowInternalCourtesy}
+          onCloseTabAsInternalCourtesy={onCloseTabAsInternalCourtesy}
           onPartialPayTab={onPartialPayTab}
         />
       )}

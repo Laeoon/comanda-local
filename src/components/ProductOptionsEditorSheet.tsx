@@ -253,7 +253,25 @@ function ProductOptionsEditorBody({
                   type="text"
                   inputMode="decimal"
                   className="field-input tabular"
-                  style={{ gridColumn: '1 / 3', fontSize: '0.78rem', minHeight: 34 }}
+                  style={{ fontSize: '0.78rem', minHeight: 34 }}
+                  value={c.qtyPerUnit !== undefined ? String(c.qtyPerUnit) : '1'}
+                  onChange={(e) => {
+                    const parsed = parseDecimalInput(e.target.value);
+                    updateChoice(gIdx, cIdx, {
+                      qtyPerUnit:
+                        e.target.value.trim() !== '' && Number.isFinite(parsed) && parsed > 0
+                          ? round2(parsed)
+                          : 1,
+                    });
+                  }}
+                  placeholder="Desc. (1)"
+                  aria-label="Cantidad de insumo descontada por opción"
+                />
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="field-input tabular"
+                  style={{ fontSize: '0.78rem', minHeight: 34 }}
                   value={c.priceDeltaUsd !== undefined ? String(c.priceDeltaUsd) : ''}
                   onChange={(e) => {
                     const parsed = parseDecimalInput(e.target.value);
@@ -264,7 +282,7 @@ function ProductOptionsEditorBody({
                           : undefined,
                     });
                   }}
-                  placeholder="Recargo opcional $ (ej. 0 o 0.50)"
+                  placeholder="Recargo $ (0)"
                 />
               </div>
             ))}

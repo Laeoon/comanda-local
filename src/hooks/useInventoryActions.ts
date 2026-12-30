@@ -1,6 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react';
 import {
+  adjustProductsStockTx,
   adjustProductStockTx,
+  adjustStockItemsTx,
+  applyCatalogAndStockUpgradeBatch,
   deleteProductDoc,
   deleteStockItemDoc,
   saveBossInboxItemDoc,
@@ -15,6 +18,7 @@ import {
   upsertProductDoc,
   upsertStockItemDoc,
 } from '../firebase/db.ts';
+import { buildV2CatalogAndStockUpgrade } from '../data/starterStock.ts';
 import type {
   AppState,
   BossInboxItem,
@@ -308,16 +312,38 @@ export function useInventoryActions({
       const prod = products.find((p) => p.id === payload.productId);
       if (prod) {
         valueUsd = round2(prod.precioUsd * payload.quantity);
-        handleAdjustStock(prod.id, -payload.quantity);
+        if (useCloud) {
+          void adjustProductsStockTx([
+            { productId: prod.id, delta: -payload.quantity },
+          ]).catch(() => {
+            showToast('No se pudo descontar el stock del producto.', 'danger');
+          });
+        } else {
+          handleAdjustStock(prod.id, -payload.quantity);
+        }
       }
     } else if (payload.stockItemId) {
       const st = stockItems.find((s) => s.id === payload.stockItemId);
       if (st) {
-        handleSaveStockItem({
-          ...st,
-          stock: Math.max(0, st.stock - payload.quantity),
-          updatedAt: nowIso,
-        });
+        if (useCloud) {
+          void adjustStockItemsTx([
+            { stockItemId: st.id, delta: -payload.quantity },
+          ]).catch(() => {
+            showToast('No se pudo descontar el insumo.', 'danger');
+          });
+        } else {
+          setLocalStockItems((prev) =>
+            prev.map((item) =>
+              item.id === st.id
+                ? {
+                    ...item,
+                    stock: Math.max(0, round2(item.stock - payload.quantity)),
+                    updatedAt: nowIso,
+                  }
+                : item,
+            ),
+          );
+        }
       }
     }
 
@@ -364,16 +390,38 @@ export function useInventoryActions({
       const prod = products.find((p) => p.id === payload.productId);
       if (prod) {
         valueUsd = round2(prod.precioUsd * payload.quantity);
-        handleAdjustStock(prod.id, -payload.quantity);
+        if (useCloud) {
+          void adjustProductsStockTx([
+            { productId: prod.id, delta: -payload.quantity },
+          ]).catch(() => {
+            showToast('No se pudo descontar el stock del producto.', 'danger');
+          });
+        } else {
+          handleAdjustStock(prod.id, -payload.quantity);
+        }
       }
     } else if (payload.stockItemId) {
       const st = stockItems.find((s) => s.id === payload.stockItemId);
       if (st) {
-        handleSaveStockItem({
-          ...st,
-          stock: Math.max(0, st.stock - payload.quantity),
-          updatedAt: nowIso,
-        });
+        if (useCloud) {
+          void adjustStockItemsTx([
+            { stockItemId: st.id, delta: -payload.quantity },
+          ]).catch(() => {
+            showToast('No se pudo descontar el insumo.', 'danger');
+          });
+        } else {
+          setLocalStockItems((prev) =>
+            prev.map((item) =>
+              item.id === st.id
+                ? {
+                    ...item,
+                    stock: Math.max(0, round2(item.stock - payload.quantity)),
+                    updatedAt: nowIso,
+                  }
+                : item,
+            ),
+          );
+        }
       }
     }
 
@@ -465,6 +513,42 @@ export function useInventoryActions({
     }
   };
 
+  const handleSyncV2CatalogAndStarterStock = () => {
+    const nowIso = new Date().toISOString();
+    const upgrade = buildV2CatalogAndStockUpgrade(products, stockItems, nowIso);
+    if (!upgrade.hasPendingUpgrade) {
+      showToast('Tobos e insumos base ya están al día.', 'success');
+      return;
+    }
+
+    const doneMsg = `Actualizado: ${upgrade.summary.toboCreatedOrUpdated} tobos, ${upgrade.summary.optionGroupsUpdated} platos con opciones y ${upgrade.summary.stockItemsCreated} insumos base.`;
+
+    if (useCloud) {
+      void applyCatalogAndStockUpgradeBatch(
+        upgrade.productsToUpsert,
+        upgrade.stockItemsToCreate,
+      )
+        .then(() => showToast(doneMsg, 'success'))
+        .catch(() => showToast('No se pudo actualizar el catálogo e insumos.', 'danger'));
+    } else {
+      const upsertMap = new Map(upgrade.productsToUpsert.map((p) => [p.id, p]));
+      const existingIds = new Set(products.map((p) => p.id));
+      const brandNewProducts = upgrade.productsToUpsert.filter((p) => !existingIds.has(p.id));
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        products: [
+          ...prev.products.map((p) => upsertMap.get(p.id) ?? p),
+          ...brandNewProducts,
+        ],
+      }));
+      if (upgrade.stockItemsToCreate.length > 0) {
+        setLocalStockItems((prev) => [...prev, ...upgrade.stockItemsToCreate]);
+      }
+      showToast(doneMsg, 'success');
+    }
+  };
+
   return {
     handleAddProduct,
     handleUpdateProduct,
@@ -480,5 +564,6 @@ export function useInventoryActions({
     handleLogInternalConsumption,
     handleSendBossRequest,
     handleUpdateBossInboxStatus,
+    handleSyncV2CatalogAndStarterStock,
   };
 }

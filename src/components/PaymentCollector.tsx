@@ -8,6 +8,7 @@ import {
   type SplitTenderInputLine,
 } from '../data/accounting.ts';
 import type {
+  InternalConsumptionCategory,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
@@ -24,7 +25,7 @@ import {
 import { compressReceiptImage } from '../utils/imageCompress.ts';
 import { IconCheck, IconClose, IconPlus } from './Icons';
 
-export type CollectorMode = 'single' | 'mixed' | 'debt';
+export type CollectorMode = 'single' | 'mixed' | 'debt' | 'courtesy';
 
 export interface PendingReceiptUpload {
   channelId: PaymentChannelId;
@@ -52,6 +53,8 @@ interface PaymentCollectorProps {
   totalBs: number;
   bcvRate: number;
   allowDebt?: boolean;
+  allowInternalCourtesy?: boolean;
+  defaultMode?: CollectorMode;
   busy?: boolean;
   confirmPaidLabel: string;
   onConfirmPaid: (
@@ -62,6 +65,7 @@ interface PaymentCollectorProps {
     receiptUploads?: PendingReceiptUpload[],
   ) => void;
   onConfirmDebt?: (debtNote: string) => void;
+  onConfirmInternalCourtesy?: (category: InternalConsumptionCategory, note: string) => void;
 }
 
 const MAX_TENDER_ROWS = 8;
@@ -72,10 +76,13 @@ export function PaymentCollector({
   totalBs,
   bcvRate,
   allowDebt = false,
+  allowInternalCourtesy = false,
+  defaultMode = 'single',
   busy = false,
   confirmPaidLabel,
   onConfirmPaid,
   onConfirmDebt,
+  onConfirmInternalCourtesy,
 }: PaymentCollectorProps) {
   const activeChannels = useMemo(() => {
     const enabled = channels.filter((c) => c.enabled);
@@ -91,7 +98,16 @@ export function PaymentCollector({
     defaultSplitFirstId;
 
   const nextTenderSeqRef = useRef(3);
-  const [mode, setMode] = useState<CollectorMode>('single');
+  const resolvedDefaultMode: CollectorMode =
+    defaultMode === 'courtesy' && !allowInternalCourtesy
+      ? 'single'
+      : defaultMode === 'debt' && !allowDebt
+        ? 'single'
+        : defaultMode;
+  const [mode, setMode] = useState<CollectorMode>(resolvedDefaultMode);
+  const [courtesyCategory, setCourtesyCategory] =
+    useState<InternalConsumptionCategory>('jefe');
+  const [courtesyNote, setCourtesyNote] = useState('');
   const [singleChannelId, setSingleChannelId] = useState<PaymentChannelId>(defaultPrimaryId);
 
   // Dynamic multi-tender lines: starts at 0 with Pago Móvil Banesco on top & Punto Bancamiga below
@@ -420,7 +436,18 @@ export function PaymentCollector({
     <div className="form-stack">
       {/* Mode selector */}
       <div
-        className={`segmented ${allowDebt ? 'cols-3' : ''}`}
+        className={`segmented ${
+          allowDebt && allowInternalCourtesy
+            ? 'cols-4'
+            : allowDebt || allowInternalCourtesy
+              ? 'cols-3'
+              : ''
+        }`}
+        style={
+          allowDebt && allowInternalCourtesy
+            ? { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }
+            : undefined
+        }
         role="tablist"
         aria-label="Forma de pago"
       >
@@ -454,6 +481,18 @@ export function PaymentCollector({
             onClick={() => setMode('debt')}
           >
             Deuda
+          </button>
+        )}
+        {allowInternalCourtesy && (
+          <button
+            type="button"
+            role="tab"
+            id="collector-mode-courtesy"
+            aria-selected={mode === 'courtesy'}
+            className={`segmented-btn ${mode === 'courtesy' ? 'active' : ''}`}
+            onClick={() => setMode('courtesy')}
+          >
+            Interno
           </button>
         )}
       </div>
@@ -926,8 +965,54 @@ export function PaymentCollector({
         </div>
       )}
 
+      {/* Internal Consumption / Courtesy Mode */}
+      {mode === 'courtesy' && allowInternalCourtesy && (
+        <div className="form-stack" style={{ gap: 10 }}>
+          <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+            Pasa directo a <strong>Anuladas / Interno</strong> en Caja sin afectar el Fondo Caja ni
+            los ingresos. El stock se descuenta normalmente.
+          </p>
+          <div className="field-group">
+            <span className="field-label">Tipo</span>
+            <div className="segmented cols-3">
+              {(
+                [
+                  ['jefe', 'Jefe'],
+                  ['cortesia', 'Cortesía'],
+                  ['personal', 'Personal'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  id={`courtesy-cat-${key}`}
+                  className={`segmented-btn ${courtesyCategory === key ? 'active' : ''}`}
+                  onClick={() => setCourtesyCategory(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="field-group">
+            <label className="field-label" htmlFor="courtesy-note-input">
+              Nota (opcional)
+            </label>
+            <input
+              id="courtesy-note-input"
+              type="text"
+              className="field-input"
+              value={courtesyNote}
+              onChange={(e) => setCourtesyNote(e.target.value)}
+              placeholder="Ej. Amigo del jefe, cumpleaños…"
+              maxLength={120}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Optional Tip (Propinas) */}
-      {mode !== 'debt' && (
+      {mode !== 'debt' && mode !== 'courtesy' && (
         <div className="card-elevated form-stack" style={{ gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <label className="field-label" htmlFor="checkout-tip-input">
@@ -981,7 +1066,18 @@ export function PaymentCollector({
 
       {/* Sticky Confirm CTA — always reachable without clipping */}
       <div className="collector-sticky-cta">
-        {mode === 'debt' && allowDebt ? (
+        {mode === 'courtesy' && allowInternalCourtesy ? (
+          <button
+            type="button"
+            id="btn-confirm-courtesy"
+            className="btn btn-lg btn-primary btn-block"
+            disabled={busy}
+            onClick={() => onConfirmInternalCourtesy?.(courtesyCategory, courtesyNote.trim())}
+          >
+            <IconCheck size={20} />
+            <span>{busy ? 'Guardando…' : 'Registrar consumo interno / cortesía'}</span>
+          </button>
+        ) : mode === 'debt' && allowDebt ? (
           <button
             type="button"
             id="btn-confirm-debt"

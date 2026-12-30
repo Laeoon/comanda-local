@@ -55,8 +55,7 @@ interface ComandaTicketColumnProps {
   onDiscardDraft: (tabId: string) => void;
   onRepeatLastRound: (tabId: string) => void;
   onCommitDraftRound: (tabId: string) => void;
-  onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
-  onRequestRemoveSentLine?: (tab: OpenTab, item: TabItem, lineKey: string) => void;
+  onSetConfirmedItemQty: (tabId: string, lineKey: string, nextQty: number) => void;
   onOpenToboDelivery?: (tabId: string, item: TabItem, lineKey: string) => void;
 }
 
@@ -89,7 +88,6 @@ export function ComandaTicketColumn({
   onRepeatLastRound,
   onCommitDraftRound,
   onSetConfirmedItemQty,
-  onRequestRemoveSentLine,
   onOpenToboDelivery,
 }: ComandaTicketColumnProps) {
   const [draftTrayExpanded, setDraftTrayExpanded] = useState(true);
@@ -171,6 +169,9 @@ export function ComandaTicketColumn({
           <div className="active-tab-bar">
             <div className="active-tab-title-wrap">
               <h2 className="active-tab-title">{activeTab.nombre}</h2>
+              {activeTab.kind === 'interno' && (
+                <span className="status-pill debt">Cortesía / Interno</span>
+              )}
               <span className="status-pill neutral tabular">
                 {confirmedLines.reduce((sum, l) => sum + l.cantidad, 0)} uds
               </span>
@@ -544,7 +545,7 @@ export function ComandaTicketColumn({
                       : '',
                     line.note ? line.note : '',
                   ].filter(Boolean);
-                  const targetKey = line.lineId ?? line.productId;
+                  const targetKey = line.lineKey;
                   return (
                     <div
                       key={line.lineKey}
@@ -617,20 +618,13 @@ export function ComandaTicketColumn({
                                 type="button"
                                 id={`qty-minus-${line.lineKey}`}
                                 className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
-                                onClick={() => {
-                                  if (
-                                    onRequestRemoveSentLine &&
-                                    (line.stockDeducted || line.prepStatus)
-                                  ) {
-                                    onRequestRemoveSentLine(activeTab, line, targetKey);
-                                  } else {
-                                    onSetConfirmedItemQty(
-                                      activeTab.id,
-                                      targetKey,
-                                      Math.max(0, line.cantidad - 1),
-                                    );
-                                  }
-                                }}
+                                onClick={() =>
+                                  onSetConfirmedItemQty(
+                                    activeTab.id,
+                                    targetKey,
+                                    Math.max(0, line.cantidad - 1),
+                                  )
+                                }
                                 aria-label={`Restar 1 ${line.nombre} de la cuenta`}
                               >
                                 −

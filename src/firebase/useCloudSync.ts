@@ -10,6 +10,7 @@ import type {
   PendingToboRecord,
   Product,
   ShiftCashFund,
+  StationAlert,
   StockItem,
   UserProfile,
   WasteLog,
@@ -42,6 +43,7 @@ export interface CloudDataBundle {
   wasteLogs: WasteLog[];
   internalConsumption: InternalConsumption[];
   bossInbox: BossInboxItem[];
+  stationAlerts: StationAlert[];
   teamUsers: UserProfile[];
   teamEmailsByUid: Record<string, string>;
   ready: boolean;
@@ -60,6 +62,7 @@ const EMPTY_CLOUD_BUNDLE: CloudDataBundle = {
   wasteLogs: [],
   internalConsumption: [],
   bossInbox: [],
+  stationAlerts: [],
   teamUsers: [],
   teamEmailsByUid: {},
   ready: false,
@@ -264,6 +267,17 @@ export function useCloudSync() {
           setCloud((prev) => ({ ...prev, internalConsumption }));
         },
         onSnapErr('internalConsumption'),
+      ),
+    );
+    unsubs.push(
+      subscribeCollectionOrdered<StationAlert>(
+        'stationAlerts',
+        'createdAt',
+        60,
+        (stationAlerts) => {
+          setCloud((prev) => ({ ...prev, stationAlerts }));
+        },
+        onSnapErr('stationAlerts'),
       ),
     );
     if (isBossOrAdmin) {

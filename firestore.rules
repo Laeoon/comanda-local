@@ -602,7 +602,7 @@ service cloud.firestore {
         ])
         && isNonEmptyString(data.id, 80)
         && isNonEmptyString(data.nombre, 100)
-        && (!('kind' in data) || data.kind == 'mesa' || data.kind == 'detallado')
+        && (!('kind' in data) || data.kind == 'mesa' || data.kind == 'detallado' || data.kind == 'interno')
         && (!('serviceType' in data) || data.serviceType == 'local' || data.serviceType == 'llevar' || data.serviceType == 'delivery')
         && isOptionalNumberRange(data, 'deliveryFeeUsd', 0, 1000)
         && isOptionalString(data, 'deliveryAddress', 200)
@@ -643,7 +643,7 @@ service cloud.firestore {
       let items = d.items;
       return isNonEmptyString(d.id, 80)
         && isNonEmptyString(d.nombre, 100)
-        && d.get('kind', 'mesa') in ['mesa', 'detallado']
+        && d.get('kind', 'mesa') in ['mesa', 'detallado', 'interno']
         && d.get('serviceType', 'local') in ['local', 'llevar', 'delivery']
         && df is number && df >= 0 && df <= 1000
         && isNonEmptyString(d.closedAt, 40)
@@ -1080,7 +1080,7 @@ service cloud.firestore {
         && vm is string && vm.size() >= 1 && vm.size() <= 120;
     }
 
-    function canCreateClosedTabWithAuth(isBoss, d, tabId) {
+    function canCreateClosedTabWithAuth(isBoss, canVoidCourtesy, d, tabId) {
       return isValidClosedTab(d)
         && d.id == tabId
         && (isBoss || d.get('closedByUid', '') == request.auth.uid)
@@ -1098,27 +1098,29 @@ service cloud.firestore {
             && !('settledAt' in d)
             && !('voidReason' in d)
             && !('voidedAt' in d))
-          || (isBoss
+          || ((isBoss || canVoidCourtesy)
             && d.status == 'voided'
             && d.payments.size() == 0
             && d.tipUsd == 0
             && d.tipBs == 0
             && !('tipChannelId' in d)
             && !('settledAt' in d)
-            && isValidVoidFields(d))
+            && isValidVoidFields(d)
+            && (isBoss || d.voidedByUid == request.auth.uid))
         );
     }
 
     function canCreateClosedTabAsProfile(p, d, tabId) {
       let boss = profileIsBossOrAdmin(p);
+      let fullCaja = profileIsActiveStation(p, 'cajeroFull');
       return (boss || profileIsActiveCharger(p))
-        && canCreateClosedTabWithAuth(boss, d, tabId);
+        && canCreateClosedTabWithAuth(boss, fullCaja, d, tabId);
     }
 
     function canCreateClosedTab(d, tabId) {
       return request.auth != null
         && (
-          (isBootstrappedOwnerToken() && canCreateClosedTabWithAuth(true, d, tabId))
+          (isBootstrappedOwnerToken() && canCreateClosedTabWithAuth(true, true, d, tabId))
           || (exists(userDocPath(request.auth.uid))
             && canCreateClosedTabAsProfile(callerProfile(), d, tabId))
         );
@@ -1286,6 +1288,40 @@ service cloud.firestore {
         && request.resource.data.id == checkId
         && request.resource.data.checkedByUid == request.auth.uid
         && areImmutableFieldsUnchanged(['id', 'tabId', 'dayKey', 'channelId']);
+      allow delete: if isBossOrAdmin();
+    }
+
+    function isValidStationAlert(data) {
+      return data.keys().hasAll([
+          'id', 'dayKey', 'station', 'action', 'tabId', 'tabName',
+          'itemName', 'quantity', 'reason', 'byUid', 'byName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'dayKey', 'station', 'action', 'tabId', 'tabName',
+          'itemName', 'quantity', 'reason', 'note', 'byUid', 'byName', 'createdAt'
+        ])
+        && isNonEmptyString(data.id, 80)
+        && isValidDayKey(data.dayKey)
+        && (data.station == 'cocina' || data.station == 'barra')
+        && (data.action == 'cancelled' || data.action == 'waste')
+        && isNonEmptyString(data.tabId, 80)
+        && isNonEmptyString(data.tabName, 100)
+        && isNonEmptyString(data.itemName, 120)
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 10000
+        && isNonEmptyString(data.reason, 120)
+        && isOptionalString(data, 'note', 300)
+        && isNonEmptyString(data.byUid, 128)
+        && isNonEmptyString(data.byName, 120)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    match /stationAlerts/{alertId} {
+      allow get, list: if isActiveStaff();
+      allow create: if isActiveStaff()
+        && isValidStationAlert(request.resource.data)
+        && request.resource.data.id == alertId
+        && request.resource.data.byUid == request.auth.uid;
+      allow update: if false;
       allow delete: if isBossOrAdmin();
     }
 

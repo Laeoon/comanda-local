@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { computeItemsStockDeltas } from '../src/data/inventory.ts';
+import { buildV2CatalogAndStockUpgrade } from '../src/data/starterStock.ts';
 import {
   applyToboDeliveryRound,
   computeOptionPriceDeltaUsd,
@@ -181,5 +182,86 @@ describe('Mixed Tobos by rounds ($12 vs $14 Solera Verde)', () => {
     };
     const deltas = computeItemsStockDeltas([toboItem], []);
     assert.equal(deltas.productDeltas.has('prod_tobo_mixto_12'), false);
+  });
+
+  it('builds idempotent V2 Tobos & separated Chicken/Tenders starter stock upgrade', () => {
+    const legacyProducts: Product[] = [
+      { id: 'live_pilsen', nombre: 'Polar Pilsen', categoria: 'Cervezas', precioUsd: 1.3, stock: 24, stockMinimo: 6, usageCount: 10, available: true, station: 'barra', isQuickBeer: true },
+      { id: 'live_light', nombre: 'Polar Light', categoria: 'Cervezas', precioUsd: 1.3, stock: 24, stockMinimo: 6, usageCount: 10, available: true, station: 'barra', isQuickBeer: true },
+      { id: 'live_zulia', nombre: 'Zulia', categoria: 'Cervezas', precioUsd: 1.3, stock: 24, stockMinimo: 6, usageCount: 10, available: true, station: 'barra', isQuickBeer: true },
+      { id: 'live_azul', nombre: 'Solera Azul', categoria: 'Cervezas', precioUsd: 1.3, stock: 24, stockMinimo: 6, usageCount: 10, available: true, station: 'barra', isQuickBeer: true },
+      { id: 'live_verde', nombre: 'Solera Verde', categoria: 'Cervezas', precioUsd: 1.5, stock: 18, stockMinimo: 6, usageCount: 5, available: true, station: 'barra', isQuickBeer: true },
+      { id: 'old_tobo_pilsen', nombre: 'Tobo 10 Polar Pilsen', categoria: 'Tobos', precioUsd: 12, stock: 99, stockMinimo: 0, usageCount: 2, available: true },
+      { id: 'old_tobo_verde', nombre: 'Tobo 10 Soleras Verdes', categoria: 'Tobos', precioUsd: 14, stock: 99, stockMinimo: 0, usageCount: 2, available: true },
+      { id: 'live_doble', nombre: 'Hamburguesa Doble Play', categoria: 'Hamburguesas', precioUsd: 10, stock: 10, stockMinimo: 2, usageCount: 4, available: true, station: 'cocina' },
+      { id: 'live_tender', nombre: 'Tender de Pollo + Papas', categoria: 'Snacks', precioUsd: 7, stock: 10, stockMinimo: 2, usageCount: 3, available: true, station: 'cocina' },
+      { id: 'live_papas', nombre: 'Papas Fritas (150g)', categoria: 'Snacks', precioUsd: 2.8, stock: 20, stockMinimo: 4, usageCount: 6, available: true, station: 'cocina' },
+    ];
+
+    const upgrade = buildV2CatalogAndStockUpgrade(legacyProducts, [], NOW);
+    assert.equal(upgrade.hasPendingUpgrade, true);
+
+    const tobo12 = upgrade.productsToUpsert.find((p) => p.id === 'prod_tobo_mixto_12');
+    assert.ok(tobo12 && tobo12.isTobo && tobo12.toboUnits === 10);
+    assert.deepEqual(tobo12.toboBeerIds, ['live_pilsen', 'live_light', 'live_zulia', 'live_azul']);
+
+    const toboVerde = upgrade.productsToUpsert.find((p) => p.id === 'old_tobo_verde');
+    assert.ok(toboVerde && toboVerde.isTobo);
+    assert.deepEqual(toboVerde.toboBeerIds, ['live_verde']);
+
+    const disabledOld = upgrade.productsToUpsert.find((p) => p.id === 'old_tobo_pilsen');
+    assert.equal(disabledOld?.available, false);
+
+    // Check separated Pollo plancha vs Pollo crispy & Tenders + Papas deductions
+    const stkPlancha = upgrade.stockItemsToCreate.find((s) => s.id === 'stk_cocina_pollo_plancha');
+    const stkCrispy = upgrade.stockItemsToCreate.find((s) => s.id === 'stk_cocina_pollo_crispy');
+    const stkTenders = upgrade.stockItemsToCreate.find((s) => s.id === 'stk_cocina_tenders');
+    const stkPapas = upgrade.stockItemsToCreate.find((s) => s.id === 'stk_cocina_papas');
+    assert.ok(stkPlancha && stkCrispy && stkTenders && stkPapas);
+
+    // Tender de Pollo + Papas deducts -1 Tenders AND -1 Papas fritas
+    const tenderDeltas = computeItemsStockDeltas(
+      [{ lineId: 'lt', productId: 'live_tender', nombre: 'Tender de Pollo + Papas', precioUsd: 7, cantidad: 1 }],
+      upgrade.stockItemsToCreate,
+    );
+    assert.equal(tenderDeltas.stockItemDeltas.get('stk_cocina_tenders'), 1);
+    assert.equal(tenderDeltas.stockItemDeltas.get('stk_cocina_papas'), 1);
+
+    // Doble Play mixed (1 Carne + 1 Pollo crispy + Pan brioche) deducts exact counts
+    const dobleDeltas = computeItemsStockDeltas(
+      [
+        {
+          lineId: 'ld',
+          productId: 'live_doble',
+          nombre: 'Hamburguesa Doble Play',
+          precioUsd: 10,
+          cantidad: 1,
+          selectedOptions: [
+            { groupId: 'grp_pan', groupLabel: 'Pan', choiceId: 'pan_brioche', label: 'Brioche', qty: 1, stockId: 'stk_cocina_pan_brioche', qtyPerUnit: 1 },
+            { groupId: 'grp_proteinas_2', groupLabel: 'Proteínas (2)', choiceId: 'prot_carne', label: 'Carne', qty: 1, stockId: 'stk_cocina_carne', qtyPerUnit: 1 },
+            { groupId: 'grp_proteinas_2', groupLabel: 'Proteínas (2)', choiceId: 'prot_pollo_frito', label: 'Pollo crispy', qty: 1, stockId: 'stk_cocina_pollo_crispy', qtyPerUnit: 1 },
+          ],
+        },
+      ],
+      upgrade.stockItemsToCreate,
+    );
+    assert.equal(dobleDeltas.stockItemDeltas.get('stk_cocina_carne'), 1);
+    assert.equal(dobleDeltas.stockItemDeltas.get('stk_cocina_pollo_crispy'), 1);
+    assert.equal(dobleDeltas.stockItemDeltas.get('stk_cocina_pan_brioche'), 1);
+    assert.equal(dobleDeltas.stockItemDeltas.get('stk_cocina_pollo_plancha'), undefined);
+
+    // Re-running after applying is fully idempotent
+    const upsertMap = new Map(upgrade.productsToUpsert.map((p) => [p.id, p]));
+    const existingIds = new Set(legacyProducts.map((p) => p.id));
+    const appliedProducts = [
+      ...legacyProducts.map((p) => upsertMap.get(p.id) ?? p),
+      ...upgrade.productsToUpsert.filter((p) => !existingIds.has(p.id)),
+    ];
+    const secondPass = buildV2CatalogAndStockUpgrade(
+      appliedProducts,
+      upgrade.stockItemsToCreate,
+      NOW,
+    );
+    assert.equal(secondPass.hasPendingUpgrade, false);
   });
 });

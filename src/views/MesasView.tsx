@@ -12,6 +12,7 @@ import { computeOptionPriceDeltaUsd } from '../data/options.ts';
 import type {
   ClosedTab,
   OpenTab,
+  OrderKind,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
@@ -54,7 +55,7 @@ interface MesasViewProps {
   amountVisibility?: AmountVisibilityMode;
   onChangeAmountVisibility?: (mode: AmountVisibilityMode) => void;
   onOpenTabInComanda: (tabId: string) => void;
-  onCreateTabAndOpen: (nombre: string) => void;
+  onCreateTabAndOpen: (nombre: string, options?: { kind?: OrderKind }) => void;
   onOpenDetailedSale: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
   onSettleDebt: (
@@ -89,6 +90,8 @@ const QUICK_TAB_PRESETS = [
   'Mesa 4',
   'Barra',
   'Detallado',
+  'Consumo Jefe',
+  'Cortesía',
   'Para llevar',
 ];
 
@@ -129,6 +132,7 @@ export function MesasView({
   const setFilter = onChangeStatusFilter ?? setLocalFilter;
   const [newTabOpen, setNewTabOpen] = useState(false);
   const [newTabName, setNewTabName] = useState('');
+  const [newTabInternal, setNewTabInternal] = useState(false);
   const [expandedPaidId, setExpandedPaidId] = useState<string | null>(null);
   const [settlingDebtTab, setSettlingDebtTab] = useState<ClosedTab | null>(null);
   const [settlingBusy, setSettlingBusy] = useState(false);
@@ -250,6 +254,7 @@ export function MesasView({
       }
     }
     setNewTabName(suggested);
+    setNewTabInternal(false);
     setNewTabOpen(true);
   };
 
@@ -257,10 +262,19 @@ export function MesasView({
     e.preventDefault();
     const cleaned = newTabName.trim();
     if (!cleaned) return;
-    onCreateTabAndOpen(cleaned);
+    const isInternal =
+      newTabInternal ||
+      normalizeText(cleaned).includes('consumo jefe') ||
+      normalizeText(cleaned).includes('cortesia');
+    onCreateTabAndOpen(cleaned, isInternal ? { kind: 'interno' } : undefined);
     setNewTabOpen(false);
     setNewTabName('');
+    setNewTabInternal(false);
   };
+
+  const anyModalOpen = Boolean(
+    newTabOpen || settlingDebtTab || voidingDebtTab || editingPaymentTab || deliveringPendingTobo,
+  );
 
   const filteredOpenCards = useMemo(
     () =>
@@ -331,6 +345,8 @@ export function MesasView({
                 openTabs={openTabs}
                 onSelectTab={onOpenTabInComanda}
                 onCreateTab={onCreateTabAndOpen}
+                autoFocusDesktop={mesasSection === 'turno' && !anyModalOpen}
+                captureTypingOnDesktop={mesasSection === 'turno' && !anyModalOpen}
                 placeholder="Buscar o crear cuenta…"
                 ariaLabel="Buscar o crear cuenta"
               />
@@ -754,6 +770,9 @@ export function MesasView({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                     <strong style={{ fontSize: '0.98rem' }}>{tab.nombre}</strong>
                     <span className="status-pill ok">Abierta</span>
+                    {tab.kind === 'interno' && (
+                      <span className="status-pill debt">Cortesía / Interno</span>
+                    )}
                     {isDetailed && <span className="status-pill neutral">Detallado</span>}
                     {draftUnits > 0 && (
                       <span className="status-pill debt tabular">+{draftUnits} ronda</span>
@@ -915,12 +934,36 @@ export function MesasView({
                 key={preset}
                 type="button"
                 className={`filter-chip ${newTabName === preset ? 'active' : ''}`}
-                onClick={() => setNewTabName(preset)}
+                onClick={() => {
+                  setNewTabName(preset);
+                  if (preset === 'Consumo Jefe' || preset === 'Cortesía') {
+                    setNewTabInternal(true);
+                  }
+                }}
               >
                 {preset}
               </button>
             ))}
           </div>
+
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: '0.88rem',
+              fontWeight: 700,
+              color: 'var(--text-primary)',
+            }}
+          >
+            <input
+              type="checkbox"
+              id="mesas-new-tab-internal"
+              checked={newTabInternal}
+              onChange={(e) => setNewTabInternal(e.target.checked)}
+            />
+            <span>Consumo interno / Cortesía (Jefe o invitado)</span>
+          </label>
 
           <div className="form-row-2">
             <button

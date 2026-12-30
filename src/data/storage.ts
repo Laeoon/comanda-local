@@ -312,7 +312,12 @@ function sanitizeOpenTab(raw: unknown, index: number): OpenTab | null {
     ? raw.lastRoundItems.map(sanitizeTabItem).filter((item): item is TabItem => item !== null)
     : [];
 
-  const kind = raw.kind === 'detallado' ? 'detallado' : undefined;
+  const kind =
+    raw.kind === 'detallado'
+      ? 'detallado'
+      : raw.kind === 'interno'
+        ? 'interno'
+        : undefined;
   const serviceType =
     raw.serviceType === 'local' || raw.serviceType === 'llevar' || raw.serviceType === 'delivery'
       ? raw.serviceType
@@ -625,7 +630,14 @@ function sanitizeClosedTab(raw: unknown, index: number, sourceVersion: number): 
       ? (raw.tipChannelId as PaymentChannelId)
       : undefined;
 
-  const kind = raw.kind === 'detallado' ? 'detallado' : raw.kind === 'mesa' ? 'mesa' : undefined;
+  const kind =
+    raw.kind === 'detallado'
+      ? 'detallado'
+      : raw.kind === 'interno'
+        ? 'interno'
+        : raw.kind === 'mesa'
+          ? 'mesa'
+          : undefined;
   const serviceType =
     raw.serviceType === 'local' || raw.serviceType === 'llevar' || raw.serviceType === 'delivery'
       ? raw.serviceType

@@ -3,6 +3,7 @@ import type {
   EffectivePermissions,
   OpenTab,
   Product,
+  StationAlert,
   StockItem,
 } from '../types.ts';
 
@@ -10,6 +11,9 @@ export type AlertKind =
   | 'order_kitchen'
   | 'order_bar'
   | 'order_ready'
+  | 'station_cancel'
+  | 'station_waste'
+  | 'caja_removed'
   | 'item_disabled'
   | 'low_stock'
   | 'inbox_request';
@@ -27,11 +31,14 @@ export interface OperationalAlertSnapshot {
   pendingKitchenKeys: Set<string>;
   pendingBarKeys: Set<string>;
   readyKeys: Set<string>;
+  kitchenItemLabels: Map<string, string>;
+  barItemLabels: Map<string, string>;
   disabledProductIds: Set<string>;
   lowStockProductIds: Set<string>;
   disabledStockIds: Set<string>;
   lowStockItemIds: Set<string>;
   openInboxIds: Set<string>;
+  stationAlertIds: Set<string>;
 }
 
 export const DESKTOP_NOTIFICATION_AUTO_CLOSE_MS = 5000;
@@ -76,25 +83,32 @@ export function buildAlertSnapshot(
   products: readonly Product[],
   stockItems: readonly StockItem[],
   bossInbox: readonly BossInboxItem[],
+  stationAlerts: readonly StationAlert[] = [],
 ): OperationalAlertSnapshot {
   const pendingKitchenKeys = new Set<string>();
   const pendingBarKeys = new Set<string>();
   const readyKeys = new Set<string>();
+  const kitchenItemLabels = new Map<string, string>();
+  const barItemLabels = new Map<string, string>();
   const disabledProductIds = new Set<string>();
   const lowStockProductIds = new Set<string>();
   const disabledStockIds = new Set<string>();
   const lowStockItemIds = new Set<string>();
   const openInboxIds = new Set<string>();
+  const stationAlertIds = new Set<string>();
 
   for (const tab of openTabs) {
     for (const item of tab.items) {
       const status = item.prepStatus ?? 'pending';
       const key = getTabItemAlertKey(tab.id, item);
-      if (status === 'pending') {
+      const label = `${tab.nombre}: ${item.cantidad}× ${item.nombre}`;
+      if (status === 'pending' || status === 'preparing') {
         if (item.station === 'cocina') {
-          pendingKitchenKeys.add(key);
+          if (status === 'pending') pendingKitchenKeys.add(key);
+          kitchenItemLabels.set(key, label);
         } else if (!item.isQuickBeer) {
-          pendingBarKeys.add(key);
+          if (status === 'pending') pendingBarKeys.add(key);
+          barItemLabels.set(key, label);
         }
       } else if (status === 'ready') {
         readyKeys.add(key);
@@ -124,24 +138,33 @@ export function buildAlertSnapshot(
     }
   }
 
+  for (const alert of stationAlerts) {
+    stationAlertIds.add(alert.id);
+  }
+
   return {
     pendingKitchenKeys,
     pendingBarKeys,
     readyKeys,
+    kitchenItemLabels,
+    barItemLabels,
     disabledProductIds,
     lowStockProductIds,
     disabledStockIds,
     lowStockItemIds,
     openInboxIds,
+    stationAlertIds,
   };
 }
 
 export function mapAlertKindToSoundKind(
   kind: AlertKind,
 ): 'order' | 'ready' | 'stock' | 'inbox' {
-  if (kind === 'order_kitchen' || kind === 'order_bar') return 'order';
+  if (kind === 'order_kitchen' || kind === 'order_bar' || kind === 'caja_removed') return 'order';
   if (kind === 'order_ready') return 'ready';
-  if (kind === 'inbox_request') return 'inbox';
+  if (kind === 'inbox_request' || kind === 'station_cancel' || kind === 'station_waste') {
+    return 'inbox';
+  }
   return 'stock';
 }
 
@@ -152,10 +175,23 @@ export function diffAlertSnapshots(params: {
   products: readonly Product[];
   stockItems: readonly StockItem[];
   bossInbox: readonly BossInboxItem[];
+  stationAlerts?: readonly StationAlert[];
   permissions: EffectivePermissions;
+  actorUid?: string;
   nowIso: string;
 }): LiveAlertEvent[] {
-  const { prev, next, openTabs, products, stockItems, bossInbox, permissions, nowIso } = params;
+  const {
+    prev,
+    next,
+    openTabs,
+    products,
+    stockItems,
+    bossInbox,
+    stationAlerts = [],
+    permissions,
+    actorUid,
+    nowIso,
+  } = params;
   const events: LiveAlertEvent[] = [];
 
   const newKitchenLabels: string[] = [];
@@ -221,6 +257,69 @@ export function diffAlertSnapshots(params: {
       createdAt: nowIso,
       urgent: true,
     });
+  }
+
+  // Station alerts (Kitchen/Bar cancelled or reported waste with reason -> notify Caja & Admin)
+  const newStationAlerts = stationAlerts.filter((a) => !prev.stationAlertIds.has(a.id));
+  const stationAlertedKitchen = newStationAlerts.some((a) => a.station === 'cocina');
+  const stationAlertedBar = newStationAlerts.some((a) => a.station === 'barra');
+
+  const canReceiveStationAlerts =
+    permissions.canCharge || permissions.canCajaFull || permissions.isAdmin;
+  if (canReceiveStationAlerts) {
+    for (const sa of newStationAlerts) {
+      if (actorUid && sa.byUid === actorUid) continue;
+      const stationLabel = sa.station === 'cocina' ? 'Cocina' : 'Barra';
+      const verb = sa.action === 'cancelled' ? 'canceló ítem' : 'reportó dañado / merma';
+      const notePart = sa.note ? ` (${sa.note})` : '';
+      events.push({
+        id: `alt_sa_${sa.id}`,
+        kind: sa.action === 'cancelled' ? 'station_cancel' : 'station_waste',
+        title: `${stationLabel} ${verb}`,
+        body: `${sa.tabName}: ${sa.quantity}× ${sa.itemName} · ${sa.reason}${notePart}`,
+        createdAt: sa.createdAt || nowIso,
+        urgent: true,
+      });
+    }
+  }
+
+  // Detect items removed from Kitchen/Bar queue by Caja (no station alert emitted)
+  if (permissions.canCocinero && !stationAlertedKitchen) {
+    const removedKitchen: string[] = [];
+    for (const [key, label] of prev.kitchenItemLabels.entries()) {
+      if (!next.kitchenItemLabels.has(key) && !next.readyKeys.has(key)) {
+        removedKitchen.push(label);
+      }
+    }
+    if (removedKitchen.length > 0) {
+      events.push({
+        id: `alt_krem_${nowIso}_${removedKitchen.length}`,
+        kind: 'caja_removed',
+        title: 'Caja quitó ítem de Cocina',
+        body: formatSummaryList(removedKitchen),
+        createdAt: nowIso,
+        urgent: false,
+      });
+    }
+  }
+
+  if (permissions.canBartender && !stationAlertedBar) {
+    const removedBar: string[] = [];
+    for (const [key, label] of prev.barItemLabels.entries()) {
+      if (!next.barItemLabels.has(key) && !next.readyKeys.has(key)) {
+        removedBar.push(label);
+      }
+    }
+    if (removedBar.length > 0) {
+      events.push({
+        id: `alt_brem_${nowIso}_${removedBar.length}`,
+        kind: 'caja_removed',
+        title: 'Caja quitó ítem de Barra',
+        body: formatSummaryList(removedBar),
+        createdAt: nowIso,
+        urgent: false,
+      });
+    }
   }
 
   const newlyDisabledNames: string[] = [];

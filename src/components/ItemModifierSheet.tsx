@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { BottomSheet } from './BottomSheet';
-import { IconCheck } from './Icons';
+import { IconAlert, IconCheck } from './Icons';
 import { isMixerChoiceAvailable } from '../data/inventory.ts';
 import {
   computeOptionPriceDeltaUsd,
@@ -45,7 +45,17 @@ interface ItemModifierSheetProps {
   selectionKey?: string;
   onClose: () => void;
   onConfirm: (product: Product, selection: ModifiedOrderSelection) => void;
+  onReportWaste?: (reason: string, quantity: number, note?: string) => void;
 }
+
+const ITEM_WASTE_REASONS = [
+  'Quemado / dañado',
+  'Botella partida',
+  'Congelada / mala',
+  'Devuelto por cliente',
+  'Error de preparación',
+  'Otro',
+];
 
 export function ItemModifierSheet({
   product,
@@ -57,6 +67,7 @@ export function ItemModifierSheet({
   selectionKey,
   onClose,
   onConfirm,
+  onReportWaste,
 }: ItemModifierSheetProps) {
   return (
     <BottomSheet
@@ -76,6 +87,7 @@ export function ItemModifierSheet({
           confirmVerb={confirmVerb}
           onClose={onClose}
           onConfirm={onConfirm}
+          onReportWaste={onReportWaste}
         />
       )}
     </BottomSheet>
@@ -108,6 +120,7 @@ function ItemModifierBody({
   confirmVerb,
   onClose,
   onConfirm,
+  onReportWaste,
 }: {
   product: Product;
   products: Product[];
@@ -117,9 +130,16 @@ function ItemModifierBody({
   confirmVerb: string;
   onClose: () => void;
   onConfirm: (product: Product, selection: ModifiedOrderSelection) => void;
+  onReportWaste?: (reason: string, quantity: number, note?: string) => void;
 }) {
   const optionGroups = useMemo(() => product.optionGroups ?? [], [product.optionGroups]);
   const [qty, setQty] = useState(() => Math.max(1, initialSelection?.quantity ?? 1));
+  const [wasteOpen, setWasteOpen] = useState(false);
+  const [wasteQty, setWasteQty] = useState(1);
+  const [wasteReason, setWasteReason] = useState(() =>
+    product.station === 'cocina' ? 'Quemado / dañado' : 'Botella partida',
+  );
+  const [wasteNote, setWasteNote] = useState('');
   const [removed, setRemoved] = useState<string[]>(() => initialSelection?.removed ?? []);
   const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(() =>
     (initialSelection?.extras ?? []).map((e) => e.id),
@@ -500,6 +520,89 @@ function ItemModifierBody({
           maxLength={90}
         />
       </div>
+
+      {onReportWaste && (
+        <div className="card-elevated form-stack" style={{ gap: 8 }}>
+          <button
+            type="button"
+            id="btn-toggle-item-waste"
+            className="btn btn-sm btn-danger btn-block"
+            onClick={() => setWasteOpen((v) => !v)}
+          >
+            <IconAlert size={15} />
+            <span>{wasteOpen ? 'Ocultar merma / dañado' : 'Merma / dañado'}</span>
+          </button>
+
+          {wasteOpen && (
+            <div className="form-stack" style={{ gap: 8 }}>
+              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Quita de la cuenta y registra como pérdida sin devolver al stock.
+              </p>
+              <div className="payment-wrap-chips">
+                {ITEM_WASTE_REASONS.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    className={`filter-chip ${wasteReason === r ? 'active-danger' : ''}`}
+                    onClick={() => setWasteReason(r)}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+              {Math.max(1, initialSelection?.quantity ?? 1) > 1 && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>Cantidad dañada</span>
+                  <div className="qty-stepper">
+                    <button
+                      type="button"
+                      className="qty-btn"
+                      onClick={() => setWasteQty((n) => Math.max(1, n - 1))}
+                    >
+                      −
+                    </button>
+                    <span className="qty-value tabular">{wasteQty}</span>
+                    <button
+                      type="button"
+                      className="qty-btn plus"
+                      onClick={() =>
+                        setWasteQty((n) =>
+                          Math.min(Math.max(1, initialSelection?.quantity ?? 1), n + 1),
+                        )
+                      }
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              )}
+              <input
+                type="text"
+                className="field-input"
+                value={wasteNote}
+                onChange={(e) => setWasteNote(e.target.value)}
+                placeholder="Detalle opcional…"
+                maxLength={90}
+              />
+              <button
+                type="button"
+                id="btn-confirm-item-waste"
+                className="btn btn-sm btn-danger-solid btn-block"
+                onClick={() => {
+                  onReportWaste(
+                    wasteReason,
+                    Math.min(Math.max(1, initialSelection?.quantity ?? 1), wasteQty),
+                    wasteNote.trim() || undefined,
+                  );
+                  onClose();
+                }}
+              >
+                Confirmar merma ({Math.min(Math.max(1, initialSelection?.quantity ?? 1), wasteQty)}×)
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="collector-sticky-cta">
         <button

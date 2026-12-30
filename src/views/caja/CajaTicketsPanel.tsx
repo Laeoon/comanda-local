@@ -258,7 +258,7 @@ export function CajaTicketsPanel({
                   { id: 'paid', label: 'Pagas' },
                   { id: 'debt', label: 'Deuda' },
                   ...(hasVoidedTabs || historyFilter === 'voided'
-                    ? [{ id: 'voided' as const, label: 'Anuladas' }]
+                    ? [{ id: 'voided' as const, label: 'Anuladas / Interno' }]
                     : []),
                   { id: 'detailed', label: 'Detallado' },
                   { id: 'mixed', label: 'Mixto' },
@@ -295,17 +295,20 @@ export function CajaTicketsPanel({
             {filteredHistoryTabs.map((tab) => {
               const isExpanded = expandedId === tab.id;
               const isVoided = tab.status === 'voided';
+              const isInternalVoid = isVoided && tab.kind === 'interno';
               const showCardAmount = showTicketHeader || isExpanded;
               const paymentSummaryLabel =
-                isVoided
-                  ? 'Anulada'
-                  : tab.status === 'debt'
-                    ? 'Deuda'
-                    : tab.payments.length > 1
-                      ? `Mixto (${tab.payments.length})`
-                      : tab.payments[0]
-                        ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
-                        : 'Cobrado';
+                isInternalVoid
+                  ? 'Cortesía / Interno'
+                  : isVoided
+                    ? 'Anulada'
+                    : tab.status === 'debt'
+                      ? 'Deuda'
+                      : tab.payments.length > 1
+                        ? `Mixto (${tab.payments.length})`
+                        : tab.payments[0]
+                          ? getChannelLabel(tab.payments[0].channelId, paymentChannels)
+                          : 'Cobrado';
 
               return (
                 <article
@@ -328,7 +331,13 @@ export function CajaTicketsPanel({
                         )}
                         <span
                           className={`status-pill ${
-                            isVoided ? 'out' : tab.status === 'debt' ? 'debt' : 'ok'
+                            isInternalVoid
+                              ? 'debt'
+                              : isVoided
+                                ? 'out'
+                                : tab.status === 'debt'
+                                  ? 'debt'
+                                  : 'ok'
                           }`}
                         >
                           {paymentSummaryLabel}
@@ -416,8 +425,10 @@ export function CajaTicketsPanel({
                             gap: 3,
                           }}
                         >
-                          <strong style={{ color: 'var(--danger-text)' }}>
-                            Deuda anulada · Sin impacto en Fondo Caja ni en Cierre
+                          <strong style={{ color: isInternalVoid ? 'var(--warning-text)' : 'var(--danger-text)' }}>
+                            {isInternalVoid
+                              ? 'Consumo interno / Cortesía · Sin impacto en Fondo Caja ni en Cierre'
+                              : 'Deuda anulada · Sin impacto en Fondo Caja ni en Cierre'}
                           </strong>
                           {tab.voidReason && <span>Motivo: {tab.voidReason}</span>}
                           {tab.voidNote && <span>Nota: {tab.voidNote}</span>}

@@ -7,7 +7,9 @@ import { getEffectiveProductAvailability } from '../data/inventory.ts';
 import { computeOptionPriceDeltaUsd, TOBO_12_BEER_IDS } from '../data/options.ts';
 import { canWaiterAddProductAfterFirstRound } from '../types.ts';
 import type {
+  InternalConsumptionCategory,
   OpenTab,
+  OrderKind,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
@@ -43,7 +45,7 @@ interface ComandaViewProps {
   onOpenDetailedSale: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
   onSelectTab: (tabId: string) => void;
-  onCreateTab: (name: string) => void;
+  onCreateTab: (name: string, options?: { kind?: OrderKind }) => void;
   onRenameTab: (tabId: string, newName: string) => void;
   onDeleteTab: (tabId: string) => void;
   onAddProductToDraft: (product: Product) => void;
@@ -62,9 +64,18 @@ interface ComandaViewProps {
   onDiscardDraft: (tabId: string) => void;
   onRepeatLastRound: (tabId: string) => void;
   onCommitDraftRound: (tabId: string) => void;
-  onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
-  onReturnSentItemToStock?: (tabId: string, lineKey: string, qtyToRemove?: number) => void;
-  onReportItemWaste?: (tab: OpenTab, item: TabItem, lineKey: string) => void;
+  onSetConfirmedItemQty: (tabId: string, lineKey: string, nextQty: number) => void;
+  onReportItemWaste?: (
+    tab: OpenTab,
+    item: TabItem,
+    lineKey: string,
+    options?: {
+      reason?: string;
+      quantity?: number;
+      note?: string;
+      fromStation?: 'cocina' | 'barra';
+    },
+  ) => void;
   onAddToboToTab?: (product: Product, initialBeers: ToboRoundBeer[]) => void;
   onDeliverToboRoundOnTab?: (tabId: string, lineKey: string, beers: ToboRoundBeer[]) => void;
   onSplitTabItems: (
@@ -81,6 +92,12 @@ interface ComandaViewProps {
     receiptUploads?: PendingReceiptUpload[],
   ) => Promise<boolean> | boolean | void;
   onCloseTabAsDebt: (tabId: string, debtNote: string) => Promise<boolean> | boolean | void;
+  allowInternalCourtesy?: boolean;
+  onCloseTabAsInternalCourtesy?: (
+    tabId: string,
+    category: InternalConsumptionCategory,
+    note: string,
+  ) => Promise<boolean> | boolean | void;
   onPartialPayTab?: (
     tabId: string,
     moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
@@ -100,6 +117,8 @@ const QUICK_TAB_PRESETS = [
   'Mesa 4',
   'Barra',
   'Detallado',
+  'Consumo Jefe',
+  'Cortesía',
   'Para llevar',
 ];
 
@@ -136,13 +155,14 @@ export function ComandaView({
   onRepeatLastRound,
   onCommitDraftRound,
   onSetConfirmedItemQty,
-  onReturnSentItemToStock,
   onReportItemWaste,
   onAddToboToTab,
   onDeliverToboRoundOnTab,
   onSplitTabItems,
   onCloseTabPaid,
   onCloseTabAsDebt,
+  allowInternalCourtesy = false,
+  onCloseTabAsInternalCourtesy,
   onPartialPayTab,
 }: ComandaViewProps) {
   const [quickCategory, setQuickCategory] = useState<string>('__top__');
@@ -151,6 +171,7 @@ export function ComandaView({
   // Modals / Bottom sheets
   const [newTabOpen, setNewTabOpen] = useState(false);
   const [newTabName, setNewTabName] = useState('');
+  const [newTabInternal, setNewTabInternal] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -159,11 +180,6 @@ export function ComandaView({
     open: boolean;
     preselectLineKey?: string;
   }>({ open: false });
-  const [removeSentPrompt, setRemoveSentPrompt] = useState<{
-    tab: OpenTab;
-    item: TabItem;
-    lineKey: string;
-  } | null>(null);
   const [toboModal, setToboModal] = useState<
     | { mode: 'add'; product: Product }
     | { mode: 'deliver'; tabId: string; item: TabItem; lineKey: string }
@@ -343,6 +359,7 @@ export function ComandaView({
       }
     }
     setNewTabName(suggested);
+    setNewTabInternal(false);
     setNewTabOpen(true);
   };
 
@@ -350,9 +367,14 @@ export function ComandaView({
     e.preventDefault();
     const cleaned = newTabName.trim();
     if (!cleaned) return;
-    onCreateTab(cleaned);
+    const isInternal =
+      newTabInternal ||
+      normalizeText(cleaned).includes('consumo jefe') ||
+      normalizeText(cleaned).includes('cortesia');
+    onCreateTab(cleaned, isInternal ? { kind: 'interno' } : undefined);
     setNewTabOpen(false);
     setNewTabName('');
+    setNewTabInternal(false);
   };
 
   const handleOpenRename = () => {
@@ -423,11 +445,6 @@ export function ComandaView({
             onRepeatLastRound={onRepeatLastRound}
             onCommitDraftRound={onCommitDraftRound}
             onSetConfirmedItemQty={onSetConfirmedItemQty}
-            onRequestRemoveSentLine={
-              onReturnSentItemToStock || onReportItemWaste
-                ? (tab, item, lineKey) => setRemoveSentPrompt({ tab, item, lineKey })
-                : undefined
-            }
             onOpenToboDelivery={
               onDeliverToboRoundOnTab
                 ? (tabId, item, lineKey) => setToboModal({ mode: 'deliver', tabId, item, lineKey })
@@ -521,12 +538,36 @@ export function ComandaView({
                 key={preset}
                 type="button"
                 className={`filter-chip ${newTabName === preset ? 'active' : ''}`}
-                onClick={() => setNewTabName(preset)}
+                onClick={() => {
+                  setNewTabName(preset);
+                  if (preset === 'Consumo Jefe' || preset === 'Cortesía') {
+                    setNewTabInternal(true);
+                  }
+                }}
               >
                 {preset}
               </button>
             ))}
           </div>
+
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: '0.88rem',
+              fontWeight: 700,
+              color: 'var(--text-primary)',
+            }}
+          >
+            <input
+              type="checkbox"
+              id="comanda-new-tab-internal"
+              checked={newTabInternal}
+              onChange={(e) => setNewTabInternal(e.target.checked)}
+            />
+            <span>Consumo interno / Cortesía (Jefe o invitado)</span>
+          </label>
 
           <div className="form-row-2">
             <button
@@ -641,6 +682,8 @@ export function ComandaView({
         onDiscardDraft={onDiscardDraft}
         onCloseTabPaid={onCloseTabPaid}
         onCloseTabAsDebt={onCloseTabAsDebt}
+        allowInternalCourtesy={allowInternalCourtesy}
+        onCloseTabAsInternalCourtesy={onCloseTabAsInternalCourtesy}
         onPartialPayTab={onPartialPayTab}
       />
 
@@ -675,56 +718,22 @@ export function ComandaView({
             onAddModifiedProductToDraft?.(prod, selection);
           }
         }}
+        onReportWaste={
+          modifyingTarget?.mode === 'edit' && onReportItemWaste && activeTab
+            ? (reason, quantity, note) => {
+                const matched = confirmedLines.find(
+                  (l) => l.lineKey === modifyingTarget.lineKey,
+                );
+                if (!matched) return;
+                onReportItemWaste(activeTab, matched, modifyingTarget.lineKey, {
+                  reason,
+                  quantity,
+                  note,
+                });
+              }
+            : undefined
+        }
       />
-      {/* Sent Item Removal Confirmation: Return to Stock vs Waste */}
-      <BottomSheet
-        open={Boolean(removeSentPrompt)}
-        title="Quitar ítem ya enviado"
-        onClose={() => setRemoveSentPrompt(null)}
-        id="remove-sent-item-sheet"
-      >
-        {removeSentPrompt && (
-          <div className="form-stack">
-            <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
-              <strong>{removeSentPrompt.item.nombre}</strong> ya fue enviado a preparación. ¿Cómo quieres registrarlo?
-            </p>
-            {onReturnSentItemToStock && (
-              <button
-                type="button"
-                id="btn-return-sent-stock"
-                className="btn btn-primary btn-block"
-                onClick={() => {
-                  onReturnSentItemToStock(
-                    removeSentPrompt.tab.id,
-                    removeSentPrompt.lineKey,
-                    1,
-                  );
-                  setRemoveSentPrompt(null);
-                }}
-              >
-                Error antes de preparar (devolver al stock)
-              </button>
-            )}
-            {onReportItemWaste && (
-              <button
-                type="button"
-                id="btn-waste-sent-item"
-                className="btn btn-danger btn-block"
-                onClick={() => {
-                  onReportItemWaste(
-                    removeSentPrompt.tab,
-                    removeSentPrompt.item,
-                    removeSentPrompt.lineKey,
-                  );
-                  setRemoveSentPrompt(null);
-                }}
-              >
-                Ya preparado / dañado (registrar merma)
-              </button>
-            )}
-          </div>
-        )}
-      </BottomSheet>
       {/* Tobo Mixed / Round-Based Delivery Sheet */}
       <ToboDeliverySheet
         open={Boolean(toboModal)}

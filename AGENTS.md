@@ -35,14 +35,15 @@ npm run lint && npx tsc -b && npm test && npm run build
 - `src/data/accounting.ts` — `MAX_MIXED_PAYMENT_CHANNELS = 3`, balance mixto, `normalizeBalancedAllocations`, `computeClosureSummary` y jurídicos.
 - `src/data/storage.ts` — migraciones, sanitización y respaldo local.
 - `src/data/menuCatalog.ts` — catálogo base del menú.
-- `src/firebase/config.ts`, `src/firebase/db.ts`, `src/firebase/useCloudSync.ts` — inicialización, queries acotadas, transacciones y listeners.
-- `src/components/PaymentCollector.tsx` — cobro (1 canal, mixto máx. 3, deuda, propina, Pago Móvil).
-- `src/components/EditClosedPaymentSheet.tsx`, `src/components/DetailedSaleSheet.tsx`, `src/components/ItemModifierSheet.tsx`, `src/components/ProductAvailabilitySheet.tsx` — modales/drawers de cobro, detallado y disponibilidad.
+- `src/data/starterStock.ts` — actualización idempotente de Tobos por rondas e insumos base de Cocina/Barra.
+- `src/firebase/config.ts`, `src/firebase/db.ts`, `src/firebase/useCloudSync.ts` — inicialización, queries acotadas, `mutateOpenTabItemsTx` (transacciones en `openTabs`), `stationAlerts` y listeners.
+- `src/components/PaymentCollector.tsx` — cobro (1 canal, mixto máx. 3, deuda, interno/cortesía, propina, Pago Móvil).
+- `src/components/EditClosedPaymentSheet.tsx`, `src/components/DetailedSaleSheet.tsx`, `src/components/ItemModifierSheet.tsx`, `src/components/ProductAssignmentSheet.tsx`, `src/components/ProductAvailabilitySheet.tsx` — modales/drawers de cobro, asignación DIY de insumos, detallado y disponibilidad.
 - `src/views/CajaView.tsx` + `src/views/caja/` — `CajaCierrePanel.tsx`, `CajaDeudasPanel.tsx`, `CajaJuridicosPanel.tsx`, `CajaTicketsPanel.tsx`, `CajaSheets.tsx`.
 - `src/views/ComandaView.tsx` + `src/views/comanda/` — `ComandaStickyBar.tsx`, `ComandaTicketColumn.tsx`, `ComandaCatalogColumn.tsx`, `ComandaCheckoutSheet.tsx`, `SplitTabForm.tsx`, `comandaHelpers.ts`.
 - `src/views/` — `MesasView.tsx`, `AjustesView.tsx`, `StockHubView.tsx`, `InventarioView.tsx`, `StationQueueView.tsx`, `BossInboxSheet.tsx`, `TeamManageSection.tsx`, `AuthGateView.tsx`.
 - `src/utils/` — `privacy.ts` (enmascarado `**`), `format.ts` (`$`/`Bs`/BCV), `tabSplit.ts` (cobro parcial), `sound.ts`, `backNavigation.ts`, `imageCompress.ts`.
-- `public/sw.js` — caché del service worker (`CACHE_NAME`, actual: `comanda-local-v28`).
+- `public/sw.js` — caché del service worker (`CACHE_NAME`, actual: `comanda-local-v29`).
 - `tests/` — 9 suites (`node --test tests/*.test.ts`).
 
 ## 3b. Skills del repo (cargar según tarea)
@@ -59,6 +60,7 @@ npm run lint && npx tsc -b && npm test && npm run build
   - Mantener la rama de solo `bcvRate`/`bcvUpdatedAt` como **primera** en `settings/business` `allow update`.
   - No subir el límite de 3 canales ni validar `items[1..N]` en `closedTabs` sin medir el AST.
 - **Pagos mixtos y cuentas en `$0`:** máximo **3 canales simultáneos** (`MAX_MIXED_PAYMENT_CHANNELS = 3`) sincronizado entre `src/data/accounting.ts`, `src/components/PaymentCollector.tsx` y `firestore.rules`. Si `totalUsd === 0 && totalBs === 0`, emitir `payments: []`. Pasar siempre por `normalizeBalancedAllocations` al cobrar, liquidar deudas o editar pagos.
+- **Sincronización y consumo interno:** las mutaciones de ítems en `openTabs` usan `mutateOpenTabItemsTx` (`lineKey`/`lineId` estable). Cancelar o reportar merma en Cocina/Barra crea `stationAlerts` y avisa a Caja. Las cuentas con `kind: 'interno'` cerradas como `status: 'voided'` van a `Anuladas / Interno` sin impactar Fondo Caja ni ingresos.
 - **Privacidad de montos:** 3 estados (`hidden` `**` por defecto, `partial`, `full`); el texto para WhatsApp siempre genera montos reales.
 - **Preferencias por dispositivo:** guardar en `localStorage` (ej. `comanda_local_sidebar_compact_v1`, silencio de alertas en `src/utils/sound.ts`), nunca en `settings/business`.
 - **Caché de actualización:** en cambios visibles de UI o lógica, subir `CACHE_NAME` en `public/sw.js` (no hace falta si solo cambia documentación).

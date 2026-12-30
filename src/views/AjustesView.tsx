@@ -33,6 +33,8 @@ interface AjustesViewProps {
   privacyAutoHideMinutes?: PrivacyAutoHideMinutes;
   onChangePrivacyAutoHideMinutes?: (minutes: PrivacyAutoHideMinutes) => void;
   onOpenQrMenu?: () => void;
+  onSyncV2Catalog?: () => void;
+  hasPendingV2Upgrade?: boolean;
 }
 
 export function AjustesView({
@@ -52,6 +54,8 @@ export function AjustesView({
   privacyAutoHideMinutes = DEFAULT_PRIVACY_AUTO_HIDE_MINUTES,
   onChangePrivacyAutoHideMinutes,
   onOpenQrMenu,
+  onSyncV2Catalog,
+  hasPendingV2Upgrade = false,
 }: AjustesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draftRate, setDraftRate] = useState<string | null>(null);
@@ -377,6 +381,32 @@ export function AjustesView({
                 onClick={onOpenQrMenu}
               >
                 Abrir / Imprimir QR del Menú
+              </button>
+            </section>
+          )}
+
+          {onSyncV2Catalog && (
+            <section className="card form-stack" aria-label="Tobos e insumos base">
+              <div className="section-header">
+                <div>
+                  <h3 className="section-title" style={{ fontSize: '0.96rem' }}>
+                    Tobos por rondas e insumos base
+                  </h3>
+                  <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    Crea Tobo x10 ($12), activa rondas en Solera Verde ($14), apaga tobos viejos
+                    y carga insumos editables de Cocina y Barra (sin borrar historial).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                id="btn-ajustes-sync-v2"
+                className={`btn btn-block ${hasPendingV2Upgrade ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={onSyncV2Catalog}
+              >
+                {hasPendingV2Upgrade
+                  ? 'Cargar Tobos e insumos base ahora'
+                  : 'Verificar / actualizar Tobos e insumos base'}
               </button>
             </section>
           )}

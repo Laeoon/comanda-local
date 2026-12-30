@@ -916,6 +916,43 @@ describe('extractJuridicoPayments', () => {
     assert.equal(entries[1].amountBs, 22763.04);
     assert.equal(entries[1].receiptId, 'rcpt_abc');
   });
+
+  it('excludes voided internal/courtesy tabs (kind: interno) from closure totals and cash fund', () => {
+    const tabs: ClosedTab[] = [
+      {
+        id: 'int_1',
+        nombre: 'Consumo Jefe',
+        kind: 'interno',
+        closedAt: '2026-12-30T20:00:00.000Z',
+        dayKey: '2026-12-30',
+        bcvRateSnapshot: 950,
+        status: 'voided',
+        payments: [],
+        tipUsd: 0,
+        tipBs: 0,
+        voidReason: 'Consumo interno · Jefe',
+        voidNote: 'Amigo del jefe',
+        voidedAt: '2026-12-30T20:00:00.000Z',
+        voidedByUid: 'u_caja',
+        voidedByName: 'Caja',
+        totalUsd: 18,
+        totalBs: 17100,
+        items: [],
+      },
+    ];
+    const summary = computeClosureSummary(
+      tabs,
+      CANONICAL_PAYMENT_CHANNELS,
+      { usd: 11, bs: 1100 },
+    );
+    assert.equal(summary.totalCobrado.usd, 0);
+    assert.equal(summary.totalCobrado.bs, 0);
+    assert.equal(summary.deuda.usd, 0);
+    assert.equal(summary.totalVentas.usd, 0);
+    assert.equal(summary.propinas.usd, 0);
+    assert.equal(summary.cashFund.usd, 11);
+    assert.equal(summary.cashFund.bs, 1100);
+  });
 });
 
 
