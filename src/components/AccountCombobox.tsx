@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OpenTab } from '../types.ts';
+import { isDesktopViewport } from '../utils/alerts.ts';
 import { normalizeText } from '../utils/format.ts';
 import { IconPlus, IconSearch } from './Icons';
 
@@ -9,9 +10,22 @@ interface AccountComboboxProps {
   activeTabId?: string | null;
   placeholder?: string;
   ariaLabel?: string;
+  autoFocusDesktop?: boolean;
+  captureTypingOnDesktop?: boolean;
   onSelectTab: (tabId: string) => void;
   onCreateTab: (name: string) => void;
   onQueryChange?: (query: string) => void;
+}
+
+function isEditableElement(el: Element | null): boolean {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return el.isContentEditable;
+}
+
+function hasOpenModal(): boolean {
+  return Boolean(document.querySelector('[role="dialog"], .sheet-backdrop'));
 }
 
 export function AccountCombobox({
@@ -20,13 +34,58 @@ export function AccountCombobox({
   activeTabId = null,
   placeholder = 'Buscar o crear cuenta…',
   ariaLabel = 'Buscar o crear cuenta',
+  autoFocusDesktop = false,
+  captureTypingOnDesktop = false,
   onSelectTab,
   onCreateTab,
   onQueryChange,
 }: AccountComboboxProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const queryRef = useRef('');
+  const onQueryChangeRef = useRef(onQueryChange);
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    queryRef.current = query;
+  }, [query]);
+
+  useEffect(() => {
+    onQueryChangeRef.current = onQueryChange;
+  }, [onQueryChange]);
+
+  useEffect(() => {
+    if (!autoFocusDesktop || !isDesktopViewport()) return;
+    const timer = window.setTimeout(() => {
+      if (hasOpenModal()) return;
+      if (isEditableElement(document.activeElement)) return;
+      inputRef.current?.focus({ preventScroll: true });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [autoFocusDesktop]);
+
+  useEffect(() => {
+    if (!captureTypingOnDesktop) return;
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (!isDesktopViewport()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length !== 1) return;
+      if (hasOpenModal()) return;
+      const active = document.activeElement;
+      if (isEditableElement(active)) return;
+      const input = inputRef.current;
+      if (!input) return;
+      e.preventDefault();
+      input.focus({ preventScroll: true });
+      setFocused(true);
+      const next = (queryRef.current + e.key).slice(0, 32);
+      queryRef.current = next;
+      setQuery(next);
+      onQueryChangeRef.current?.(next);
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [captureTypingOnDesktop]);
 
   const trimmed = query.trim();
   const normalizedQuery = useMemo(() => normalizeText(trimmed), [trimmed]);
@@ -58,6 +117,7 @@ export function AccountCombobox({
   const canCreate = trimmed.length > 0 && !hasExactMatch;
 
   const updateQuery = (next: string) => {
+    queryRef.current = next;
     setQuery(next);
     onQueryChange?.(next);
   };
