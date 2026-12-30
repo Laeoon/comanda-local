@@ -1,0 +1,432 @@
+/* ==========================================================================
+   PLAY · CAFÉ — Carta Pública QR (Warm Evening Bistro / Vinyl Lounge)
+   Self-contained, zero external font requests, dual $ / Bs without BCV rate.
+   ========================================================================== */
+
+.pm-shell {
+  min-height: 100dvh;
+  background: #141210;
+  color: #f5efe4;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  padding: 0 0 64px;
+}
+
+.pm-shell ::selection {
+  background: rgba(223, 87, 87, 0.35);
+  color: #faf6ee;
+}
+
+.pm-container {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 0 18px;
+}
+
+/* Header / Masthead */
+.pm-hero {
+  padding: 28px 0 22px;
+  border-bottom: 1px solid rgba(212, 163, 115, 0.18);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.pm-emblem {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: #1d1916;
+  border: 1px solid rgba(212, 163, 115, 0.24);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.7);
+}
+
+.pm-title {
+  margin: 0;
+  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  font-size: clamp(1.85rem, 6vw, 2.55rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+  color: #f7f2e8;
+}
+
+.pm-tagline {
+  margin: 0;
+  font-size: 0.9rem;
+  letter-spacing: 0.04em;
+  color: #c2b6a6;
+}
+
+.pm-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: #1d1916;
+  border: 1px solid rgba(212, 163, 115, 0.22);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #dfd4c4;
+}
+
+.pm-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #84c995;
+  flex-shrink: 0;
+}
+
+/* Sticky Controls (Search + Categories) */
+.pm-controls {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(20, 18, 16, 0.94);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(212, 163, 115, 0.14);
+  padding: 14px 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pm-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pm-search-icon {
+  position: absolute;
+  left: 14px;
+  color: #b8ac9d;
+  display: inline-flex;
+  pointer-events: none;
+}
+
+.pm-search-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 38px 0 42px;
+  border-radius: 12px;
+  border: 1px solid rgba(212, 163, 115, 0.2);
+  background: #1d1916;
+  color: #f5efe4;
+  font-size: 0.92rem;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.pm-search-input::placeholder {
+  color: #9e9182;
+}
+
+.pm-search-input:focus {
+  outline: none;
+  border-color: rgba(223, 87, 87, 0.65);
+  background: #241f1b;
+}
+
+.pm-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.pm-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: #c2b6a6;
+  font-size: 1.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pm-search-clear:hover {
+  color: #f5efe4;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.pm-cats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.pm-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.pm-cat-chip {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 9999px;
+  border: 1px solid rgba(212, 163, 115, 0.18);
+  background: #1d1916;
+  color: #cfc3b3;
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.pm-cat-chip:hover {
+  border-color: rgba(212, 163, 115, 0.36);
+  color: #f5efe4;
+}
+
+.pm-cat-chip.is-active {
+  background: #f5efe4;
+  border-color: #f5efe4;
+  color: #141210;
+}
+
+/* Menu Sections */
+.pm-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+  padding-top: 26px;
+}
+
+.pm-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(212, 163, 115, 0.24);
+  margin-bottom: 12px;
+}
+
+.pm-section-title {
+  margin: 0;
+  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  font-size: 1.48rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #f7f2e8;
+}
+
+.pm-section-count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #b8ac9d;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pm-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+/* Menu Item Row */
+.pm-item {
+  padding: 15px 16px;
+  border-radius: 14px;
+  background: #1d1916;
+  border: 1px solid rgba(212, 163, 115, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.pm-item:hover {
+  border-color: rgba(212, 163, 115, 0.3);
+  background: #231e1a;
+}
+
+.pm-item-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pm-item-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.pm-item-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pm-item-name {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #f7f2e8;
+  line-height: 1.28;
+}
+
+.pm-item-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(223, 87, 87, 0.16);
+  color: #f4a8a8;
+  border: 1px solid rgba(223, 87, 87, 0.3);
+}
+
+.pm-item-desc {
+  margin: 5px 0 0;
+  font-size: 0.85rem;
+  line-height: 1.44;
+  color: #c2b6a6;
+  max-width: 60ch;
+}
+
+/* Dual Currency Price Block ($ and Bs — NO BCV rate) */
+.pm-price-col {
+  text-align: right;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.pm-price-usd {
+  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  font-size: 1.22rem;
+  font-weight: 700;
+  color: #faf6ee;
+  line-height: 1.1;
+}
+
+.pm-price-bs {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #d4b082;
+  line-height: 1.2;
+}
+
+/* Option Groups */
+.pm-options {
+  padding-top: 9px;
+  border-top: 1px solid rgba(212, 163, 115, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pm-option-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.pm-option-label {
+  color: #c2b6a6;
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.pm-option-chip {
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: #27211d;
+  border: 1px solid rgba(212, 163, 115, 0.16);
+  color: #ebe2d3;
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+/* Empty / Loading / Error */
+.pm-state-box {
+  margin: 40px auto;
+  padding: 36px 20px;
+  border-radius: 16px;
+  background: #1d1916;
+  border: 1px solid rgba(212, 163, 115, 0.16);
+  text-align: center;
+  color: #cfc3b3;
+}
+
+.pm-state-title {
+  margin: 0 0 6px;
+  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  font-size: 1.24rem;
+  color: #f5efe4;
+}
+
+/* Footer */
+.pm-footer {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(212, 163, 115, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: #b8ac9d;
+  font-size: 0.8rem;
+}
+
+.pm-footer-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pm-refresh-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  border: 1px solid rgba(212, 163, 115, 0.22);
+  background: #1d1916;
+  color: #e6dccb;
+  font-size: 0.8rem;
+  font-weight: 600;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.pm-refresh-btn:hover {
+  border-color: rgba(212, 163, 115, 0.44);
+  background: #27211d;
+}
+
+.pm-shell button:focus-visible,
+.pm-shell input:focus-visible {
+  outline: 2px solid #df5757;
+  outline-offset: 2px;
+}
+
+@media (min-width: 720px) {
+  .pm-hero {
+    padding: 38px 0 28px;
+  }
+
+  .pm-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}

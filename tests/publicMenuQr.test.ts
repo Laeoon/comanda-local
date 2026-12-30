@@ -91,6 +91,17 @@ describe('Public QR menu projection (publicMenu/current)', () => {
     assert.equal('usageCount' in doc.items[0], false);
   });
 
+  it('keeps silent Bs calculation capability without exposing BCV rate UI text', async () => {
+    const fs = await import('node:fs');
+    const source = fs.readFileSync(
+      new URL('../src/views/PublicMenuView.tsx', import.meta.url),
+      'utf8',
+    );
+    assert.equal(/bcv-badge|formatRate|\bBCV\b/i.test(source), false);
+    assert.equal(source.includes('formatUsd('), true);
+    assert.equal(source.includes('formatBs('), true);
+  });
+
   it('builds and detects ?menu=1 URL cleanly', () => {
     const url = getPublicMenuUrl('https://laeoon.github.io', '/comanda-local/');
     assert.equal(url, 'https://laeoon.github.io/comanda-local/?menu=1');
