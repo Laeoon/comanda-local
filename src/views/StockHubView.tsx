@@ -23,6 +23,7 @@ interface StockHubViewProps {
   bcvRate: number;
   hasPendingV2Upgrade?: boolean;
   onSyncV2Catalog?: () => void;
+  onOpenMenuCurator?: () => void;
   onAddProduct: (data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProduct: (id: string, data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProductOptions?: (productId: string, optionGroups: ProductOptionGroup[]) => void;
@@ -84,6 +85,7 @@ export function StockHubView({
   bcvRate,
   hasPendingV2Upgrade = false,
   onSyncV2Catalog,
+  onOpenMenuCurator,
   onAddProduct,
   onUpdateProduct,
   onUpdateProductOptions,
@@ -523,6 +525,7 @@ export function StockHubView({
           onUpdateProduct={onUpdateProduct}
           onUpdateProductOptions={onUpdateProductOptions}
           onSaveStockItem={allowedStockAreas.length > 0 ? onSaveStockItem : undefined}
+          onOpenMenuCurator={onOpenMenuCurator}
           onDeleteProduct={onDeleteProduct}
           onAdjustStock={onAdjustStock}
           onSetStock={onSetStock}

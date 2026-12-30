@@ -217,6 +217,15 @@ function sanitizeProduct(raw: unknown, index: number): Product | null {
   const mixerChoices = sanitizeMixerChoices(raw.mixerChoices);
   const recipe = sanitizeRecipe(raw.recipe);
 
+  const description =
+    typeof raw.description === 'string' && raw.description.trim()
+      ? raw.description.trim().slice(0, 200)
+      : undefined;
+  const sortOrder =
+    typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder)
+      ? Math.max(0, Math.min(9999, Math.floor(raw.sortOrder)))
+      : undefined;
+
   return {
     id,
     nombre,
@@ -229,6 +238,11 @@ function sanitizeProduct(raw: unknown, index: number): Product | null {
     ...(station ? { station } : {}),
     ...(typeof raw.isQuickBeer === 'boolean' ? { isQuickBeer: raw.isQuickBeer } : {}),
     ...(typeof raw.isService === 'boolean' ? { isService: raw.isService } : {}),
+    ...(description ? { description } : {}),
+    ...(typeof raw.showInPublicMenu === 'boolean'
+      ? { showInPublicMenu: raw.showInPublicMenu }
+      : {}),
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
     ...(removableIngredients && removableIngredients.length > 0
       ? { removableIngredients }
       : {}),

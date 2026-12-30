@@ -190,3 +190,59 @@ describe('splitTabItemsByLineKey', () => {
     assert.equal(result.nextSourceItems[1].cantidad, 1);
   });
 });
+
+describe('validateAndMigrateState product public menu curation fields', () => {
+  it('preserves description, showInPublicMenu, and clamped sortOrder on products', () => {
+    const raw = {
+      schemaVersion: SCHEMA_VERSION,
+      updatedAt: '2026-12-30T20:00:00.000Z',
+      settings: {
+        bcvRate: 55.5,
+        bcvUpdatedAt: '2026-12-30T18:00:00.000Z',
+        businessName: 'PLAY · CAFÉ',
+        theme: 'caribe_dark',
+        paymentChannels: [],
+        defaultCashFund: { usd: 20, bs: 500 },
+        shiftCutoffHour: 6,
+      },
+      products: [
+        {
+          id: 'prod_mani',
+          nombre: 'Maní',
+          categoria: 'Otros',
+          precioUsd: 2,
+          stock: 10,
+          stockMinimo: 2,
+          usageCount: 3,
+          available: true,
+          showInPublicMenu: false,
+          sortOrder: 40,
+          description: '  Salado por aparte  ',
+        },
+        {
+          id: 'prod_clamp',
+          nombre: 'Especial',
+          categoria: 'Otros',
+          precioUsd: 5,
+          stock: 5,
+          stockMinimo: 1,
+          usageCount: 0,
+          sortOrder: 12000,
+        },
+      ],
+      openTabs: [],
+      closedTabs: [],
+      cashFundsByDay: {},
+      activeTabId: null,
+    };
+
+    const res = validateAndMigrateState(raw);
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    assert.equal(res.state.products[0].showInPublicMenu, false);
+    assert.equal(res.state.products[0].sortOrder, 40);
+    assert.equal(res.state.products[0].description, 'Salado por aparte');
+    assert.equal(res.state.products[1].sortOrder, 9999);
+    assert.equal('showInPublicMenu' in res.state.products[1], false);
+  });
+});

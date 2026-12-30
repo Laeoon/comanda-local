@@ -30,6 +30,7 @@ interface InventarioViewProps {
   onUpdateProduct: (id: string, data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProductOptions?: (productId: string, optionGroups: ProductOptionGroup[]) => void;
   onSaveStockItem?: (item: StockItem) => void;
+  onOpenMenuCurator?: () => void;
   onDeleteProduct: (id: string) => void;
   onAdjustStock: (id: string, delta: number) => void;
   onSetStock: (id: string, stock: number) => void;
@@ -51,6 +52,7 @@ export function InventarioView({
   onUpdateProduct,
   onUpdateProductOptions,
   onSaveStockItem,
+  onOpenMenuCurator,
   onDeleteProduct,
   onAdjustStock,
   onSetStock,
@@ -70,6 +72,9 @@ export function InventarioView({
   const [precioRaw, setPrecioRaw] = useState('');
   const [stockRaw, setStockRaw] = useState('0');
   const [minStockRaw, setMinStockRaw] = useState('5');
+  const [descriptionRaw, setDescriptionRaw] = useState('');
+  const [showInPublicMenu, setShowInPublicMenu] = useState(true);
+  const [sortOrderRaw, setSortOrderRaw] = useState('');
   const [isTobo, setIsTobo] = useState(false);
   const [toboUnitsRaw, setToboUnitsRaw] = useState('10');
   const [toboBeerIds, setToboBeerIds] = useState<string[]>([]);
@@ -199,6 +204,9 @@ export function InventarioView({
     setPrecioRaw('');
     setStockRaw('10');
     setMinStockRaw('5');
+    setDescriptionRaw('');
+    setShowInPublicMenu(true);
+    setSortOrderRaw('');
     setIsTobo(false);
     setToboUnitsRaw('10');
     setToboBeerIds([]);
@@ -220,6 +228,9 @@ export function InventarioView({
     setPrecioRaw(product.precioUsd.toFixed(2));
     setStockRaw(String(product.stock));
     setMinStockRaw(String(product.stockMinimo));
+    setDescriptionRaw(product.description ?? '');
+    setShowInPublicMenu(product.showInPublicMenu !== false);
+    setSortOrderRaw(typeof product.sortOrder === 'number' ? String(product.sortOrder) : '');
     setIsTobo(Boolean(product.isTobo));
     setToboUnitsRaw(String(product.toboUnits ?? 10));
     setToboBeerIds(product.toboBeerIds ? [...product.toboBeerIds] : []);
@@ -246,6 +257,12 @@ export function InventarioView({
     }
     const stock = Math.max(0, Math.floor(Number.parseInt(stockRaw || '0', 10) || 0));
     const stockMinimo = Math.max(0, Math.floor(Number.parseInt(minStockRaw || '0', 10) || 0));
+    const trimmedDesc = descriptionRaw.trim().slice(0, 200);
+    const parsedOrder =
+      sortOrderRaw.trim() !== '' ? Number.parseInt(sortOrderRaw.trim(), 10) : Number.NaN;
+    const sortOrder = Number.isFinite(parsedOrder)
+      ? Math.max(0, Math.min(9999, parsedOrder))
+      : undefined;
     const existing = editingId ? products.find((p) => p.id === editingId) : undefined;
     const toboUnits = Math.max(1, Math.min(50, Math.floor(Number.parseInt(toboUnitsRaw || '10', 10) || 10)));
 
@@ -256,7 +273,6 @@ export function InventarioView({
             station: existing.station,
             isQuickBeer: existing.isQuickBeer,
             isService: existing.isService,
-            description: existing.description,
             optionGroups: existing.optionGroups,
             removableIngredients: existing.removableIngredients,
             extras: existing.extras,
@@ -269,6 +285,9 @@ export function InventarioView({
       precioUsd: round2(price),
       stock,
       stockMinimo,
+      description: trimmedDesc || undefined,
+      showInPublicMenu,
+      sortOrder,
       isTobo: isTobo || undefined,
       toboUnits: isTobo ? toboUnits : undefined,
       toboBeerIds: isTobo && toboBeerIds.length > 0 ? toboBeerIds : undefined,
@@ -295,15 +314,27 @@ export function InventarioView({
           </p>
         </div>
         {canEditCatalog && (
-          <button
-            type="button"
-            id="btn-add-product"
-            className="btn btn-primary btn-sm"
-            onClick={openCreateForm}
-          >
-            <IconPlus size={17} />
-            <span>Nuevo</span>
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {onOpenMenuCurator && (
+              <button
+                type="button"
+                id="btn-open-menu-curator"
+                className="btn btn-secondary btn-sm"
+                onClick={onOpenMenuCurator}
+              >
+                Menú QR
+              </button>
+            )}
+            <button
+              type="button"
+              id="btn-add-product"
+              className="btn btn-primary btn-sm"
+              onClick={openCreateForm}
+            >
+              <IconPlus size={17} />
+              <span>Nuevo</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -394,6 +425,9 @@ export function InventarioView({
                               ? `Bajo (mín. ${product.stockMinimo})`
                               : `OK (mín. ${product.stockMinimo})`}
                         </span>
+                      )}
+                      {product.showInPublicMenu === false && (
+                        <span className="status-pill neutral">Oculto QR</span>
                       )}
                       {product.isTobo && (
                         <span className="status-pill debt tabular">
@@ -684,6 +718,52 @@ export function InventarioView({
                 className="field-input tabular"
                 value={minStockRaw}
                 onChange={(e) => setMinStockRaw(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* Independent Public QR Menu Controls */}
+          <div className="card-elevated form-stack" style={{ gap: 8 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.88rem', fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                id="prod-show-public-menu"
+                checked={showInPublicMenu}
+                onChange={(e) => setShowInPublicMenu(e.target.checked)}
+              />
+              <span>Mostrar en Menú QR</span>
+            </label>
+            <span className="field-hint">
+              Independiente de Caja (puedes dejar maní, cigarros o tobos ON en Caja y ocultos en el QR).
+            </span>
+            <div className="field-group">
+              <label className="field-label" htmlFor="prod-description">
+                Descripción corta (opcional)
+              </label>
+              <input
+                id="prod-description"
+                type="text"
+                className="field-input"
+                value={descriptionRaw}
+                onChange={(e) => setDescriptionRaw(e.target.value)}
+                placeholder="Ej. 6 tequeños mixtos con salsa."
+                maxLength={200}
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="prod-sort-order">
+                Orden en categoría (opcional)
+              </label>
+              <input
+                id="prod-sort-order"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={9999}
+                className="field-input tabular"
+                value={sortOrderRaw}
+                onChange={(e) => setSortOrderRaw(e.target.value)}
+                placeholder="Automático (menor sale primero)"
               />
             </div>
           </div>

@@ -547,6 +547,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'nombre', 'categoria', 'precioUsd', 'stock', 'stockMinimo', 'usageCount',
           'available', 'station', 'isQuickBeer', 'isService', 'description',
+          'showInPublicMenu', 'sortOrder',
           'optionGroups', 'isTobo', 'toboUnits', 'toboBeerIds',
           'removableIngredients', 'extras', 'mixerChoices', 'recipe'
         ])
@@ -562,6 +563,8 @@ service cloud.firestore {
         && isOptionalBool(data, 'isQuickBeer')
         && isOptionalBool(data, 'isService')
         && isOptionalString(data, 'description', 200)
+        && isOptionalBool(data, 'showInPublicMenu')
+        && isOptionalNumberRange(data, 'sortOrder', 0, 9999)
         && isOptionalListMax(data, 'optionGroups', 10)
         && isOptionalBool(data, 'isTobo')
         && isOptionalNumberRange(data, 'toboUnits', 1, 50)

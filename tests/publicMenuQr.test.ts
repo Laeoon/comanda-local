@@ -119,6 +119,104 @@ describe('Public QR menu projection (publicMenu/current)', () => {
     assert.equal(css.toLowerCase().includes('#df5757'), true);
   });
 
+  it('hides showInPublicMenu: false products even when ON in Caja and sorts by sortOrder then name', () => {
+    const products: Product[] = [
+      {
+        id: 'prod_mani',
+        nombre: 'Maní salado',
+        categoria: 'Otros',
+        precioUsd: 2,
+        stock: 30,
+        stockMinimo: 5,
+        usageCount: 10,
+        available: true,
+        showInPublicMenu: false,
+      },
+      {
+        id: 'prod_cigarros',
+        nombre: 'Cigarros',
+        categoria: 'Otros',
+        precioUsd: 4,
+        stock: 15,
+        stockMinimo: 2,
+        usageCount: 25,
+        available: true,
+        showInPublicMenu: false,
+      },
+      {
+        id: 'prod_tobo_evento',
+        nombre: 'Tobo Evento',
+        categoria: 'Tobos',
+        precioUsd: 18,
+        stock: 10,
+        stockMinimo: 1,
+        usageCount: 5,
+        available: true,
+        isTobo: true,
+        showInPublicMenu: false,
+      },
+      {
+        id: 'prod_zeta',
+        nombre: 'Zeta Burger',
+        categoria: 'Hamburguesas',
+        precioUsd: 7,
+        stock: 10,
+        stockMinimo: 2,
+        usageCount: 1,
+        available: true,
+        sortOrder: 10,
+      },
+      {
+        id: 'prod_alfa',
+        nombre: 'Alfa Burger',
+        categoria: 'Hamburguesas',
+        precioUsd: 6,
+        stock: 10,
+        stockMinimo: 2,
+        usageCount: 1,
+        available: true,
+        sortOrder: 20,
+      },
+      {
+        id: 'prod_beta_default',
+        nombre: 'Beta Burger',
+        categoria: 'Hamburguesas',
+        precioUsd: 6.5,
+        stock: 10,
+        stockMinimo: 2,
+        usageCount: 1,
+        available: true,
+        // showInPublicMenu omitted -> defaults to visible; sortOrder omitted -> goes after explicit orders
+      },
+      {
+        id: 'prod_alfa_default',
+        nombre: 'Amapola Burger',
+        categoria: 'Hamburguesas',
+        precioUsd: 6.5,
+        stock: 10,
+        stockMinimo: 2,
+        usageCount: 1,
+        available: true,
+      },
+    ];
+
+    const doc = buildPublicMenuDocument(
+      { businessName: 'PLAY · CAFÉ', bcvRate: 52.4 },
+      products,
+      [],
+      NOW,
+    );
+
+    assert.deepEqual(
+      doc.items.map((item) => item.id),
+      ['prod_zeta', 'prod_alfa', 'prod_alfa_default', 'prod_beta_default'],
+    );
+    assert.equal(doc.items[0].sortOrder, 10);
+    assert.equal(doc.items[1].sortOrder, 20);
+    assert.equal('sortOrder' in doc.items[2], false);
+    assert.equal('showInPublicMenu' in doc.items[0], false);
+  });
+
   it('builds and detects ?menu=1 URL cleanly', () => {
     const url = getPublicMenuUrl('https://laeoon.github.io', '/comanda-local/');
     assert.equal(url, 'https://laeoon.github.io/comanda-local/?menu=1');

@@ -5,6 +5,7 @@ import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
 import {
   buildPublicMenuDocument,
   resolvePublicBrandName,
+  sortPublicMenuItems,
   type PublicMenuDocument,
 } from '../data/publicMenu.ts';
 import { loadState } from '../data/storage.ts';
@@ -92,7 +93,7 @@ export function PublicMenuView() {
     }
     return sortCategoriesByMenuOrder(map.keys()).map((cat) => ({
       categoria: cat,
-      items: map.get(cat) ?? [],
+      items: sortPublicMenuItems(map.get(cat) ?? []),
     }));
   }, [menu, category, query]);
 

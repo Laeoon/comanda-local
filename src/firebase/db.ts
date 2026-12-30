@@ -962,6 +962,38 @@ export async function deletePendingToboDoc(toboId: string): Promise<void> {
   await deleteDoc(doc(db, 'pendingTobos', toboId));
 }
 
+export interface PublicMenuProductPatch {
+  id: string;
+  showInPublicMenu?: boolean;
+  sortOrder?: number;
+  description?: string;
+}
+
+export async function updateProductsPublicMenuBatch(
+  patches: PublicMenuProductPatch[],
+): Promise<void> {
+  if (patches.length === 0) return;
+  for (let i = 0; i < patches.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const patch of patches.slice(i, i + 400)) {
+      const payload: Record<string, unknown> = {};
+      if (typeof patch.showInPublicMenu === 'boolean') {
+        payload.showInPublicMenu = patch.showInPublicMenu;
+      }
+      if (typeof patch.sortOrder === 'number' && Number.isFinite(patch.sortOrder)) {
+        payload.sortOrder = Math.max(0, Math.min(9999, Math.floor(patch.sortOrder)));
+      }
+      if (typeof patch.description === 'string') {
+        payload.description = patch.description.trim().slice(0, 200);
+      }
+      if (Object.keys(payload).length > 0) {
+        batch.update(doc(db, 'products', patch.id), payload);
+      }
+    }
+    await batch.commit();
+  }
+}
+
 export async function savePublicMenuDoc(menu: PublicMenuDocument): Promise<void> {
   await setDoc(doc(db, 'publicMenu', 'current'), stripUndefined(menu));
 }

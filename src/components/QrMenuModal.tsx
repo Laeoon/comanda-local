@@ -9,10 +9,17 @@ interface QrMenuModalProps {
   open: boolean;
   businessName: string;
   onClose: () => void;
+  onOpenCurator?: () => void;
   onNotify: (message: string, tone?: 'success' | 'warn' | 'danger' | 'neutral') => void;
 }
 
-export function QrMenuModal({ open, businessName, onClose, onNotify }: QrMenuModalProps) {
+export function QrMenuModal({
+  open,
+  businessName,
+  onClose,
+  onOpenCurator,
+  onNotify,
+}: QrMenuModalProps) {
   const menuUrl = useMemo(() => getPublicMenuUrl(), []);
   const qr = useMemo(() => generateQrSvg(menuUrl), [menuUrl]);
 
@@ -99,6 +106,17 @@ export function QrMenuModal({ open, businessName, onClose, onNotify }: QrMenuMod
             Ver menú
           </a>
         </div>
+
+        {onOpenCurator && (
+          <button
+            type="button"
+            id="btn-qr-open-curator"
+            className="btn btn-ghost btn-block"
+            onClick={onOpenCurator}
+          >
+            Editar qué se muestra en el menú QR
+          </button>
+        )}
       </div>
     </BottomSheet>
   );

@@ -13,10 +13,12 @@ import {
   setProductsAvailabilityBatch,
   updateBossInboxStatusDoc,
   updateProductOptionGroupsDoc,
+  updateProductsPublicMenuBatch,
   updateProductStockDoc,
   upsertOpenTabDoc,
   upsertProductDoc,
   upsertStockItemDoc,
+  type PublicMenuProductPatch,
 } from '../firebase/db.ts';
 import { buildV2CatalogAndStockUpgrade } from '../data/starterStock.ts';
 import type {
@@ -549,10 +551,55 @@ export function useInventoryActions({
     }
   };
 
+  const handleUpdatePublicMenuBatch = (
+    patches: PublicMenuProductPatch[],
+    feedbackMessage?: string,
+  ) => {
+    if (patches.length === 0) return;
+    const nowIso = new Date().toISOString();
+    if (useCloud) {
+      void updateProductsPublicMenuBatch(patches)
+        .then(() => {
+          if (feedbackMessage) showToast(feedbackMessage, 'success');
+        })
+        .catch(() => {
+          showToast('No se pudo actualizar el menú QR.', 'danger');
+        });
+    } else {
+      const patchMap = new Map(patches.map((patch) => [patch.id, patch]));
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        products: prev.products.map((p) => {
+          const patch = patchMap.get(p.id);
+          if (!patch) return p;
+          const nextDesc =
+            typeof patch.description === 'string'
+              ? patch.description.trim().slice(0, 200) || undefined
+              : p.description;
+          const nextOrder =
+            typeof patch.sortOrder === 'number' && Number.isFinite(patch.sortOrder)
+              ? Math.max(0, Math.min(9999, Math.floor(patch.sortOrder)))
+              : p.sortOrder;
+          return {
+            ...p,
+            ...(typeof patch.showInPublicMenu === 'boolean'
+              ? { showInPublicMenu: patch.showInPublicMenu }
+              : {}),
+            description: nextDesc,
+            sortOrder: nextOrder,
+          };
+        }),
+      }));
+      if (feedbackMessage) showToast(feedbackMessage, 'success');
+    }
+  };
+
   return {
     handleAddProduct,
     handleUpdateProduct,
     handleUpdateProductOptionGroups,
+    handleUpdatePublicMenuBatch,
     handleDeleteProduct,
     handleAdjustStock,
     handleSetStock,

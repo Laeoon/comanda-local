@@ -20,6 +20,7 @@ export interface PublicMenuItem {
   categoria: string;
   precioUsd: number;
   description?: string;
+  sortOrder?: number;
   optionGroups?: PublicMenuOptionGroup[];
 }
 
@@ -28,6 +29,22 @@ export interface PublicMenuDocument {
   bcvRate: number;
   updatedAt: string;
   items: PublicMenuItem[];
+}
+
+export function normalizePublicMenuSortOrder(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  return Math.max(0, Math.min(9999, Math.floor(raw)));
+}
+
+export function sortPublicMenuItems<T extends { nombre: string; sortOrder?: number }>(
+  items: readonly T[],
+): T[] {
+  return [...items].sort((a, b) => {
+    const orderA = normalizePublicMenuSortOrder(a.sortOrder) ?? 9999;
+    const orderB = normalizePublicMenuSortOrder(b.sortOrder) ?? 9999;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.nombre.localeCompare(b.nombre, 'es');
+  });
 }
 
 export function resolvePublicBrandName(rawName?: string): string {
@@ -49,7 +66,8 @@ export function getPublicMenuUrl(origin?: string, pathname?: string): string {
 
 /**
  * Projects live menu data into a strictly public, read-only document.
- * Hides unavailable / cascade-OFF products & options and strips all stock/cost/staff fields.
+ * Hides items with showInPublicMenu === false (independent of Caja availability),
+ * hides unavailable / cascade-OFF products & options, and strips stock/cost/staff fields.
  */
 export function buildPublicMenuDocument(
   settings: Pick<AppSettings, 'businessName' | 'bcvRate'>,
@@ -60,6 +78,7 @@ export function buildPublicMenuDocument(
   const items: PublicMenuItem[] = [];
 
   for (const p of products) {
+    if (p.showInPublicMenu === false) continue;
     if (!getEffectiveProductAvailability(p, stockItems).available) continue;
 
     const optionGroups: PublicMenuOptionGroup[] = [];
@@ -83,12 +102,14 @@ export function buildPublicMenuDocument(
       }
     }
 
+    const sortOrder = normalizePublicMenuSortOrder(p.sortOrder);
     items.push({
       id: p.id,
       nombre: p.nombre,
       categoria: p.categoria,
       precioUsd: round2(p.precioUsd),
       ...(p.description?.trim() ? { description: p.description.trim() } : {}),
+      ...(sortOrder !== undefined ? { sortOrder } : {}),
       ...(optionGroups.length > 0 ? { optionGroups } : {}),
     });
   }
@@ -97,7 +118,7 @@ export function buildPublicMenuDocument(
     businessName: resolvePublicBrandName(settings.businessName),
     bcvRate: round2(settings.bcvRate > 0 ? settings.bcvRate : 1),
     updatedAt,
-    items,
+    items: sortPublicMenuItems(items),
   };
 }
 

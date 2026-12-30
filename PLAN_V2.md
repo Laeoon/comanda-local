@@ -1,6 +1,6 @@
 # Plan Técnico: Comanda Local v2 (PLAY · CAFÉ — Caja First)
 
-> **Base:** `main` en `d9f070f` + Bloque 5 local · SW `comanda-local-v32` · **78/78 tests** (`31 suites`) · `firestore.rules` desplegadas en `comanda-local-4da53`.
+> **Base:** `main` en `4b0909d` + Bloque 6 local · SW `comanda-local-v33` · **80/80 tests** (`32 suites`) · `firestore.rules` **actualizadas localmente (pendiente despliegue)** para `showInPublicMenu` y `sortOrder`.
 
 Evolucionar **Comanda Local (PLAY · CAFÉ)** con flujos **DIY sin código** para Cocina y Barra, control real de inventario/tobos/opciones, alertas fuertes por estación, menú público por QR y rol híbrido de Mesero, preservando el historial en Firestore y el tope de **< 1,000 expresiones AST** en `firestore.rules`.
 
@@ -22,8 +22,8 @@ Evolucionar **Comanda Local (PLAY · CAFÉ)** con flujos **DIY sin código** par
 | **Bloque 3 — Menú Público por QR (`?menu=1`)** | ✅ Hecho | `08321bf` | `publicMenu/current` sin datos privados/stock, QR descargable/imprimible en Ajustes. |
 | **Bloque 4 — Rol Real del Mesero (Híbrido) + Botón QR** | ✅ Hecho | `a1655fa` | Tras el 1er pedido enviado, Mesero puro solo suma cervezas/tobos y lee estado/tobos. `Mesero + Cobro Soft` mantiene operación libre sin ver cierre de Caja. Botón `QR` en header. |
 | **Pulido en Vivo V2 (Menu sin BCV, Buscador PC, Sync, DIY y Cortesía)** | ✅ Hecho | `9f7ac18`, `f3c87ad`, `0f51024`, `271afd8`, `8fcf557` | Menú QR editorial Warm Dim Mode (`$`/`Bs` sin BCV), Sweet Temptations con `Pollo + Chuleta`, buscador PC siempre activo en `Mesas` y `Comanda`, `mutateOpenTabItemsTx` + `stationAlerts`, Merma en Opciones, buscador en Merma/Interno, `kind: 'interno'` → `Anuladas / Interno`, `ProductAssignmentSheet`, Tobos editables, fix desborde de botones en Tobo. |
-| **Bloque 5 — Paneles Laterales No Bloqueantes (estilo Detallado)** | ✅ Hecho (local) | pendiente de push | `BottomSheet` con `variant="drawer"` + `data-panel="drawer"`, `Escape` LIFO, 8 paneles operativos migrados a drawer lateral derecho en `>= 960px` (bottom-sheet en móvil), guardas en `AccountCombobox`, `ComandaStickyBar` y `DetailedSaleSheet`. |
-| **Bloque 6 — Curación del Menú QR (Orden y Descripciones)** | ⏳ Pendiente | — | Campo editable de descripción corta y orden manual (`sortOrder`) por producto en `InventarioView` y `PublicMenuView`. |
+| **Bloque 5 — Paneles Laterales No Bloqueantes (estilo Detallado)** | ✅ Hecho | `4b0909d` | `BottomSheet` con `variant="drawer"` + `data-panel="drawer"`, `Escape` LIFO, 8 paneles operativos migrados a drawer lateral derecho en `>= 960px` (bottom-sheet en móvil), guardas en `AccountCombobox`, `ComandaStickyBar` y `DetailedSaleSheet`. CI OK. |
+| **Bloque 6 — Curación del Menú QR DIY (Visibilidad, Orden y Descripciones)** | ✅ Hecho (local) | pendiente de push y rules | `showInPublicMenu` independiente de Caja ON/OFF, `sortOrder`, `description` editable y drawer `PublicMenuCuratorSheet` (`En QR`/`Oculto`, bulk por categoría, `↑`/`↓`). Requiere desplegar `firestore.rules`. |
 
 ---
 

@@ -15,6 +15,7 @@ import {
   IconSettings,
 } from './components/Icons';
 import { ProductAvailabilitySheet } from './components/ProductAvailabilitySheet';
+import { PublicMenuCuratorSheet } from './components/PublicMenuCuratorSheet';
 import { QrMenuModal } from './components/QrMenuModal';
 import { applyToboDeliveryRound } from './data/options.ts';
 import { buildPublicMenuDocument } from './data/publicMenu.ts';
@@ -233,6 +234,7 @@ export default function App() {
   const [inboxSheetOpen, setInboxSheetOpen] = useState(false);
   const [availabilitySheetOpen, setAvailabilitySheetOpen] = useState(false);
   const [qrMenuOpen, setQrMenuOpen] = useState(false);
+  const [publicMenuCuratorOpen, setPublicMenuCuratorOpen] = useState(false);
   const publicMenuHashRef = useRef('');
   const [alertsMutedState, setAlertsMutedState] = useState<boolean>(() => isAlertsMuted());
   const [recentAlerts, setRecentAlerts] = useState<LiveAlertEvent[]>([]);
@@ -1092,6 +1094,7 @@ export default function App() {
     handleAddProduct,
     handleUpdateProduct,
     handleUpdateProductOptionGroups,
+    handleUpdatePublicMenuBatch,
     handleDeleteProduct,
     handleAdjustStock,
     handleSetStock,
@@ -1614,6 +1617,9 @@ export default function App() {
               onSyncV2Catalog={
                 permissions.isAdmin ? handleSyncV2CatalogAndStarterStock : undefined
               }
+              onOpenMenuCurator={
+                permissions.isAdmin ? () => setPublicMenuCuratorOpen(true) : undefined
+              }
               onAddProduct={handleAddProduct}
               onUpdateProduct={handleUpdateProduct}
               onUpdateProductOptions={handleUpdateProductOptionGroups}
@@ -1901,8 +1907,29 @@ export default function App() {
         open={qrMenuOpen}
         businessName={settings.businessName}
         onClose={() => setQrMenuOpen(false)}
+        onOpenCurator={
+          permissions.isAdmin
+            ? () => {
+                setQrMenuOpen(false);
+                setPublicMenuCuratorOpen(true);
+              }
+            : undefined
+        }
         onNotify={showToast}
       />
+
+      {permissions.isAdmin && (
+        <PublicMenuCuratorSheet
+          open={publicMenuCuratorOpen}
+          products={products}
+          onClose={() => setPublicMenuCuratorOpen(false)}
+          onApplyPatches={handleUpdatePublicMenuBatch}
+          onOpenQrModal={() => {
+            setPublicMenuCuratorOpen(false);
+            setQrMenuOpen(true);
+          }}
+        />
+      )}
 
       {permissions.canToggleProducts && (
         <ProductAvailabilitySheet

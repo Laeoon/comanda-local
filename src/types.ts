@@ -158,6 +158,10 @@ export interface Product {
   isQuickBeer?: boolean;
   isService?: boolean;
   description?: string;
+  /** Independent toggle for public QR menu (?menu=1). Defaults to true when omitted. */
+  showInPublicMenu?: boolean;
+  /** Optional display order inside its category in the public QR menu (lower first). */
+  sortOrder?: number;
   optionGroups?: ProductOptionGroup[];
   isTobo?: boolean;
   toboUnits?: number;
