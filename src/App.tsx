@@ -15,12 +15,15 @@ import {
   IconSettings,
 } from './components/Icons';
 import { ProductAvailabilitySheet } from './components/ProductAvailabilitySheet';
+import { QrMenuModal } from './components/QrMenuModal';
 import { applyToboDeliveryRound } from './data/options.ts';
+import { buildPublicMenuDocument } from './data/publicMenu.ts';
 import { loadState, saveState } from './data/storage.ts';
 import {
   adjustProductsStockTx,
   saveCashFundDoc,
   savePendingToboDoc,
+  savePublicMenuDoc,
   saveSettingsDoc,
   updateBcvRateDoc,
 } from './firebase/db.ts';
@@ -225,6 +228,8 @@ export default function App() {
   const [detailedSheetOpen, setDetailedSheetOpen] = useState(false);
   const [inboxSheetOpen, setInboxSheetOpen] = useState(false);
   const [availabilitySheetOpen, setAvailabilitySheetOpen] = useState(false);
+  const [qrMenuOpen, setQrMenuOpen] = useState(false);
+  const publicMenuHashRef = useRef('');
   const [alertsMutedState, setAlertsMutedState] = useState<boolean>(() => isAlertsMuted());
   const [recentAlerts, setRecentAlerts] = useState<LiveAlertEvent[]>([]);
   const [unreadAlertCount, setUnreadAlertCount] = useState(0);
@@ -485,6 +490,22 @@ export default function App() {
   useEffect(() => {
     inboxSheetOpenRef.current = inboxSheetOpen;
   }, [inboxSheetOpen]);
+
+  useEffect(() => {
+    if (!useCloud || !cloud.ready || products.length === 0) return;
+    const menuDoc = buildPublicMenuDocument(settings, products, stockItems);
+    const sig = JSON.stringify({
+      businessName: menuDoc.businessName,
+      bcvRate: menuDoc.bcvRate,
+      items: menuDoc.items,
+    });
+    if (sig === publicMenuHashRef.current) return;
+    const timer = window.setTimeout(() => {
+      publicMenuHashRef.current = sig;
+      void savePublicMenuDoc(menuDoc).catch(() => undefined);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [useCloud, cloud.ready, settings, products, stockItems]);
 
   useEffect(() => {
     const onGesture = () => unlockAlertAudio();
@@ -1609,6 +1630,7 @@ export default function App() {
               onChangeSidebarCompact={(compact) => handleSetSidebarCompact(compact, true)}
               privacyAutoHideMinutes={privacyAutoHideMinutes}
               onChangePrivacyAutoHideMinutes={handleChangePrivacyAutoHideMinutes}
+              onOpenQrMenu={() => setQrMenuOpen(true)}
             />
           )}
         </Suspense>
@@ -1806,6 +1828,13 @@ export default function App() {
       />
 
       {/* Fast Product Availability ON/OFF Sheet (Caja, Comanda, Cocina, Barra) */}
+      <QrMenuModal
+        open={qrMenuOpen}
+        businessName={settings.businessName}
+        onClose={() => setQrMenuOpen(false)}
+        onNotify={showToast}
+      />
+
       {permissions.canToggleProducts && (
         <ProductAvailabilitySheet
           open={availabilitySheetOpen}

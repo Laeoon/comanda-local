@@ -18,6 +18,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { createDefaultMenuProducts } from '../data/menuCatalog.ts';
+import type { PublicMenuDocument } from '../data/publicMenu.ts';
 import type {
   AppSettings,
   AuditLogEntry,
@@ -908,4 +909,13 @@ export async function updateProductOptionGroupsDoc(
 
 export async function deletePendingToboDoc(toboId: string): Promise<void> {
   await deleteDoc(doc(db, 'pendingTobos', toboId));
+}
+
+export async function savePublicMenuDoc(menu: PublicMenuDocument): Promise<void> {
+  await setDoc(doc(db, 'publicMenu', 'current'), stripUndefined(menu));
+}
+
+export async function fetchPublicMenuDoc(): Promise<PublicMenuDocument | null> {
+  const snap = await getDoc(doc(db, 'publicMenu', 'current'));
+  return snap.exists() ? (snap.data() as PublicMenuDocument) : null;
 }

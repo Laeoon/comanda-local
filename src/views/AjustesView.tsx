@@ -32,6 +32,7 @@ interface AjustesViewProps {
   onChangeSidebarCompact?: (compact: boolean) => void;
   privacyAutoHideMinutes?: PrivacyAutoHideMinutes;
   onChangePrivacyAutoHideMinutes?: (minutes: PrivacyAutoHideMinutes) => void;
+  onOpenQrMenu?: () => void;
 }
 
 export function AjustesView({
@@ -50,6 +51,7 @@ export function AjustesView({
   onChangeSidebarCompact,
   privacyAutoHideMinutes = DEFAULT_PRIVACY_AUTO_HIDE_MINUTES,
   onChangePrivacyAutoHideMinutes,
+  onOpenQrMenu,
 }: AjustesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draftRate, setDraftRate] = useState<string | null>(null);
@@ -355,6 +357,29 @@ export function AjustesView({
                 : `Las ventas antes de las ${state.settings.shiftCutoffHour}:00 AM quedan en el turno de la noche anterior.`}
             </span>
           </section>
+
+          {onOpenQrMenu && (
+            <section className="card form-stack" aria-label="Menú por QR">
+              <div className="section-header">
+                <div>
+                  <h3 className="section-title" style={{ fontSize: '0.96rem' }}>
+                    Menú por QR
+                  </h3>
+                  <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    Carta pública en vivo con precios $ y Bs. Oculta productos apagados automáticamente.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                id="btn-ajustes-open-qr"
+                className="btn btn-primary btn-block"
+                onClick={onOpenQrMenu}
+              >
+                Abrir / Imprimir QR del Menú
+              </button>
+            </section>
+          )}
 
           {authSection}
           {teamSection}

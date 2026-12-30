@@ -952,6 +952,10 @@ service cloud.firestore {
           'id', 'tabName', 'dayKey', 'totalUnits', 'deliveredUnits',
           'allowedBeerIds', 'rounds', 'status', 'createdAt', 'updatedAt'
         ])
+        && data.keys().hasOnly([
+          'id', 'tabName', 'dayKey', 'totalUnits', 'deliveredUnits',
+          'allowedBeerIds', 'rounds', 'status', 'createdAt', 'updatedAt'
+        ])
         && isNonEmptyString(data.id, 80)
         && isNonEmptyString(data.tabName, 100)
         && isValidDayKey(data.dayKey)
@@ -973,6 +977,23 @@ service cloud.firestore {
         && isValidPendingTobo(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'dayKey', 'createdAt']);
       allow delete: if isBossOrAdmin();
+    }
+
+    function isValidPublicMenu(data) {
+      return data.keys().hasAll(['businessName', 'bcvRate', 'updatedAt', 'items'])
+        && data.keys().hasOnly(['businessName', 'bcvRate', 'updatedAt', 'items'])
+        && isNonEmptyString(data.businessName, 100)
+        && data.bcvRate is number && data.bcvRate > 0 && data.bcvRate <= 1000000
+        && isNonEmptyString(data.updatedAt, 40)
+        && data.items is list && data.items.size() <= 200;
+    }
+
+    match /publicMenu/{docId} {
+      allow get: if docId == 'current';
+      allow list, delete: if false;
+      allow create, update: if docId == 'current'
+        && isActiveStaff()
+        && isValidPublicMenu(request.resource.data);
     }
 
     match /stockItems/{itemId} {
