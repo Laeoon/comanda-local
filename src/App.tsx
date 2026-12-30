@@ -943,6 +943,7 @@ export default function App() {
     handleRepeatLastRound,
     handleCommitDraftRound,
     handleSetConfirmedItemQty,
+    handleReturnSentItemToStock,
     handleSplitTabItems,
     handleUpdateItemPrepStatus,
     handleCancelPendingItem,
@@ -954,10 +955,12 @@ export default function App() {
     actorName,
     settings,
     products,
+    stockItems,
     openTabs,
     selectedTabId,
     localState,
     setLocalState,
+    setLocalStockItems,
     setLocalWasteLogs,
     setSelectedTabId,
     setActiveNav,
@@ -981,11 +984,13 @@ export default function App() {
     actorName,
     settings,
     products,
+    stockItems,
     openTabs,
     closedTabs,
     localState,
     localReceipts,
     setLocalState,
+    setLocalStockItems,
     setLocalReceipts,
     setLocalJuridicoChecks,
     setSelectedTabId,
@@ -1374,6 +1379,7 @@ export default function App() {
             <ComandaView
               businessName={settings.businessName}
               products={products}
+              stockItems={stockItems}
               openTabs={openTabs}
               activeTabId={activeTab?.id ?? null}
               bcvRate={settings.bcvRate}
@@ -1402,6 +1408,8 @@ export default function App() {
               onRepeatLastRound={handleRepeatLastRound}
               onCommitDraftRound={handleCommitDraftRound}
               onSetConfirmedItemQty={handleSetConfirmedItemQty}
+              onReturnSentItemToStock={handleReturnSentItemToStock}
+              onReportItemWaste={handleReportItemWaste}
               onSplitTabItems={handleSplitTabItems}
               onCloseTabPaid={handleCloseTabPaid}
               onCloseTabAsDebt={handleCloseTabAsDebt}

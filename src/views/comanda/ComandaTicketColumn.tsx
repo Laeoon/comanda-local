@@ -10,7 +10,7 @@ import {
   IconTrash,
 } from '../../components/Icons';
 import { formatWhatsAppTabText } from '../../data/accounting.ts';
-import type { OpenTab, Product, TabServiceType } from '../../types.ts';
+import type { OpenTab, Product, TabItem, TabServiceType } from '../../types.ts';
 import { copyPlainText } from '../../utils/clipboard.ts';
 import {
   formatBs,
@@ -54,6 +54,7 @@ interface ComandaTicketColumnProps {
   onRepeatLastRound: (tabId: string) => void;
   onCommitDraftRound: (tabId: string) => void;
   onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
+  onRequestRemoveSentLine?: (tab: OpenTab, item: TabItem, lineKey: string) => void;
 }
 
 export function ComandaTicketColumn({
@@ -84,6 +85,7 @@ export function ComandaTicketColumn({
   onRepeatLastRound,
   onCommitDraftRound,
   onSetConfirmedItemQty,
+  onRequestRemoveSentLine,
 }: ComandaTicketColumnProps) {
   const [draftTrayExpanded, setDraftTrayExpanded] = useState(true);
   const [deliveryFeeDraft, setDeliveryFeeDraft] = useState<string | null>(null);
@@ -579,13 +581,20 @@ export function ComandaTicketColumn({
                               type="button"
                               id={`qty-minus-${line.lineKey}`}
                               className={`qty-btn ${line.cantidad === 1 ? 'minus-remove' : ''}`}
-                              onClick={() =>
-                                onSetConfirmedItemQty(
-                                  activeTab.id,
-                                  targetKey,
-                                  Math.max(0, line.cantidad - 1),
-                                )
-                              }
+                              onClick={() => {
+                                if (
+                                  onRequestRemoveSentLine &&
+                                  (line.stockDeducted || line.prepStatus)
+                                ) {
+                                  onRequestRemoveSentLine(activeTab, line, targetKey);
+                                } else {
+                                  onSetConfirmedItemQty(
+                                    activeTab.id,
+                                    targetKey,
+                                    Math.max(0, line.cantidad - 1),
+                                  );
+                                }
+                              }}
                               aria-label={`Restar 1 ${line.nombre} de la cuenta`}
                             >
                               −

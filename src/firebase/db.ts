@@ -530,6 +530,73 @@ export async function decrementProductsStockTx(
   });
 }
 
+export async function adjustProductsStockTx(
+  items: ReadonlyArray<{ productId: string; delta: number; usageIncrement?: number }>,
+): Promise<void> {
+  const targets = items.filter(
+    (item) =>
+      (Number.isFinite(item.delta) && item.delta !== 0) ||
+      (item.usageIncrement !== undefined &&
+        Number.isFinite(item.usageIncrement) &&
+        Math.floor(item.usageIncrement) > 0),
+  );
+  if (targets.length === 0) return;
+
+  await runTransaction(db, async (tx) => {
+    const snapshots = await Promise.all(
+      targets.map((item) => tx.get(doc(db, 'products', item.productId))),
+    );
+    targets.forEach((item, idx) => {
+      const snap = snapshots[idx];
+      if (!snap.exists()) return;
+      const data = snap.data() as Product;
+      const currentStock = Number.isFinite(data.stock) ? data.stock : 0;
+      const clampedDelta = Math.max(-500, Math.min(500, item.delta));
+      const nextStock = Math.max(0, Math.round((currentStock + clampedDelta) * 100) / 100);
+      const currentUsage = Number.isFinite(data.usageCount) ? Math.floor(data.usageCount) : 0;
+      const usageDelta =
+        item.usageIncrement !== undefined && Number.isFinite(item.usageIncrement)
+          ? Math.min(100, Math.max(0, Math.floor(item.usageIncrement)))
+          : 0;
+      const payload: Record<string, unknown> = {};
+      if (nextStock !== currentStock) {
+        payload.stock = nextStock;
+      }
+      if (usageDelta > 0) {
+        payload.usageCount = currentUsage + usageDelta;
+      }
+      if (Object.keys(payload).length > 0) {
+        tx.update(snap.ref, payload);
+      }
+    });
+  });
+}
+
+export async function adjustStockItemsTx(
+  items: ReadonlyArray<{ stockItemId: string; delta: number }>,
+): Promise<void> {
+  const targets = items.filter((item) => Number.isFinite(item.delta) && item.delta !== 0);
+  if (targets.length === 0) return;
+  const now = new Date().toISOString();
+
+  await runTransaction(db, async (tx) => {
+    const snapshots = await Promise.all(
+      targets.map((item) => tx.get(doc(db, 'stockItems', item.stockItemId))),
+    );
+    targets.forEach((item, idx) => {
+      const snap = snapshots[idx];
+      if (!snap.exists()) return;
+      const data = snap.data() as StockItem;
+      const currentStock = Number.isFinite(data.stock) ? data.stock : 0;
+      const clampedDelta = Math.max(-500, Math.min(500, item.delta));
+      const nextStock = Math.max(0, Math.round((currentStock + clampedDelta) * 100) / 100);
+      if (nextStock !== currentStock) {
+        tx.update(snap.ref, { stock: nextStock, updatedAt: now });
+      }
+    });
+  });
+}
+
 /**
  * Atomically applies a relative stock delta (+1 / -1 / etc.) clamped at >= 0.
  */

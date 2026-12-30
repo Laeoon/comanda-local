@@ -2,12 +2,15 @@ import { useMemo, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { ItemModifierSheet, type ModifiedOrderSelection } from '../components/ItemModifierSheet';
 import type { PendingReceiptUpload } from '../components/PaymentCollector';
+import { getEffectiveProductAvailability } from '../data/inventory.ts';
 import type {
   OpenTab,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
   Product,
+  StockItem,
+  TabItem,
   TabServiceType,
 } from '../types.ts';
 import { normalizeText, round2, usdToBs } from '../utils/format.ts';
@@ -21,6 +24,7 @@ import { SplitTabForm } from './comanda/SplitTabForm';
 interface ComandaViewProps {
   businessName: string;
   products: Product[];
+  stockItems?: StockItem[];
   openTabs: OpenTab[];
   activeTabId: string | null;
   bcvRate: number;
@@ -54,6 +58,8 @@ interface ComandaViewProps {
   onRepeatLastRound: (tabId: string) => void;
   onCommitDraftRound: (tabId: string) => void;
   onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
+  onReturnSentItemToStock?: (tabId: string, lineKey: string, qtyToRemove?: number) => void;
+  onReportItemWaste?: (tab: OpenTab, item: TabItem, lineKey: string) => void;
   onSplitTabItems: (
     fromTabId: string,
     moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
@@ -93,6 +99,7 @@ const QUICK_TAB_PRESETS = [
 export function ComandaView({
   businessName,
   products,
+  stockItems = [],
   openTabs,
   activeTabId,
   bcvRate,
@@ -121,6 +128,8 @@ export function ComandaView({
   onRepeatLastRound,
   onCommitDraftRound,
   onSetConfirmedItemQty,
+  onReturnSentItemToStock,
+  onReportItemWaste,
   onSplitTabItems,
   onCloseTabPaid,
   onCloseTabAsDebt,
@@ -140,6 +149,11 @@ export function ComandaView({
     open: boolean;
     preselectLineKey?: string;
   }>({ open: false });
+  const [removeSentPrompt, setRemoveSentPrompt] = useState<{
+    tab: OpenTab;
+    item: TabItem;
+    lineKey: string;
+  } | null>(null);
 
   const productMap = useMemo(() => {
     const map = new Map<string, Product>();
@@ -249,8 +263,14 @@ export function ComandaView({
   const tabTotalBs = useMemo(() => usdToBs(tabTotalUsd, bcvRate), [tabTotalUsd, bcvRate]);
 
   const handlePickProduct = (product: Product) => {
-    if (product.available === false) {
-      onNotify(`${product.nombre} no está disponible.`, 'warn');
+    const avail = getEffectiveProductAvailability(product, stockItems);
+    if (!avail.available) {
+      onNotify(
+        avail.blockedByStockNames.length > 0
+          ? `${product.nombre} agotado (${avail.blockedByStockNames[0]} OFF).`
+          : `${product.nombre} no está disponible.`,
+        'warn',
+      );
       return;
     }
     if (!activeTab) {
@@ -370,12 +390,18 @@ export function ComandaView({
             onRepeatLastRound={onRepeatLastRound}
             onCommitDraftRound={onCommitDraftRound}
             onSetConfirmedItemQty={onSetConfirmedItemQty}
+            onRequestRemoveSentLine={
+              onReturnSentItemToStock || onReportItemWaste
+                ? (tab, item, lineKey) => setRemoveSentPrompt({ tab, item, lineKey })
+                : undefined
+            }
           />
 
           {/* Catalog Column (Below on Mobile, Full Left POS Grid on Desktop) */}
           {products.length > 0 && (
             <ComandaCatalogColumn
               products={products}
+              stockItems={stockItems}
               activeTab={activeTab}
               bcvRate={bcvRate}
               quickCategory={quickCategory}
@@ -575,6 +601,8 @@ export function ComandaView({
 
       <ItemModifierSheet
         product={modifyingTarget?.product ?? null}
+        products={products}
+        stockItems={stockItems}
         bcvRate={bcvRate}
         selectionKey={
           modifyingTarget?.mode === 'edit'
@@ -603,6 +631,55 @@ export function ComandaView({
           }
         }}
       />
+      {/* Sent Item Removal Confirmation: Return to Stock vs Waste */}
+      <BottomSheet
+        open={Boolean(removeSentPrompt)}
+        title="Quitar ítem ya enviado"
+        onClose={() => setRemoveSentPrompt(null)}
+        id="remove-sent-item-sheet"
+      >
+        {removeSentPrompt && (
+          <div className="form-stack">
+            <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-secondary)' }}>
+              <strong>{removeSentPrompt.item.nombre}</strong> ya fue enviado a preparación. ¿Cómo quieres registrarlo?
+            </p>
+            {onReturnSentItemToStock && (
+              <button
+                type="button"
+                id="btn-return-sent-stock"
+                className="btn btn-primary btn-block"
+                onClick={() => {
+                  onReturnSentItemToStock(
+                    removeSentPrompt.tab.id,
+                    removeSentPrompt.lineKey,
+                    1,
+                  );
+                  setRemoveSentPrompt(null);
+                }}
+              >
+                Error antes de preparar (devolver al stock)
+              </button>
+            )}
+            {onReportItemWaste && (
+              <button
+                type="button"
+                id="btn-waste-sent-item"
+                className="btn btn-danger btn-block"
+                onClick={() => {
+                  onReportItemWaste(
+                    removeSentPrompt.tab,
+                    removeSentPrompt.item,
+                    removeSentPrompt.lineKey,
+                  );
+                  setRemoveSentPrompt(null);
+                }}
+              >
+                Ya preparado / dañado (registrar merma)
+              </button>
+            )}
+          </div>
+        )}
+      </BottomSheet>
     </>
   );
 }

@@ -572,7 +572,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'area', 'nombre', 'unidad', 'stock', 'stockMinimo', 'available',
-          'serviceOnly', 'updatedAt'
+          'trackingMode', 'linkedProducts', 'serviceOnly', 'updatedAt'
         ])
         && isNonEmptyString(data.id, 80)
         && (data.area == 'cocina' || data.area == 'botellas' || data.area == 'empaques')
@@ -581,6 +581,8 @@ service cloud.firestore {
         && data.stock is number && data.stock >= 0 && data.stock <= 1000000
         && data.stockMinimo is number && data.stockMinimo >= 0 && data.stockMinimo <= 100000
         && data.available is bool
+        && (!('trackingMode' in data) || data.trackingMode == 'counted' || data.trackingMode == 'toggle')
+        && isOptionalListMax(data, 'linkedProducts', 30)
         && isOptionalBool(data, 'serviceOnly')
         && isNonEmptyString(data.updatedAt, 40);
     }
@@ -889,9 +891,9 @@ service cloud.firestore {
               && ak.hasOnly(['available'])
               && 'available' in d
               && d.available is bool)
-            || ((p.stations.cajeroSoft == true || p.stations.cajeroFull == true)
+            || ((p.stations.mesero == true || p.stations.cajeroSoft == true || p.stations.cajeroFull == true)
               && ak.hasOnly(['stock', 'usageCount'])
-              && d.stock <= prev.stock
+              && d.stock <= prev.stock + 500
               && prev.stock - d.stock <= 500
               && d.usageCount >= prev.usageCount
               && d.usageCount <= prev.usageCount + 100)
@@ -920,14 +922,31 @@ service cloud.firestore {
       allow delete: if isBossOrAdmin();
     }
 
+    function canUpdateStockItemAsProfile(p, d, prev, ak) {
+      return profileCanManageStockArea(p, prev.area)
+        || (p.status == 'approved'
+          && p.onShift == true
+          && ak.hasOnly(['stock', 'updatedAt'])
+          && d.stock <= prev.stock + 500
+          && prev.stock - d.stock <= 500);
+    }
+
+    function canUpdateStockItem(d, prev) {
+      let ak = d.diff(prev).affectedKeys();
+      return request.auth != null
+        && isValidStockItem(d)
+        && !ak.hasAny(['id', 'area'])
+        && (isBootstrappedOwnerToken()
+          || (exists(userDocPath(request.auth.uid))
+            && canUpdateStockItemAsProfile(callerProfile(), d, prev, ak)));
+    }
+
     match /stockItems/{itemId} {
       allow get, list: if isActiveStaff();
       allow create: if isValidStockItem(request.resource.data)
         && request.resource.data.id == itemId
         && canManageStockArea(request.resource.data.area);
-      allow update: if isValidStockItem(request.resource.data)
-        && areImmutableFieldsUnchanged(['id', 'area'])
-        && canManageStockArea(resource.data.area);
+      allow update: if canUpdateStockItem(request.resource.data, resource.data);
       allow delete: if resource != null && canManageStockArea(resource.data.area);
     }
 

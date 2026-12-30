@@ -109,6 +109,13 @@ export interface Product {
   recipe?: RecipeComponent[];
 }
 
+export type StockTrackingMode = 'counted' | 'toggle';
+
+export interface StockProductLink {
+  productId: string;
+  qty: number;
+}
+
 export interface StockItem {
   id: string;
   area: StockArea;
@@ -118,6 +125,8 @@ export interface StockItem {
   stockMinimo: number;
   /** Quick ON/OFF availability (especially useful for bar bottles) */
   available: boolean;
+  trackingMode?: StockTrackingMode;
+  linkedProducts?: StockProductLink[];
   serviceOnly?: boolean;
   updatedAt: string;
 }
@@ -146,6 +155,7 @@ export interface TabItem {
   isQuickBeer?: boolean;
   prepStatus?: PrepStatus;
   orderedAt?: string;
+  stockDeducted?: boolean;
 }
 
 export type OrderKind = 'mesa' | 'detallado';

@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
+import { getEffectiveProductAvailability } from '../../data/inventory.ts';
 import { sortCategoriesByMenuOrder } from '../../data/menuCatalog.ts';
-import type { OpenTab, Product } from '../../types.ts';
+import type { OpenTab, Product, StockItem } from '../../types.ts';
 import { formatBs, formatUsd, usdToBs } from '../../utils/format.ts';
 import { productHasModifiers } from './comandaHelpers';
 
 interface ComandaCatalogColumnProps {
   products: Product[];
+  stockItems?: StockItem[];
   activeTab: OpenTab | null;
   bcvRate: number;
   quickCategory: string;
@@ -21,6 +23,7 @@ interface ComandaCatalogColumnProps {
 
 export function ComandaCatalogColumn({
   products,
+  stockItems = [],
   activeTab,
   bcvRate,
   quickCategory,
@@ -45,13 +48,13 @@ export function ComandaCatalogColumn({
     const sorted = [...products]
       .filter((p) => quickCategory === '__top__' || p.categoria === quickCategory)
       .sort((a, b) => {
-        const aOff = a.available === false ? 1 : 0;
-        const bOff = b.available === false ? 1 : 0;
+        const aOff = getEffectiveProductAvailability(a, stockItems).available ? 0 : 1;
+        const bOff = getEffectiveProductAvailability(b, stockItems).available ? 0 : 1;
         if (aOff !== bOff) return aOff - bOff;
         return b.usageCount - a.usageCount || a.nombre.localeCompare(b.nombre, 'es');
       });
     return quickCategory === '__top__' ? sorted.slice(0, 16) : sorted;
-  }, [products, quickCategory]);
+  }, [products, stockItems, quickCategory]);
 
   const activeTabQtyByProduct = useMemo(() => {
     const map = new Map<string, number>();
@@ -108,7 +111,8 @@ export function ComandaCatalogColumn({
 
         <div className="quick-products-grid">
           {quickProducts.map((product) => {
-            const isUnavailable = product.available === false;
+            const avail = getEffectiveProductAvailability(product, stockItems);
+            const isUnavailable = !avail.available;
             const isOut = product.stock === 0 || isUnavailable;
             const isLow =
               !isUnavailable && product.stock > 0 && product.stock <= product.stockMinimo;
@@ -143,7 +147,11 @@ export function ComandaCatalogColumn({
                       <div className="quick-product-bs">{formatBs(priceBs)}</div>
                     </div>
                     {isUnavailable ? (
-                      <span className="status-pill out">OFF</span>
+                      <span className="status-pill out">
+                        {avail.blockedByStockNames.length > 0
+                          ? `OFF · ${avail.blockedByStockNames[0]}`
+                          : 'OFF'}
+                      </span>
                     ) : isOut || isLow ? (
                       <span className={`status-pill tabular ${isOut ? 'out' : 'low'}`}>
                         {isOut ? '0' : `${product.stock}`}

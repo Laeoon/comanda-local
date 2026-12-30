@@ -5,9 +5,11 @@ import {
   updateClosedTabPayments,
   type JuridicoPaymentEntry,
 } from '../data/accounting.ts';
+import { computeItemsStockDeltas } from '../data/inventory.ts';
 import {
+  adjustProductsStockTx,
+  adjustStockItemsTx,
   closeOpenTabAtomicDoc,
-  decrementProductsStockTx,
   fetchPaymentReceiptDoc,
   partialPayOpenTabAtomicDoc,
   saveClosedTabDoc,
@@ -26,6 +28,7 @@ import type {
   PaymentChannelId,
   PaymentReceipt,
   Product,
+  StockItem,
   TabItem,
 } from '../types.ts';
 import {
@@ -47,11 +50,13 @@ interface UseCheckoutActionsParams {
   actorName: string;
   settings: AppSettings;
   products: Product[];
+  stockItems?: StockItem[];
   openTabs: OpenTab[];
   closedTabs: ClosedTab[];
   localState: AppState;
   localReceipts: Record<string, PaymentReceipt>;
   setLocalState: Dispatch<SetStateAction<AppState>>;
+  setLocalStockItems?: Dispatch<SetStateAction<StockItem[]>>;
   setLocalReceipts: Dispatch<SetStateAction<Record<string, PaymentReceipt>>>;
   setLocalJuridicoChecks: Dispatch<SetStateAction<Record<string, JuridicoCheck>>>;
   setSelectedTabId: Dispatch<SetStateAction<string | null>>;
@@ -65,11 +70,13 @@ export function useCheckoutActions({
   actorName,
   settings,
   products,
+  stockItems = [],
   openTabs,
   closedTabs,
   localState,
   localReceipts,
   setLocalState,
+  setLocalStockItems,
   setLocalReceipts,
   setLocalJuridicoChecks,
   setSelectedTabId,
@@ -257,17 +264,11 @@ export function useCheckoutActions({
               items: closedItems,
             };
 
-      // Deduct stock ONLY on closing (paid or debt) — including bottle service mixers!
-      const soldQuantities = new Map<string, number>();
-      for (const item of tab.items) {
-        soldQuantities.set(item.productId, (soldQuantities.get(item.productId) ?? 0) + item.cantidad);
-        for (const md of item.mixerDeductions ?? []) {
-          soldQuantities.set(
-            md.productId,
-            (soldQuantities.get(md.productId) ?? 0) + md.qty * item.cantidad,
-          );
-        }
-      }
+      // Deduct only items not already deducted on round-send (prevents double deduction!)
+      const checkoutDeltas = computeItemsStockDeltas(tab.items, stockItems, {
+        skipAlreadyDeducted: true,
+      });
+      const soldQuantities = checkoutDeltas.productDeltas;
 
       const remainingOpenTabs = openTabs.filter((t) => t.id !== tabId);
       const nextActiveTabId: string | null = null;
@@ -281,12 +282,17 @@ export function useCheckoutActions({
         try {
           await closeOpenTabAtomicDoc(closedRecord, tabId, receipts);
           setSelectedTabId(nextActiveTabId);
-          const txItems = Array.from(soldQuantities.entries()).map(([productId, sold]) => ({
-            productId,
-            sold,
-          }));
-          if (txItems.length > 0) {
-            void decrementProductsStockTx(txItems).catch(() => undefined);
+          const prodTx = Array.from(checkoutDeltas.productDeltas.entries()).map(
+            ([productId, sold]) => ({ productId, delta: -sold }),
+          );
+          if (prodTx.length > 0) {
+            void adjustProductsStockTx(prodTx).catch(() => undefined);
+          }
+          const stockTx = Array.from(checkoutDeltas.stockItemDeltas.entries()).map(
+            ([stockItemId, sold]) => ({ stockItemId, delta: -sold }),
+          );
+          if (stockTx.length > 0) {
+            void adjustStockItemsTx(stockTx).catch(() => undefined);
           }
           showToast(doneMsg, doneTone);
           return true;
@@ -317,12 +323,20 @@ export function useCheckoutActions({
         updatedAt: nowIso,
         products: prev.products.map((p) => {
           const sold = soldQuantities.get(p.id);
-          return sold ? { ...p, stock: Math.max(0, p.stock - sold) } : p;
+          return sold ? { ...p, stock: Math.max(0, round2(p.stock - sold)) } : p;
         }),
         openTabs: remainingOpenTabs,
         closedTabs: [closedRecord, ...prev.closedTabs],
         activeTabId: nextActiveTabId,
       }));
+      if (checkoutDeltas.stockItemDeltas.size > 0 && setLocalStockItems) {
+        setLocalStockItems((prev) =>
+          prev.map((s) => {
+            const sold = checkoutDeltas.stockItemDeltas.get(s.id);
+            return sold ? { ...s, stock: Math.max(0, round2(s.stock - sold)), updatedAt: nowIso } : s;
+          }),
+        );
+      }
       showToast(doneMsg, doneTone);
       return true;
     } finally {
@@ -435,6 +449,10 @@ export function useCheckoutActions({
         ? `Cobrada ${plan.ticketName}: ${formatUsd(plan.totalUsd)}`
         : `Cobro parcial: ${plan.ticketName} (${formatUsd(plan.totalUsd)})`;
 
+      const partialDeltas = computeItemsStockDeltas(plan.movedItems, stockItems, {
+        skipAlreadyDeducted: true,
+      });
+
       if (useCloud) {
         try {
           if (plan.isFullClose) {
@@ -443,8 +461,17 @@ export function useCheckoutActions({
           } else {
             await partialPayOpenTabAtomicDoc(closedRecord, updatedOpenTab, receipts);
           }
-          if (plan.soldQuantities.length > 0) {
-            void decrementProductsStockTx(plan.soldQuantities).catch(() => undefined);
+          const prodTx = Array.from(partialDeltas.productDeltas.entries()).map(
+            ([productId, sold]) => ({ productId, delta: -sold }),
+          );
+          if (prodTx.length > 0) {
+            void adjustProductsStockTx(prodTx).catch(() => undefined);
+          }
+          const stockTx = Array.from(partialDeltas.stockItemDeltas.entries()).map(
+            ([stockItemId, sold]) => ({ stockItemId, delta: -sold }),
+          );
+          if (stockTx.length > 0) {
+            void adjustStockItemsTx(stockTx).catch(() => undefined);
           }
           showToast(doneMsg, 'success');
           return true;
@@ -469,19 +496,26 @@ export function useCheckoutActions({
           return next;
         });
       }
-      const soldMap = new Map(plan.soldQuantities.map((s) => [s.productId, s.sold]));
       setSelectedTabId(nextActiveTabId);
       setLocalState((prev) => ({
         ...prev,
         updatedAt: nowIso,
         products: prev.products.map((p) => {
-          const sold = soldMap.get(p.id);
-          return sold ? { ...p, stock: Math.max(0, p.stock - sold) } : p;
+          const sold = partialDeltas.productDeltas.get(p.id);
+          return sold ? { ...p, stock: Math.max(0, round2(p.stock - sold)) } : p;
         }),
         openTabs: remainingOpenTabs,
         closedTabs: [closedRecord, ...prev.closedTabs],
         activeTabId: nextActiveTabId,
       }));
+      if (partialDeltas.stockItemDeltas.size > 0 && setLocalStockItems) {
+        setLocalStockItems((prev) =>
+          prev.map((s) => {
+            const sold = partialDeltas.stockItemDeltas.get(s.id);
+            return sold ? { ...s, stock: Math.max(0, round2(s.stock - sold)), updatedAt: nowIso } : s;
+          }),
+        );
+      }
       showToast(doneMsg, 'success');
       return true;
     } finally {
@@ -565,16 +599,26 @@ export function useCheckoutActions({
       soldQty.set(item.productId, (soldQty.get(item.productId) ?? 0) + item.cantidad);
     }
 
+    const detailedDeltas = computeItemsStockDeltas(items, stockItems);
+
     if (useCloud) {
       try {
         await saveClosedTabDoc(closedRecord, receipts);
-        const txItems = Array.from(soldQty.entries()).map(([productId, sold]) => ({
-          productId,
-          sold,
-          usageDelta: sold,
-        }));
+        const txItems = Array.from(detailedDeltas.productDeltas.entries()).map(
+          ([productId, sold]) => ({
+            productId,
+            delta: -sold,
+            usageIncrement: soldQty.get(productId),
+          }),
+        );
         if (txItems.length > 0) {
-          void decrementProductsStockTx(txItems).catch(() => undefined);
+          void adjustProductsStockTx(txItems).catch(() => undefined);
+        }
+        const stockTx = Array.from(detailedDeltas.stockItemDeltas.entries()).map(
+          ([stockItemId, sold]) => ({ stockItemId, delta: -sold }),
+        );
+        if (stockTx.length > 0) {
+          void adjustStockItemsTx(stockTx).catch(() => undefined);
         }
         showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success');
         return true;
@@ -608,16 +652,25 @@ export function useCheckoutActions({
       ...prev,
       updatedAt: nowIso,
       products: prev.products.map((p) => {
-        const sold = soldQty.get(p.id);
-        if (!sold) return p;
+        const sold = detailedDeltas.productDeltas.get(p.id);
+        const usageInc = soldQty.get(p.id) ?? 0;
+        if (!sold && !usageInc) return p;
         return {
           ...p,
-          stock: Math.max(0, p.stock - sold),
-          usageCount: p.usageCount + sold,
+          stock: sold ? Math.max(0, round2(p.stock - sold)) : p.stock,
+          usageCount: usageInc ? p.usageCount + usageInc : p.usageCount,
         };
       }),
       closedTabs: [closedRecord, ...prev.closedTabs],
     }));
+    if (detailedDeltas.stockItemDeltas.size > 0 && setLocalStockItems) {
+      setLocalStockItems((prev) =>
+        prev.map((s) => {
+          const sold = detailedDeltas.stockItemDeltas.get(s.id);
+          return sold ? { ...s, stock: Math.max(0, round2(s.stock - sold)), updatedAt: nowIso } : s;
+        }),
+      );
+    }
     showToast(`Detallado cobrado: ${formatUsd(totalUsd)}`, 'success', () => {
       setLocalState((prev) => ({
         ...prev,

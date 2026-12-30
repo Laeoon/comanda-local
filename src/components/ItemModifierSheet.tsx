@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { BottomSheet } from './BottomSheet';
 import { IconCheck } from './Icons';
-import type { MixerChoice, Product, SelectedExtra } from '../types.ts';
+import { isMixerChoiceAvailable } from '../data/inventory.ts';
+import type { MixerChoice, Product, SelectedExtra, StockItem } from '../types.ts';
 import { formatBs, formatUsd, round2, usdToBs } from '../utils/format.ts';
 
 export interface ModifiedOrderSelection {
@@ -22,6 +23,8 @@ export interface InitialModifierSelection {
 
 interface ItemModifierSheetProps {
   product: Product | null;
+  products?: Product[];
+  stockItems?: StockItem[];
   bcvRate: number;
   initialSelection?: InitialModifierSelection;
   confirmVerb?: string;
@@ -32,6 +35,8 @@ interface ItemModifierSheetProps {
 
 export function ItemModifierSheet({
   product,
+  products = [],
+  stockItems = [],
   bcvRate,
   initialSelection,
   confirmVerb = 'Agregar a cuenta',
@@ -50,6 +55,8 @@ export function ItemModifierSheet({
         <ItemModifierBody
           key={selectionKey ?? product.id}
           product={product}
+          products={products}
+          stockItems={stockItems}
           bcvRate={bcvRate}
           initialSelection={initialSelection}
           confirmVerb={confirmVerb}
@@ -63,6 +70,8 @@ export function ItemModifierSheet({
 
 function ItemModifierBody({
   product,
+  products,
+  stockItems,
   bcvRate,
   initialSelection,
   confirmVerb,
@@ -70,6 +79,8 @@ function ItemModifierBody({
   onConfirm,
 }: {
   product: Product;
+  products: Product[];
+  stockItems: StockItem[];
   bcvRate: number;
   initialSelection?: InitialModifierSelection;
   confirmVerb: string;
@@ -86,7 +97,10 @@ function ItemModifierBody({
       const match = product.mixerChoices?.find((m) => m.label === initialSelection.mixerLabel);
       if (match) return match.id;
     }
-    return product.mixerChoices?.[0]?.id ?? '';
+    const firstAvail = product.mixerChoices?.find((m) =>
+      isMixerChoiceAvailable(m, products, stockItems),
+    );
+    return firstAvail?.id ?? product.mixerChoices?.[0]?.id ?? '';
   });
   const [note, setNote] = useState(() => initialSelection?.note ?? '');
 
@@ -164,15 +178,19 @@ function ItemModifierBody({
           <div className="payment-wrap-chips">
             {product.mixerChoices.map((mix) => {
               const active = selectedMixerId === mix.id;
+              const available = isMixerChoiceAvailable(mix, products, stockItems);
               return (
                 <button
                   key={mix.id}
                   type="button"
                   id={`mod-mixer-${mix.id}`}
-                  className={`filter-chip ${active ? 'active' : ''}`}
-                  onClick={() => setSelectedMixerId(mix.id)}
+                  disabled={!available && !active}
+                  className={`filter-chip ${active ? 'active' : ''} ${!available ? 'opacity-50' : ''}`}
+                  onClick={() => {
+                    if (available) setSelectedMixerId(mix.id);
+                  }}
                 >
-                  {mix.label}
+                  {available ? mix.label : `${mix.label} (OFF)`}
                 </button>
               );
             })}

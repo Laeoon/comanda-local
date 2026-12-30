@@ -1,9 +1,13 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { ModifiedOrderSelection } from '../components/ItemModifierSheet';
 import {
-  decrementProductsStockTx,
+  computeItemsStockDeltas,
+  getEffectiveProductAvailability,
+} from '../data/inventory.ts';
+import {
+  adjustProductsStockTx,
+  adjustStockItemsTx,
   deleteOpenTabDoc,
-  incrementProductUsageDoc,
   saveWasteLogDoc,
   updateOpenTabItemsDoc,
   upsertOpenTabDoc,
@@ -15,6 +19,7 @@ import type {
   OpenTab,
   PrepStatus,
   Product,
+  StockItem,
   TabItem,
   TabServiceType,
   WasteLog,
@@ -48,10 +53,12 @@ interface UseTabActionsParams {
   actorName: string;
   settings: AppSettings;
   products: Product[];
+  stockItems?: StockItem[];
   openTabs: OpenTab[];
   selectedTabId: string | null;
   localState: AppState;
   setLocalState: Dispatch<SetStateAction<AppState>>;
+  setLocalStockItems?: Dispatch<SetStateAction<StockItem[]>>;
   setLocalWasteLogs: Dispatch<SetStateAction<WasteLog[]>>;
   setSelectedTabId: Dispatch<SetStateAction<string | null>>;
   setActiveNav: Dispatch<SetStateAction<NavTab>>;
@@ -65,15 +72,93 @@ export function useTabActions({
   actorName,
   settings,
   products,
+  stockItems = [],
   openTabs,
   selectedTabId,
   localState,
   setLocalState,
+  setLocalStockItems,
   setLocalWasteLogs,
   setSelectedTabId,
   setActiveNav,
   showToast,
 }: UseTabActionsParams) {
+  const applyStockDeltas = (
+    items: readonly TabItem[],
+    direction: -1 | 1,
+    usageByProduct?: Map<string, number>,
+  ) => {
+    const deltas = computeItemsStockDeltas(items, stockItems);
+    const productPayload: Array<{ productId: string; delta: number; usageIncrement?: number }> = [];
+    const seenProds = new Set<string>();
+    for (const [productId, qty] of deltas.productDeltas.entries()) {
+      const prod = products.find((p) => p.id === productId);
+      const canAdjustProd =
+        !prod ||
+        permissions.isAdmin ||
+        permissions.canCharge ||
+        permissions.canMesero ||
+        (permissions.canCocinero && prod.station === 'cocina') ||
+        (permissions.canBartender && prod.station !== 'cocina');
+      if (!canAdjustProd) continue;
+      seenProds.add(productId);
+      productPayload.push({
+        productId,
+        delta: round2(direction * qty),
+        usageIncrement: direction === -1 ? usageByProduct?.get(productId) : undefined,
+      });
+    }
+    if (direction === -1 && usageByProduct) {
+      for (const [productId, inc] of usageByProduct.entries()) {
+        if (!seenProds.has(productId)) {
+          productPayload.push({ productId, delta: 0, usageIncrement: inc });
+        }
+      }
+    }
+    const stockPayload = Array.from(deltas.stockItemDeltas.entries()).map(([stockItemId, qty]) => ({
+      stockItemId,
+      delta: round2(direction * qty),
+    }));
+
+    if (useCloud) {
+      if (productPayload.length > 0) {
+        void adjustProductsStockTx(productPayload).catch(() => undefined);
+      }
+      if (stockPayload.length > 0) {
+        void adjustStockItemsTx(stockPayload).catch(() => undefined);
+      }
+    } else {
+      if (productPayload.length > 0) {
+        setLocalState((prev) => ({
+          ...prev,
+          products: prev.products.map((p) => {
+            const pDelta = deltas.productDeltas.get(p.id);
+            const usageInc = direction === -1 ? (usageByProduct?.get(p.id) ?? 0) : 0;
+            if (!pDelta && !usageInc) return p;
+            return {
+              ...p,
+              stock: pDelta ? Math.max(0, round2(p.stock + direction * pDelta)) : p.stock,
+              usageCount: usageInc ? p.usageCount + usageInc : p.usageCount,
+            };
+          }),
+        }));
+      }
+      if (stockPayload.length > 0 && setLocalStockItems) {
+        setLocalStockItems((prev) =>
+          prev.map((s) => {
+            const sDelta = deltas.stockItemDeltas.get(s.id);
+            if (!sDelta) return s;
+            return {
+              ...s,
+              stock: Math.max(0, round2(s.stock + direction * sDelta)),
+              updatedAt: new Date().toISOString(),
+            };
+          }),
+        );
+      }
+    }
+  };
+
   // --- Tabs / Comandas ---
   const handleSelectTab = (tabId: string) => {
     setSelectedTabId(tabId);
@@ -338,8 +423,14 @@ export function useTabActions({
   };
 
   const handleAddProductDirect = (product: Product) => {
-    if (product.available === false) {
-      showToast(`${product.nombre} no está disponible.`, 'warn');
+    const avail = getEffectiveProductAvailability(product, stockItems);
+    if (!avail.available) {
+      showToast(
+        avail.blockedByStockNames.length > 0
+          ? `${product.nombre} agotado (${avail.blockedByStockNames[0]} OFF).`
+          : `${product.nombre} no está disponible.`,
+        'warn',
+      );
       return;
     }
     const now = new Date().toISOString();
@@ -357,6 +448,19 @@ export function useTabActions({
         (i.prepStatus === undefined || i.prepStatus === 'pending' || Boolean(product.isQuickBeer)),
     );
 
+    const addedItem: TabItem = {
+      lineId: generateId('line'),
+      productId: product.id,
+      nombre: product.nombre,
+      precioUsd: product.precioUsd,
+      cantidad: 1,
+      station: product.station,
+      isQuickBeer: product.isQuickBeer,
+      prepStatus: 'pending',
+      orderedAt: now,
+      stockDeducted: true,
+    };
+
     const nextItems: TabItem[] =
       existingIdx >= 0
         ? targetTab.items.map((i, idx) =>
@@ -367,49 +471,32 @@ export function useTabActions({
                   precioUsd: product.precioUsd,
                   cantidad: i.cantidad + 1,
                   orderedAt: now,
+                  stockDeducted: true,
                 }
               : i,
           )
-        : [
-            ...targetTab.items,
-            {
-              lineId: generateId('line'),
-              productId: product.id,
-              nombre: product.nombre,
-              precioUsd: product.precioUsd,
-              cantidad: 1,
-              station: product.station,
-              isQuickBeer: product.isQuickBeer,
-              prepStatus: 'pending',
-              orderedAt: now,
-            },
-          ];
+        : [...targetTab.items, addedItem];
 
-    const totalInTab = nextItems
-      .filter((i) => i.productId === product.id)
-      .reduce((s, i) => s + i.cantidad, 0);
-    const exceeded = totalInTab > product.stock;
     const updatedTab: OpenTab = { ...targetTab, updatedAt: now, items: nextItems };
+    const usageBump = new Map([[product.id, 1]]);
 
     if (useCloud) {
       void upsertOpenTabDoc(updatedTab).catch(() => {
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
-      void incrementProductUsageDoc(product.id, 1).catch(() => undefined);
+      applyStockDeltas([addedItem], -1, usageBump);
     } else {
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        products: prev.products.map((p) =>
-          p.id === product.id ? { ...p, usageCount: p.usageCount + 1 } : p,
-        ),
         openTabs: prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t)),
         activeTabId: updatedTab.id,
       }));
+      applyStockDeltas([addedItem], -1, usageBump);
     }
 
-    if (exceeded) {
-      showToast(`Supera stock (${product.stock} disp.)`, 'warn');
+    if (product.stock <= 1) {
+      showToast(`${product.nombre}: stock en 0 o muy bajo.`, 'warn');
     }
   };
 
@@ -417,6 +504,16 @@ export function useTabActions({
     product: Product,
     selection: ModifiedOrderSelection,
   ) => {
+    const avail = getEffectiveProductAvailability(product, stockItems);
+    if (!avail.available) {
+      showToast(
+        avail.blockedByStockNames.length > 0
+          ? `${product.nombre} agotado (${avail.blockedByStockNames[0]} OFF).`
+          : `${product.nombre} no está disponible.`,
+        'warn',
+      );
+      return;
+    }
     const now = new Date().toISOString();
     const targetTab = selectedTabId ? (openTabs.find((t) => t.id === selectedTabId) ?? null) : null;
 
@@ -446,6 +543,7 @@ export function useTabActions({
       isQuickBeer: product.isQuickBeer,
       prepStatus: 'pending',
       orderedAt: now,
+      stockDeducted: true,
     };
 
     const updatedTab: OpenTab = {
@@ -453,25 +551,24 @@ export function useTabActions({
       updatedAt: now,
       items: [...targetTab.items, newItem],
     };
+    const usageBump = new Map([[product.id, qty]]);
 
     if (useCloud) {
       void upsertOpenTabDoc(updatedTab).catch(() => {
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
-      void incrementProductUsageDoc(product.id, qty).catch(() => undefined);
+      applyStockDeltas([newItem], -1, usageBump);
     } else {
       const exists = localState.openTabs.some((t) => t.id === updatedTab.id);
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        products: prev.products.map((p) =>
-          p.id === product.id ? { ...p, usageCount: p.usageCount + qty } : p,
-        ),
         openTabs: exists
           ? prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t))
           : [...prev.openTabs, updatedTab],
         activeTabId: updatedTab.id,
       }));
+      applyStockDeltas([newItem], -1, usageBump);
     }
   };
 
@@ -683,7 +780,7 @@ export function useTabActions({
     const mergedDraft = [...(target.draftItems ?? [])];
     for (const rItem of lastRound) {
       const live = productMap.get(rItem.productId);
-      if (live && live.available === false) continue;
+      if (live && !getEffectiveProductAvailability(live, stockItems).available) continue;
       const extrasSum = (rItem.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
       const freshName = live ? live.nombre : rItem.nombre;
       const freshPrice = live ? round2(live.precioUsd + extrasSum) : rItem.precioUsd;
@@ -751,6 +848,7 @@ export function useTabActions({
             cantidad: merged[idx].cantidad + dItem.cantidad,
             prepStatus: 'pending',
             orderedAt: now,
+            stockDeducted: true,
           };
           continue;
         }
@@ -760,6 +858,7 @@ export function useTabActions({
         lineId: dItem.lineId ?? generateId('line'),
         prepStatus: 'pending',
         orderedAt: now,
+        stockDeducted: true,
       });
     }
 
@@ -775,14 +874,13 @@ export function useTabActions({
       void upsertOpenTabDoc(updatedTab).catch(() => {
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
-      for (const [prodId, inc] of usageBump.entries()) {
-        void incrementProductUsageDoc(prodId, inc).catch(() => undefined);
-      }
+      applyStockDeltas(draft, -1, usageBump);
       if (addedUnits > 0) {
         showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success', () => {
           void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() }).catch(() => {
             showToast('No se pudo guardar la cuenta.', 'danger');
           });
+          applyStockDeltas(draft, 1);
           showToast('Ronda deshecha.', 'neutral');
         });
       }
@@ -792,12 +890,9 @@ export function useTabActions({
       setLocalState((prev) => ({
         ...prev,
         updatedAt: now,
-        products: prev.products.map((p) => {
-          const inc = usageBump.get(p.id);
-          return inc ? { ...p, usageCount: p.usageCount + inc } : p;
-        }),
         openTabs: prev.openTabs.map((t) => (t.id === tabId ? updatedTab : t)),
       }));
+      applyStockDeltas(draft, -1, usageBump);
       if (addedUnits > 0) {
         showToast(`Ronda confirmada (+${addedUnits} uds).`, 'success', () => {
           setLocalState((prev) => ({
@@ -806,6 +901,7 @@ export function useTabActions({
             openTabs: prevOpenTabs,
             products: prevProducts,
           }));
+          applyStockDeltas(draft, 1);
           showToast('Ronda deshecha.', 'neutral');
         });
       }
@@ -971,6 +1067,39 @@ export function useTabActions({
     showToast('Pedido cancelado antes de preparar.', 'neutral');
   };
 
+  const handleReturnSentItemToStock = (tabId: string, lineKey: string, qtyToRemove = 1) => {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const idx = target.items.findIndex((i, itemIdx) => matchesTabItemKey(i, itemIdx, lineKey));
+    if (idx < 0) return;
+    const item = target.items[idx];
+    const removeQty = Math.min(item.cantidad, Math.max(1, Math.floor(qtyToRemove)));
+    const nextQty = item.cantidad - removeQty;
+    const now = new Date().toISOString();
+    const nextItems =
+      nextQty <= 0
+        ? target.items.filter((_, itemIdx) => itemIdx !== idx)
+        : target.items.map((it, itemIdx) => (itemIdx === idx ? { ...it, cantidad: nextQty } : it));
+    const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updated).catch(() => {
+        showToast('No se pudo actualizar la cuenta.', 'danger');
+      });
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
+      }));
+    }
+
+    if (item.stockDeducted) {
+      applyStockDeltas([{ ...item, cantidad: removeQty }], 1);
+    }
+    showToast(`Devuelto al stock: ${removeQty}× ${item.nombre}.`, 'success');
+  };
+
   const handleReportItemWaste = (tab: OpenTab, item: TabItem, lineKey: string) => {
     const now = new Date();
     const nowIso = now.toISOString();
@@ -983,12 +1112,8 @@ export function useTabActions({
       items: tab.items.filter((i, idx) => !matchesTabItemKey(i, idx, lineKey)),
     };
 
-    // 2. Deduct stock for ruined/returned item (plus mixer deductions if any)
-    const deductions = new Map<string, number>();
-    deductions.set(item.productId, (deductions.get(item.productId) ?? 0) + item.cantidad);
-    for (const md of item.mixerDeductions ?? []) {
-      deductions.set(md.productId, (deductions.get(md.productId) ?? 0) + md.qty * item.cantidad);
-    }
+    // 2. Deduct stock ONLY if not already deducted when the round was sent
+    const shouldDeduct = !item.stockDeducted;
 
     const log: WasteLog = {
       id: generateId('waste'),
@@ -1014,32 +1139,18 @@ export function useTabActions({
       void saveWasteLogDoc(log).catch(() => {
         showToast('No se pudo registrar la merma.', 'danger');
       });
-      const txItems: Array<{ productId: string; sold: number }> = [];
-      for (const [prodId, qty] of deductions.entries()) {
-        const prod = products.find((p) => p.id === prodId);
-        if (!prod) continue;
-        const canAdjustProd =
-          permissions.isAdmin ||
-          permissions.canCharge ||
-          (permissions.canCocinero && prod.station === 'cocina') ||
-          (permissions.canBartender && prod.station !== 'cocina');
-        if (canAdjustProd) {
-          txItems.push({ productId: prod.id, sold: qty });
-        }
-      }
-      if (txItems.length > 0) {
-        void decrementProductsStockTx(txItems).catch(() => undefined);
+      if (shouldDeduct) {
+        applyStockDeltas([item], -1);
       }
     } else {
       setLocalState((prev) => ({
         ...prev,
         updatedAt: nowIso,
         openTabs: prev.openTabs.map((t) => (t.id === tab.id ? updatedTab : t)),
-        products: prev.products.map((p) => {
-          const dec = deductions.get(p.id);
-          return dec ? { ...p, stock: Math.max(0, p.stock - dec) } : p;
-        }),
       }));
+      if (shouldDeduct) {
+        applyStockDeltas([item], -1);
+      }
       setLocalWasteLogs((prev) => [log, ...prev]);
     }
 
@@ -1065,6 +1176,7 @@ export function useTabActions({
     handleRepeatLastRound,
     handleCommitDraftRound,
     handleSetConfirmedItemQty,
+    handleReturnSentItemToStock,
     handleSplitTabItems,
     handleUpdateItemPrepStatus,
     handleCancelPendingItem,
