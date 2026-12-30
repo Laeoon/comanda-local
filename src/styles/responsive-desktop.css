@@ -171,6 +171,26 @@
     padding: 12px 24px;
   }
 
+  .tabs-strip-row {
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+
+  .comanda-account-search-wrap {
+    flex: 0 0 240px;
+    order: 1;
+  }
+
+  .comanda-tabs-rail {
+    flex: 1 1 auto;
+    min-width: 0;
+    order: 2;
+  }
+
+  .comanda-strip-actions {
+    order: 3;
+  }
+
   /* Centered Desktop Modals instead of Mobile Bottom Sheets */
   .sheet-backdrop {
     align-items: center;
@@ -224,6 +244,24 @@
   }
 
   /* Desktop Mesas Overview: horizontal KPI strip + multi-column cards */
+  .mesas-top-header {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .unified-toolbar-main {
+    flex-wrap: nowrap;
+  }
+
+  .unified-combobox-wrap {
+    max-width: 360px;
+  }
+
+  .unified-toolbar-actions {
+    margin-left: auto;
+  }
+
   .overview-summary-card {
     flex-direction: row;
     align-items: center;

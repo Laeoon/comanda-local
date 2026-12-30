@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { AccountCombobox } from '../components/AccountCombobox';
 import { BottomSheet } from '../components/BottomSheet';
 import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
 import { IconCheck, IconCopy, IconEdit, IconPlus } from '../components/Icons';
@@ -260,62 +261,100 @@ export function MesasView({
 
   return (
     <div className="view-section">
-      <div className="section-header">
+      <div className="section-header mesas-top-header">
         <h2 className="section-title">Mesas</h2>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          {canCharge && (
-            <button
-              type="button"
-              id="btn-mesas-detallado"
-              className="btn btn-lagoon btn-sm"
-              onClick={onOpenDetailedSale}
-            >
-              <span>Detallado</span>
-            </button>
-          )}
+        {/* Section Switcher: Today's Shift Tables | Pending Debts */}
+        <div className="segmented mesas-segmented" role="tablist" aria-label="Secciones de mesas">
           <button
             type="button"
-            id="btn-mesas-new"
-            className="btn btn-primary btn-sm"
-            onClick={handleOpenNewTab}
+            role="tab"
+            id="mesas-section-turno"
+            aria-selected={mesasSection === 'turno'}
+            className={`segmented-btn ${mesasSection === 'turno' ? 'active' : ''}`}
+            onClick={() => setMesasSection('turno')}
           >
-            <IconPlus size={17} />
-            <span>Nueva</span>
+            Mesas del turno ({totals.totalCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mesas-section-deudas"
+            aria-selected={mesasSection === 'deudas'}
+            className={`segmented-btn ${mesasSection === 'deudas' ? 'active' : ''}`}
+            onClick={() => setMesasSection('deudas')}
+          >
+            Deudas
+            {debtTabs.length > 0 && (
+              <span
+                className="status-pill debt tabular"
+                style={{ marginLeft: 6, fontSize: '0.7rem', padding: '1px 6px' }}
+              >
+                {debtTabs.length}
+              </span>
+            )}
           </button>
         </div>
       </div>
 
-      {/* Section Switcher: Today's Shift Tables | Pending Debts */}
-      <div className="segmented mesas-segmented" role="tablist" aria-label="Secciones de mesas">
-        <button
-          type="button"
-          role="tab"
-          id="mesas-section-turno"
-          aria-selected={mesasSection === 'turno'}
-          className={`segmented-btn ${mesasSection === 'turno' ? 'active' : ''}`}
-          onClick={() => setMesasSection('turno')}
-        >
-          Mesas del turno ({totals.totalCount})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="mesas-section-deudas"
-          aria-selected={mesasSection === 'deudas'}
-          className={`segmented-btn ${mesasSection === 'deudas' ? 'active' : ''}`}
-          onClick={() => setMesasSection('deudas')}
-        >
-          Deudas
-          {debtTabs.length > 0 && (
-            <span
-              className="status-pill debt tabular"
-              style={{ marginLeft: 6, fontSize: '0.7rem', padding: '1px 6px' }}
-            >
-              {debtTabs.length}
-            </span>
+      {/* Unified Action Toolbar: Search-to-Create + Primary + Nueva + Subtle Detallado + Open Tabs Pill Rail */}
+      {mesasSection === 'turno' && (
+        <section className="unified-accounts-toolbar" aria-label="Acciones rápidas de cuentas">
+          <div className="unified-toolbar-main">
+            <div className="unified-combobox-wrap">
+              <AccountCombobox
+                id="mesas-account-search"
+                openTabs={openTabs}
+                onSelectTab={onOpenTabInComanda}
+                onCreateTab={onCreateTabAndOpen}
+                placeholder="Buscar o crear cuenta…"
+                ariaLabel="Buscar o crear cuenta"
+              />
+            </div>
+            <div className="unified-toolbar-actions">
+              {canCharge && (
+                <button
+                  type="button"
+                  id="btn-mesas-detallado"
+                  className="tab-subtle-btn"
+                  onClick={onOpenDetailedSale}
+                  title="Venta rápida al detallado"
+                >
+                  <span>Detallado</span>
+                </button>
+              )}
+              <button
+                type="button"
+                id="btn-mesas-new"
+                className="btn btn-primary btn-sm tab-new-btn"
+                onClick={handleOpenNewTab}
+              >
+                <IconPlus size={17} />
+                <span>Nueva</span>
+              </button>
+            </div>
+          </div>
+
+          {openCards.length > 0 && (
+            <div className="tabs-scroll unified-pill-rail" role="list" aria-label="Acceso rápido a cuentas abiertas">
+              {openCards.map(({ tab, units, draftUnits }) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  id={`mesas-rail-${tab.id}`}
+                  className="tab-pill"
+                  onClick={() => onOpenTabInComanda(tab.id)}
+                >
+                  <span>{tab.nombre}</span>
+                  <span className="tab-pill-count tabular">{units}</span>
+                  {draftUnits > 0 && (
+                    <span className="tab-pill-draft tabular">+{draftUnits}</span>
+                  )}
+                </button>
+              ))}
+            </div>
           )}
-        </button>
-      </div>
+        </section>
+      )}
 
       {mesasSection === 'deudas' ? (
         <section className="form-stack" id="mesas-deudas-panel" aria-label="Deudas pendientes">

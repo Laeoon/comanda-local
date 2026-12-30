@@ -11,11 +11,35 @@
   gap: 10px;
 }
 
-/* Open Tabs Strip */
+/* Open Tabs Strip & Unified Action Toolbar */
 .tabs-strip-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.comanda-back-mesas-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.comanda-account-search-wrap {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.comanda-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.comanda-tabs-rail {
+  flex: 1 0 100%;
+  order: 3;
 }
 
 .tabs-scroll {
@@ -26,6 +50,8 @@
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 2px;
+  mask-image: linear-gradient(to right, #000 0%, #000 94%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 94%, transparent 100%);
 }
 
 .tabs-scroll::-webkit-scrollbar {
@@ -33,7 +59,7 @@
 }
 
 .tab-pill {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 13px;
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
@@ -46,7 +72,11 @@
   gap: 7px;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.tab-pill:active {
+  transform: scale(0.97);
 }
 
 .tab-pill.active {
@@ -75,7 +105,7 @@
 }
 
 .tab-add-btn {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
@@ -92,6 +122,213 @@
 
 .tab-add-btn:hover {
   background: var(--lagoon-soft);
+}
+
+.tab-new-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tab-subtle-btn {
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.tab-subtle-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+/* Mesas Header + Unified Accounts Toolbar */
+.mesas-top-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.unified-accounts-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-soft);
+}
+
+.unified-toolbar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.unified-combobox-wrap {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.unified-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.unified-pill-rail {
+  padding-top: 2px;
+}
+
+/* Search-to-Create Account Combobox */
+.account-combobox {
+  position: relative;
+  width: 100%;
+}
+
+.account-combobox-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.account-combobox-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--text-muted);
+  display: inline-flex;
+  pointer-events: none;
+}
+
+.account-combobox-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 38px 0 38px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.account-combobox-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.account-combobox-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+  outline: none;
+}
+
+.account-combobox-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.account-combobox-clear {
+  position: absolute;
+  right: 2px;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.account-combobox-clear:hover {
+  color: var(--text-primary);
+}
+
+.account-combobox-list {
+  z-index: 60;
+}
+
+.account-combobox-option {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.account-combobox-option:last-child {
+  border-bottom: none;
+}
+
+.account-combobox-option:hover,
+.account-combobox-option:active {
+  background: var(--bg-surface-hover);
+}
+
+.account-combobox-option.is-active {
+  background: var(--accent-soft);
+}
+
+.account-combobox-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-combobox-option.is-create {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.account-combobox-option.is-create:hover {
+  filter: brightness(1.04);
+}
+
+.account-combobox-create-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.account-combobox-kbd {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  flex-shrink: 0;
 }
 
 /* Autocomplete Dropdown (Lazy Floating List) */

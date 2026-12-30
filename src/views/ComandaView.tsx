@@ -328,6 +328,7 @@ export function ComandaView({
         bcvRate={bcvRate}
         onGoToMesas={onGoToMesas}
         onSelectTab={onSelectTab}
+        onQuickCreateTab={onCreateTab}
         onOpenDetailedSale={onOpenDetailedSale}
         onOpenNewTab={handleOpenNewTab}
         onPickProduct={handlePickProduct}

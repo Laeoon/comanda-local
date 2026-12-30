@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccountCombobox } from '../../components/AccountCombobox';
 import { IconGrid, IconPlus } from '../../components/Icons';
 import { SearchInput } from '../../components/SearchInput';
 import type { OpenTab, Product } from '../../types.ts';
@@ -11,6 +12,7 @@ interface ComandaStickyBarProps {
   bcvRate: number;
   onGoToMesas: () => void;
   onSelectTab: (tabId: string) => void;
+  onQuickCreateTab: (name: string) => void;
   onOpenDetailedSale: () => void;
   onOpenNewTab: () => void;
   onPickProduct: (product: Product) => void;
@@ -23,6 +25,7 @@ export function ComandaStickyBar({
   bcvRate,
   onGoToMesas,
   onSelectTab,
+  onQuickCreateTab,
   onOpenDetailedSale,
   onOpenNewTab,
   onPickProduct,
@@ -83,59 +86,75 @@ export function ComandaStickyBar({
         <button
           type="button"
           id="btn-back-mesas"
-          className="icon-btn mobile-only"
-          style={{ width: 40, height: 40 }}
+          className="icon-btn mobile-only comanda-back-mesas-btn"
           onClick={onGoToMesas}
           aria-label="Ver todas las mesas"
           title="Todas las mesas"
         >
-          <IconGrid size={18} />
+          <IconGrid size={19} />
         </button>
 
-        <div className="tabs-scroll" role="tablist" aria-label="Cuentas abiertas">
-          {openTabs.map((tab) => {
-            const confirmedCount = tab.items.reduce((sum, i) => sum + i.cantidad, 0);
-            const pendingCount = (tab.draftItems ?? []).reduce((sum, i) => sum + i.cantidad, 0);
-            const isActive = activeTab?.id === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`tab-pill-${tab.id}`}
-                aria-selected={isActive}
-                className={`tab-pill ${isActive ? 'active' : ''}`}
-                onClick={() => onSelectTab(tab.id)}
-              >
-                <span>{tab.nombre}</span>
-                <span className="tab-pill-count tabular">{confirmedCount}</span>
-                {pendingCount > 0 && (
-                  <span className="tab-pill-draft tabular">+{pendingCount}</span>
-                )}
-              </button>
-            );
-          })}
+        <div className="comanda-account-search-wrap">
+          <AccountCombobox
+            id="comanda-account-search"
+            openTabs={openTabs}
+            activeTabId={activeTab?.id ?? null}
+            onSelectTab={onSelectTab}
+            onCreateTab={onQuickCreateTab}
+            placeholder="Buscar o crear cuenta…"
+            ariaLabel="Buscar o crear cuenta abierta"
+          />
         </div>
-        <button
-          type="button"
-          id="btn-comanda-detallado"
-          className="tab-add-btn"
-          style={{ borderStyle: 'solid' }}
-          onClick={onOpenDetailedSale}
-          aria-label="Cobro detallado"
-        >
-          <span>Detallado</span>
-        </button>
-        <button
-          type="button"
-          id="btn-new-tab"
-          className="tab-add-btn"
-          onClick={onOpenNewTab}
-          aria-label="Nueva cuenta"
-        >
-          <IconPlus size={16} />
-          <span>Nueva</span>
-        </button>
+
+        <div className="comanda-strip-actions">
+          <button
+            type="button"
+            id="btn-comanda-detallado"
+            className="tab-subtle-btn"
+            onClick={onOpenDetailedSale}
+            aria-label="Venta al detallado"
+            title="Venta rápida al detallado"
+          >
+            <span>Detallado</span>
+          </button>
+          <button
+            type="button"
+            id="btn-new-tab"
+            className="btn btn-primary btn-sm tab-new-btn"
+            onClick={onOpenNewTab}
+            aria-label="Nueva cuenta"
+          >
+            <IconPlus size={16} />
+            <span>Nueva</span>
+          </button>
+        </div>
+
+        {openTabs.length > 0 && (
+          <div className="tabs-scroll comanda-tabs-rail" role="tablist" aria-label="Cuentas abiertas">
+            {openTabs.map((tab) => {
+              const confirmedCount = tab.items.reduce((sum, i) => sum + i.cantidad, 0);
+              const pendingCount = (tab.draftItems ?? []).reduce((sum, i) => sum + i.cantidad, 0);
+              const isActive = activeTab?.id === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`tab-pill-${tab.id}`}
+                  aria-selected={isActive}
+                  className={`tab-pill ${isActive ? 'active' : ''}`}
+                  onClick={() => onSelectTab(tab.id)}
+                >
+                  <span>{tab.nombre}</span>
+                  <span className="tab-pill-count tabular">{confirmedCount}</span>
+                  {pendingCount > 0 && (
+                    <span className="tab-pill-draft tabular">+{pendingCount}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Fast Lazy Autocomplete Search Bar */}

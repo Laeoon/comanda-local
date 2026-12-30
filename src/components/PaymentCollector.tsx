@@ -83,17 +83,21 @@ export function PaymentCollector({
   }, [channels]);
 
   const defaultPrimaryId = activeChannels[0]?.id ?? 'efectivo_usd';
-  const defaultSecondId =
-    activeChannels.find((c) => c.id !== defaultPrimaryId)?.id ?? defaultPrimaryId;
+  const defaultSplitFirstId: PaymentChannelId =
+    activeChannels.find((c) => c.id === 'banesco_personal')?.id ?? defaultPrimaryId;
+  const defaultSplitSecondId: PaymentChannelId =
+    activeChannels.find((c) => c.id === 'punto_bancamiga')?.id ??
+    activeChannels.find((c) => c.id !== defaultSplitFirstId)?.id ??
+    defaultSplitFirstId;
 
   const nextTenderSeqRef = useRef(3);
   const [mode, setMode] = useState<CollectorMode>('single');
   const [singleChannelId, setSingleChannelId] = useState<PaymentChannelId>(defaultPrimaryId);
 
-  // Dynamic multi-tender lines (allows repeating the same channel, e.g. 2 Punto payments)
+  // Dynamic multi-tender lines: starts at 0 with Pago Móvil Banesco on top & Punto Bancamiga below
   const [tenders, setTenders] = useState<TenderLine[]>(() => [
-    { id: 'tender_1', channelId: defaultPrimaryId, rawAmount: '', reference: '' },
-    { id: 'tender_2', channelId: defaultSecondId, rawAmount: '', reference: '' },
+    { id: 'tender_1', channelId: defaultSplitFirstId, rawAmount: '', reference: '' },
+    { id: 'tender_2', channelId: defaultSplitSecondId, rawAmount: '', reference: '' },
   ]);
 
   // Optional Pago Móvil receipt photo & short reference for Single mode
@@ -312,13 +316,13 @@ export function PaymentCollector({
           : [
               prev[0] ?? {
                 id: 'tender_1',
-                channelId: defaultPrimaryId,
+                channelId: defaultSplitFirstId,
                 rawAmount: '',
                 reference: '',
               },
               {
                 id: `tender_${nextTenderSeqRef.current++}`,
-                channelId: prev[0]?.channelId ?? defaultSecondId,
+                channelId: prev[0]?.channelId ?? defaultSplitSecondId,
                 rawAmount: '',
                 reference: '',
               },
