@@ -10,6 +10,7 @@ import {
   IconTrash,
 } from '../../components/Icons';
 import { formatWhatsAppTabText } from '../../data/accounting.ts';
+import { formatSelectedOptionsSummary, formatToboProgressSummary } from '../../data/options.ts';
 import type { OpenTab, Product, TabItem, TabServiceType } from '../../types.ts';
 import { copyPlainText } from '../../utils/clipboard.ts';
 import {
@@ -55,6 +56,7 @@ interface ComandaTicketColumnProps {
   onCommitDraftRound: (tabId: string) => void;
   onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
   onRequestRemoveSentLine?: (tab: OpenTab, item: TabItem, lineKey: string) => void;
+  onOpenToboDelivery?: (tabId: string, item: TabItem, lineKey: string) => void;
 }
 
 export function ComandaTicketColumn({
@@ -86,6 +88,7 @@ export function ComandaTicketColumn({
   onCommitDraftRound,
   onSetConfirmedItemQty,
   onRequestRemoveSentLine,
+  onOpenToboDelivery,
 }: ComandaTicketColumnProps) {
   const [draftTrayExpanded, setDraftTrayExpanded] = useState(true);
   const [deliveryFeeDraft, setDeliveryFeeDraft] = useState<string | null>(null);
@@ -514,6 +517,10 @@ export function ComandaTicketColumn({
                   const hasStockIssue = line.exceedsOwnStock || line.exceedsCombinedStock;
                   const unitBs = usdToBs(line.unitUsd, bcvRate);
                   const modParts = [
+                    formatSelectedOptionsSummary(line.selectedOptions),
+                    line.isTobo
+                      ? formatToboProgressSummary(line.toboDelivered ?? 0, line.toboTotal ?? 10)
+                      : '',
                     line.mixerLabel ? `Con ${line.mixerLabel}` : '',
                     line.removed?.length ? `Sin ${line.removed.join(', ')}` : '',
                     line.extras?.length
@@ -542,6 +549,18 @@ export function ComandaTicketColumn({
                           <div className="order-line-info">
                             <div className="order-line-name">
                               {line.nombre}
+                              {line.isTobo && (
+                                <span
+                                  className={`status-pill tabular ${
+                                    (line.toboDelivered ?? 0) >= (line.toboTotal ?? 10)
+                                      ? 'ok'
+                                      : 'debt'
+                                  }`}
+                                  style={{ marginLeft: 6, fontSize: '0.68rem' }}
+                                >
+                                  {line.toboDelivered ?? 0}/{line.toboTotal ?? 10}
+                                </span>
+                              )}
                               {line.prepStatus === 'ready' && (
                                 <span
                                   className="status-pill ok"
@@ -636,6 +655,7 @@ export function ComandaTicketColumn({
                                       quantity: line.cantidad,
                                       removed: line.removed,
                                       extras: line.extras,
+                                      selectedOptions: line.selectedOptions,
                                       mixerLabel: line.mixerLabel,
                                       note: line.note,
                                     },
@@ -646,6 +666,17 @@ export function ComandaTicketColumn({
                               </button>
                             );
                           })()}
+                          {line.isTobo &&
+                            (line.toboDelivered ?? 0) < (line.toboTotal ?? 10) &&
+                            onOpenToboDelivery && (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-lagoon"
+                                onClick={() => onOpenToboDelivery(activeTab.id, line, targetKey)}
+                              >
+                                + Tanda
+                              </button>
+                            )}
                           <button
                             type="button"
                             id={`qty-split-${line.lineKey}`}

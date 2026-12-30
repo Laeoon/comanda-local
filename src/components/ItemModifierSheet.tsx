@@ -2,13 +2,26 @@ import { useMemo, useState } from 'react';
 import { BottomSheet } from './BottomSheet';
 import { IconCheck } from './Icons';
 import { isMixerChoiceAvailable } from '../data/inventory.ts';
-import type { MixerChoice, Product, SelectedExtra, StockItem } from '../types.ts';
+import {
+  computeOptionPriceDeltaUsd,
+  isOptionChoiceAvailable,
+  isOptionGroupSatisfied,
+} from '../data/options.ts';
+import type {
+  MixerChoice,
+  Product,
+  ProductOptionGroup,
+  SelectedExtra,
+  SelectedProductOption,
+  StockItem,
+} from '../types.ts';
 import { formatBs, formatUsd, round2, usdToBs } from '../utils/format.ts';
 
 export interface ModifiedOrderSelection {
   quantity: number;
   removed: string[];
   extras: SelectedExtra[];
+  selectedOptions?: SelectedProductOption[];
   mixer?: MixerChoice;
   note: string;
 }
@@ -17,6 +30,7 @@ export interface InitialModifierSelection {
   quantity?: number;
   removed?: string[];
   extras?: SelectedExtra[];
+  selectedOptions?: SelectedProductOption[];
   mixerLabel?: string;
   note?: string;
 }
@@ -68,6 +82,23 @@ export function ItemModifierSheet({
   );
 }
 
+function buildInitialGroupCounts(
+  groups: readonly ProductOptionGroup[],
+  initialSelected?: readonly SelectedProductOption[],
+): Record<string, Record<string, number>> {
+  const result: Record<string, Record<string, number>> = {};
+  for (const g of groups) {
+    const map: Record<string, number> = {};
+    for (const opt of initialSelected ?? []) {
+      if (opt.groupId === g.id && opt.qty > 0) {
+        map[opt.choiceId] = opt.qty;
+      }
+    }
+    result[g.id] = map;
+  }
+  return result;
+}
+
 function ItemModifierBody({
   product,
   products,
@@ -87,10 +118,14 @@ function ItemModifierBody({
   onClose: () => void;
   onConfirm: (product: Product, selection: ModifiedOrderSelection) => void;
 }) {
+  const optionGroups = useMemo(() => product.optionGroups ?? [], [product.optionGroups]);
   const [qty, setQty] = useState(() => Math.max(1, initialSelection?.quantity ?? 1));
   const [removed, setRemoved] = useState<string[]>(() => initialSelection?.removed ?? []);
   const [selectedExtraIds, setSelectedExtraIds] = useState<string[]>(() =>
     (initialSelection?.extras ?? []).map((e) => e.id),
+  );
+  const [groupCounts, setGroupCounts] = useState<Record<string, Record<string, number>>>(() =>
+    buildInitialGroupCounts(product.optionGroups ?? [], initialSelection?.selectedOptions),
   );
   const [selectedMixerId, setSelectedMixerId] = useState<string>(() => {
     if (initialSelection?.mixerLabel) {
@@ -104,6 +139,35 @@ function ItemModifierBody({
   });
   const [note, setNote] = useState(() => initialSelection?.note ?? '');
 
+  const selectedOptions = useMemo<SelectedProductOption[]>(() => {
+    const list: SelectedProductOption[] = [];
+    for (const g of optionGroups) {
+      const counts = groupCounts[g.id] ?? {};
+      for (const c of g.choices) {
+        const q = Math.max(0, Math.floor(counts[c.id] ?? 0));
+        if (q <= 0) continue;
+        list.push({
+          groupId: g.id,
+          groupLabel: g.label,
+          choiceId: c.id,
+          label: c.label,
+          qty: q,
+          ...(c.stockId ? { stockId: c.stockId } : {}),
+          ...(c.productId ? { productId: c.productId } : {}),
+          ...(c.qtyPerUnit !== undefined ? { qtyPerUnit: c.qtyPerUnit } : {}),
+          ...(c.priceDeltaUsd !== undefined ? { priceDeltaUsd: c.priceDeltaUsd } : {}),
+        });
+      }
+    }
+    return list;
+  }, [optionGroups, groupCounts]);
+
+  const missingGroups = useMemo(
+    () =>
+      optionGroups.filter((g) => !isOptionGroupSatisfied(g, groupCounts[g.id] ?? {})),
+    [optionGroups, groupCounts],
+  );
+
   const selectedExtras = useMemo(
     () => (product.extras ?? []).filter((e) => selectedExtraIds.includes(e.id)),
     [product.extras, selectedExtraIds],
@@ -116,11 +180,41 @@ function ItemModifierBody({
 
   const unitUsd = useMemo(() => {
     const extrasSum = selectedExtras.reduce((sum, e) => sum + e.priceUsd, 0);
-    return round2(product.precioUsd + extrasSum);
-  }, [product.precioUsd, selectedExtras]);
+    const optionsDelta = computeOptionPriceDeltaUsd(selectedOptions);
+    return round2(product.precioUsd + extrasSum + optionsDelta);
+  }, [product.precioUsd, selectedExtras, selectedOptions]);
 
   const totalUsd = round2(unitUsd * qty);
   const totalBs = usdToBs(totalUsd, bcvRate);
+
+  const setSingleChoice = (groupId: string, choiceId: string) => {
+    setGroupCounts((prev) => ({ ...prev, [groupId]: { [choiceId]: 1 } }));
+  };
+
+  const fillGroupWithChoice = (group: ProductOptionGroup, choiceId: string) => {
+    setGroupCounts((prev) => ({
+      ...prev,
+      [group.id]: { [choiceId]: Math.max(1, Math.floor(group.requiredCount)) },
+    }));
+  };
+
+  const adjustGroupChoice = (group: ProductOptionGroup, choiceId: string, delta: number) => {
+    const required = Math.max(1, Math.floor(group.requiredCount));
+    setGroupCounts((prev) => {
+      const current = prev[group.id] ?? {};
+      const currentSum = group.choices.reduce(
+        (s, c) => s + Math.max(0, Math.floor(current[c.id] ?? 0)),
+        0,
+      );
+      const curVal = Math.max(0, Math.floor(current[choiceId] ?? 0));
+      const maxForChoice = group.allowRepeat ? curVal + Math.max(0, required - currentSum) : 1;
+      const nextVal = Math.max(0, Math.min(maxForChoice, curVal + delta));
+      return {
+        ...prev,
+        [group.id]: { ...current, [choiceId]: nextVal },
+      };
+    });
+  };
 
   const toggleRemoved = (ing: string) => {
     setRemoved((prev) =>
@@ -149,6 +243,11 @@ function ItemModifierBody({
           <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--lagoon-strong)' }}>
             {formatBs(totalBs)}
           </div>
+          {product.description && (
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: 3 }}>
+              {product.description}
+            </div>
+          )}
         </div>
         <div className="qty-stepper">
           <button
@@ -171,6 +270,145 @@ function ItemModifierBody({
         </div>
       </div>
 
+      {/* DIY Option Groups (Pan, Proteínas, Sabores de Tequeños, etc.) */}
+      {optionGroups.map((group) => {
+        const counts = groupCounts[group.id] ?? {};
+        const required = Math.max(1, Math.floor(group.requiredCount));
+        const selectedSum = group.choices.reduce(
+          (s, c) => s + Math.max(0, Math.floor(counts[c.id] ?? 0)),
+          0,
+        );
+        const satisfied = selectedSum === required;
+
+        if (required === 1) {
+          return (
+            <div key={group.id} className="field-group">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="field-label" style={{ marginBottom: 0 }}>
+                  {group.label}
+                </span>
+                <span className={`status-pill ${satisfied ? 'ok' : 'debt'}`}>
+                  {satisfied ? 'Listo' : 'Elige 1'}
+                </span>
+              </div>
+              <div className="payment-wrap-chips">
+                {group.choices.map((choice) => {
+                  const active = (counts[choice.id] ?? 0) > 0;
+                  const available = isOptionChoiceAvailable(choice, products, stockItems);
+                  const deltaLabel =
+                    choice.priceDeltaUsd && choice.priceDeltaUsd > 0
+                      ? ` (+${formatUsd(choice.priceDeltaUsd)})`
+                      : '';
+                  return (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      disabled={!available && !active}
+                      className={`filter-chip ${active ? 'active' : ''}`}
+                      onClick={() => {
+                        if (available) setSingleChoice(group.id, choice.id);
+                      }}
+                    >
+                      {choice.label}
+                      {deltaLabel}
+                      {!available ? ' (OFF)' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div key={group.id} className="field-group">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="field-label" style={{ marginBottom: 0 }}>
+                {group.label}
+              </span>
+              <span className={`status-pill tabular ${satisfied ? 'ok' : 'debt'}`}>
+                {selectedSum} / {required}
+              </span>
+            </div>
+
+            {group.allowRepeat && (
+              <div className="payment-wrap-chips" style={{ marginBottom: 4 }}>
+                {group.choices.map((choice) => {
+                  const available = isOptionChoiceAvailable(choice, products, stockItems);
+                  return (
+                    <button
+                      key={`all_${choice.id}`}
+                      type="button"
+                      disabled={!available}
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => fillGroupWithChoice(group, choice.id)}
+                    >
+                      Todos {choice.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="form-stack" style={{ gap: 6 }}>
+              {group.choices.map((choice) => {
+                const cQty = Math.max(0, Math.floor(counts[choice.id] ?? 0));
+                const available = isOptionChoiceAvailable(choice, products, stockItems);
+                return (
+                  <div
+                    key={choice.id}
+                    className="card-elevated"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '8px 10px',
+                      opacity: available ? 1 : 0.5,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: '0.88rem' }}>{choice.label}</strong>
+                      {choice.priceDeltaUsd && choice.priceDeltaUsd > 0 ? (
+                        <span style={{ marginLeft: 6, fontSize: '0.76rem', color: 'var(--accent-strong)' }}>
+                          +{formatUsd(choice.priceDeltaUsd)}
+                        </span>
+                      ) : null}
+                      {!available && (
+                        <span className="status-pill out" style={{ marginLeft: 6 }}>
+                          OFF
+                        </span>
+                      )}
+                    </div>
+                    <div className="qty-stepper">
+                      <button
+                        type="button"
+                        className="qty-btn"
+                        disabled={cQty === 0}
+                        onClick={() => adjustGroupChoice(group, choice.id, -1)}
+                        aria-label={`Restar 1 ${choice.label}`}
+                      >
+                        −
+                      </button>
+                      <span className="qty-value tabular">{cQty}</span>
+                      <button
+                        type="button"
+                        className="qty-btn plus"
+                        disabled={!available || selectedSum >= required}
+                        onClick={() => adjustGroupChoice(group, choice.id, 1)}
+                        aria-label={`Sumar 1 ${choice.label}`}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+
       {/* Bottle Service Mixers (same fixed base price) */}
       {product.mixerChoices && product.mixerChoices.length > 0 && (
         <div className="field-group">
@@ -185,7 +423,7 @@ function ItemModifierBody({
                   type="button"
                   id={`mod-mixer-${mix.id}`}
                   disabled={!available && !active}
-                  className={`filter-chip ${active ? 'active' : ''} ${!available ? 'opacity-50' : ''}`}
+                  className={`filter-chip ${active ? 'active' : ''}`}
                   onClick={() => {
                     if (available) setSelectedMixerId(mix.id);
                   }}
@@ -256,7 +494,7 @@ function ItemModifierBody({
           onChange={(e) => setNote(e.target.value)}
           placeholder={
             product.station === 'cocina'
-              ? 'Ej. Pan de batata, término medio, salsa aparte…'
+              ? 'Ej. Término medio, salsa aparte…'
               : 'Ej. Con mucho hielo, sin limón…'
           }
           maxLength={90}
@@ -268,11 +506,13 @@ function ItemModifierBody({
           type="button"
           id="btn-confirm-modifier"
           className="btn btn-lg btn-primary btn-block tabular"
+          disabled={missingGroups.length > 0}
           onClick={() => {
             onConfirm(product, {
               quantity: qty,
               removed,
               extras: selectedExtras,
+              selectedOptions: selectedOptions.length > 0 ? selectedOptions : undefined,
               mixer: selectedMixer,
               note: note.trim(),
             });
@@ -280,7 +520,11 @@ function ItemModifierBody({
           }}
         >
           <IconCheck size={19} />
-          <span>{confirmVerb} · {formatUsd(totalUsd)}</span>
+          <span>
+            {missingGroups.length > 0
+              ? `Completa: ${missingGroups[0].label}`
+              : `${confirmVerb} · ${formatUsd(totalUsd)}`}
+          </span>
         </button>
       </div>
     </div>

@@ -7,6 +7,7 @@ import type {
   EffectivePermissions,
   InternalConsumptionCategory,
   Product,
+  ProductOptionGroup,
   StockArea,
   StockItem,
   StockProductLink,
@@ -22,6 +23,7 @@ interface StockHubViewProps {
   bcvRate: number;
   onAddProduct: (data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProduct: (id: string, data: Omit<Product, 'id' | 'usageCount'>) => void;
+  onUpdateProductOptions?: (productId: string, optionGroups: ProductOptionGroup[]) => void;
   onDeleteProduct: (productId: string) => void;
   onAdjustStock: (productId: string, delta: number) => void;
   onSetStock: (productId: string, nextStock: number) => void;
@@ -68,6 +70,7 @@ export function StockHubView({
   bcvRate,
   onAddProduct,
   onUpdateProduct,
+  onUpdateProductOptions,
   onDeleteProduct,
   onAdjustStock,
   onSetStock,
@@ -352,10 +355,13 @@ export function StockHubView({
       {activeTab === 'menu' && (
         <InventarioView
           products={roleProducts}
+          stockItems={stockItems}
           bcvRate={bcvRate}
           canEditCatalog={permissions.isAdmin}
+          canEditOptions={permissions.canManageKitchenStock || permissions.canManageBarStock}
           onAddProduct={onAddProduct}
           onUpdateProduct={onUpdateProduct}
+          onUpdateProductOptions={onUpdateProductOptions}
           onDeleteProduct={onDeleteProduct}
           onAdjustStock={onAdjustStock}
           onSetStock={onSetStock}

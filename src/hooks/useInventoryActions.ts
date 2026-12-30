@@ -9,6 +9,7 @@ import {
   setProductAvailabilityDoc,
   setProductsAvailabilityBatch,
   updateBossInboxStatusDoc,
+  updateProductOptionGroupsDoc,
   updateProductStockDoc,
   upsertOpenTabDoc,
   upsertProductDoc,
@@ -23,6 +24,7 @@ import type {
   InternalConsumptionCategory,
   OpenTab,
   Product,
+  ProductOptionGroup,
   StockItem,
   WasteLog,
 } from '../types.ts';
@@ -444,9 +446,29 @@ export function useInventoryActions({
     }
   };
 
+  const handleUpdateProductOptionGroups = (
+    productId: string,
+    optionGroups: ProductOptionGroup[],
+  ) => {
+    const nowIso = new Date().toISOString();
+    if (useCloud) {
+      void updateProductOptionGroupsDoc(productId, optionGroups)
+        .then(() => showToast('Opciones del producto guardadas.', 'success'))
+        .catch(() => showToast('No se pudieron guardar las opciones.', 'danger'));
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        products: prev.products.map((p) => (p.id === productId ? { ...p, optionGroups } : p)),
+      }));
+      showToast('Opciones del producto guardadas.', 'success');
+    }
+  };
+
   return {
     handleAddProduct,
     handleUpdateProduct,
+    handleUpdateProductOptionGroups,
     handleDeleteProduct,
     handleAdjustStock,
     handleSetStock,

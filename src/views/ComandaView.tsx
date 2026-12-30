@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { ItemModifierSheet, type ModifiedOrderSelection } from '../components/ItemModifierSheet';
+import { ToboDeliverySheet } from '../components/ToboDeliverySheet';
 import type { PendingReceiptUpload } from '../components/PaymentCollector';
 import { getEffectiveProductAvailability } from '../data/inventory.ts';
+import { computeOptionPriceDeltaUsd, TOBO_12_BEER_IDS } from '../data/options.ts';
 import type {
   OpenTab,
   PaymentAllocation,
@@ -12,6 +14,7 @@ import type {
   StockItem,
   TabItem,
   TabServiceType,
+  ToboRoundBeer,
 } from '../types.ts';
 import { normalizeText, round2, usdToBs } from '../utils/format.ts';
 import { ComandaCatalogColumn } from './comanda/ComandaCatalogColumn';
@@ -60,6 +63,8 @@ interface ComandaViewProps {
   onSetConfirmedItemQty: (tabId: string, productId: string, nextQty: number) => void;
   onReturnSentItemToStock?: (tabId: string, lineKey: string, qtyToRemove?: number) => void;
   onReportItemWaste?: (tab: OpenTab, item: TabItem, lineKey: string) => void;
+  onAddToboToTab?: (product: Product, initialBeers: ToboRoundBeer[]) => void;
+  onDeliverToboRoundOnTab?: (tabId: string, lineKey: string, beers: ToboRoundBeer[]) => void;
   onSplitTabItems: (
     fromTabId: string,
     moves: ReadonlyArray<{ lineKey: string; quantity: number }>,
@@ -130,6 +135,8 @@ export function ComandaView({
   onSetConfirmedItemQty,
   onReturnSentItemToStock,
   onReportItemWaste,
+  onAddToboToTab,
+  onDeliverToboRoundOnTab,
   onSplitTabItems,
   onCloseTabPaid,
   onCloseTabAsDebt,
@@ -154,6 +161,11 @@ export function ComandaView({
     item: TabItem;
     lineKey: string;
   } | null>(null);
+  const [toboModal, setToboModal] = useState<
+    | { mode: 'add'; product: Product }
+    | { mode: 'deliver'; tabId: string; item: TabItem; lineKey: string }
+    | null
+  >(null);
 
   const productMap = useMemo(() => {
     const map = new Map<string, Product>();
@@ -192,7 +204,8 @@ export function ComandaView({
     return (activeTab.draftItems ?? []).map((item, idx) => {
       const product = productMap.get(item.productId);
       const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
-      const unitUsd = product ? round2(product.precioUsd + extrasSum) : item.precioUsd;
+      const optionsDelta = computeOptionPriceDeltaUsd(item.selectedOptions);
+      const unitUsd = product ? round2(product.precioUsd + extrasSum + optionsDelta) : item.precioUsd;
       const nombre = product ? product.nombre : item.nombre;
       const subtotalUsd = round2(unitUsd * item.cantidad);
       const subtotalBs = usdToBs(subtotalUsd, bcvRate);
@@ -226,7 +239,8 @@ export function ComandaView({
     return activeTab.items.map((item, idx) => {
       const product = productMap.get(item.productId);
       const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
-      const unitUsd = product ? round2(product.precioUsd + extrasSum) : item.precioUsd;
+      const optionsDelta = computeOptionPriceDeltaUsd(item.selectedOptions);
+      const unitUsd = product ? round2(product.precioUsd + extrasSum + optionsDelta) : item.precioUsd;
       const nombre = product ? product.nombre : item.nombre;
       const subtotalUsd = round2(unitUsd * item.cantidad);
       const subtotalBs = usdToBs(subtotalUsd, bcvRate);
@@ -275,6 +289,14 @@ export function ComandaView({
     }
     if (!activeTab) {
       onNotify('Selecciona o crea una cuenta primero.', 'warn');
+      return;
+    }
+    if (product.isTobo && onAddToboToTab) {
+      setToboModal({ mode: 'add', product });
+      return;
+    }
+    if (product.optionGroups && product.optionGroups.length > 0) {
+      setModifyingTarget({ mode: 'add', product });
       return;
     }
     if (onAddProductDirect) {
@@ -393,6 +415,11 @@ export function ComandaView({
             onRequestRemoveSentLine={
               onReturnSentItemToStock || onReportItemWaste
                 ? (tab, item, lineKey) => setRemoveSentPrompt({ tab, item, lineKey })
+                : undefined
+            }
+            onOpenToboDelivery={
+              onDeliverToboRoundOnTab
+                ? (tabId, item, lineKey) => setToboModal({ mode: 'deliver', tabId, item, lineKey })
                 : undefined
             }
           />
@@ -680,6 +707,46 @@ export function ComandaView({
           </div>
         )}
       </BottomSheet>
+      {/* Tobo Mixed / Round-Based Delivery Sheet */}
+      <ToboDeliverySheet
+        open={Boolean(toboModal)}
+        title={
+          toboModal?.mode === 'add'
+            ? toboModal.product.nombre
+            : toboModal?.mode === 'deliver'
+              ? `Entregar tanda · ${toboModal.item.nombre}`
+              : 'Tobo'
+        }
+        totalUnits={
+          toboModal?.mode === 'add'
+            ? (toboModal.product.toboUnits ?? 10)
+            : (toboModal?.item.toboTotal ?? 10)
+        }
+        deliveredUnits={
+          toboModal?.mode === 'deliver' ? (toboModal.item.toboDelivered ?? 0) : 0
+        }
+        allowedBeerIds={
+          toboModal?.mode === 'add'
+            ? (toboModal.product.toboBeerIds ?? [...TOBO_12_BEER_IDS])
+            : (toboModal?.item.toboBeerIds ?? [...TOBO_12_BEER_IDS])
+        }
+        products={products}
+        stockItems={stockItems}
+        allowLeavePending={toboModal?.mode === 'add'}
+        onClose={() => setToboModal(null)}
+        onLeavePending={() => {
+          if (toboModal?.mode === 'add' && onAddToboToTab) {
+            onAddToboToTab(toboModal.product, []);
+          }
+        }}
+        onConfirmRound={(beers) => {
+          if (toboModal?.mode === 'add' && onAddToboToTab) {
+            onAddToboToTab(toboModal.product, beers);
+          } else if (toboModal?.mode === 'deliver' && onDeliverToboRoundOnTab) {
+            onDeliverToboRoundOnTab(toboModal.tabId, toboModal.lineKey, beers);
+          }
+        }}
+      />
     </>
   );
 }

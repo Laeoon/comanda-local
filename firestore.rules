@@ -546,7 +546,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'nombre', 'categoria', 'precioUsd', 'stock', 'stockMinimo', 'usageCount',
-          'available', 'station', 'isQuickBeer', 'isService',
+          'available', 'station', 'isQuickBeer', 'isService', 'description',
+          'optionGroups', 'isTobo', 'toboUnits', 'toboBeerIds',
           'removableIngredients', 'extras', 'mixerChoices', 'recipe'
         ])
         && isNonEmptyString(data.id, 80)
@@ -560,6 +561,11 @@ service cloud.firestore {
         && (!('station' in data) || data.station == 'barra' || data.station == 'cocina' || data.station == 'otro')
         && isOptionalBool(data, 'isQuickBeer')
         && isOptionalBool(data, 'isService')
+        && isOptionalString(data, 'description', 200)
+        && isOptionalListMax(data, 'optionGroups', 10)
+        && isOptionalBool(data, 'isTobo')
+        && isOptionalNumberRange(data, 'toboUnits', 1, 50)
+        && isOptionalListMax(data, 'toboBeerIds', 20)
         && isOptionalListMax(data, 'removableIngredients', 20)
         && isOptionalListMax(data, 'extras', 20)
         && isOptionalListMax(data, 'mixerChoices', 20)
@@ -880,12 +886,12 @@ service cloud.firestore {
           && (
             (p.stations.cocinero == true
               && prev.get('station', 'otro') == 'cocina'
-              && ak.hasOnly(['available', 'stock'])
+              && ak.hasOnly(['available', 'stock', 'optionGroups'])
               && (!('available' in ak) || ('available' in d && d.available is bool)))
             || (p.stations.bartender == true
               && (prev.get('station', 'otro') == 'barra'
                 || prev.get('station', 'otro') == 'otro')
-              && ak.hasOnly(['available', 'stock'])
+              && ak.hasOnly(['available', 'stock', 'optionGroups'])
               && (!('available' in ak) || ('available' in d && d.available is bool)))
             || (p.stations.cajeroFull == true
               && ak.hasOnly(['available'])
@@ -939,6 +945,34 @@ service cloud.firestore {
         && (isBootstrappedOwnerToken()
           || (exists(userDocPath(request.auth.uid))
             && canUpdateStockItemAsProfile(callerProfile(), d, prev, ak)));
+    }
+
+    function isValidPendingTobo(data) {
+      return data.keys().hasAll([
+          'id', 'tabName', 'dayKey', 'totalUnits', 'deliveredUnits',
+          'allowedBeerIds', 'rounds', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 80)
+        && isNonEmptyString(data.tabName, 100)
+        && isValidDayKey(data.dayKey)
+        && data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 50
+        && data.deliveredUnits is number && data.deliveredUnits >= 0 && data.deliveredUnits <= data.totalUnits
+        && data.allowedBeerIds is list && data.allowedBeerIds.size() >= 1 && data.allowedBeerIds.size() <= 20
+        && data.rounds is list && data.rounds.size() <= 50
+        && (data.status == 'pending' || data.status == 'completed')
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    match /pendingTobos/{toboId} {
+      allow get, list: if isActiveStaff();
+      allow create: if isActiveStaff()
+        && isValidPendingTobo(request.resource.data)
+        && request.resource.data.id == toboId;
+      allow update: if isActiveStaff()
+        && isValidPendingTobo(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'dayKey', 'createdAt']);
+      allow delete: if isBossOrAdmin();
     }
 
     match /stockItems/{itemId} {

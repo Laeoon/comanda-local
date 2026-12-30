@@ -15,8 +15,15 @@ import {
   IconSettings,
 } from './components/Icons';
 import { ProductAvailabilitySheet } from './components/ProductAvailabilitySheet';
+import { applyToboDeliveryRound } from './data/options.ts';
 import { loadState, saveState } from './data/storage.ts';
-import { saveCashFundDoc, saveSettingsDoc, updateBcvRateDoc } from './firebase/db.ts';
+import {
+  adjustProductsStockTx,
+  saveCashFundDoc,
+  savePendingToboDoc,
+  saveSettingsDoc,
+  updateBcvRateDoc,
+} from './firebase/db.ts';
 import { useCloudSync } from './firebase/useCloudSync.ts';
 import { useAdminActions } from './hooks/useAdminActions.ts';
 import { useCheckoutActions } from './hooks/useCheckoutActions.ts';
@@ -31,9 +38,11 @@ import type {
   JuridicoCheck,
   NavTab,
   PaymentReceipt,
+  PendingToboRecord,
   RolePreviewMode,
   ShiftCashFund,
   StockItem,
+  ToboRoundBeer,
   UserProfile,
   WasteLog,
 } from './types.ts';
@@ -190,6 +199,9 @@ export default function App() {
   const [localJuridicoChecks, setLocalJuridicoChecks] = useState<Record<string, JuridicoCheck>>(
     () => readLocalJson<Record<string, JuridicoCheck>>('comanda_local_juridico_checks_v1', {}),
   );
+  const [localPendingTobos, setLocalPendingTobos] = useState<PendingToboRecord[]>(() =>
+    readLocalJson<PendingToboRecord[]>('comanda_local_pending_tobos_v1', []),
+  );
 
   const [selectedTabId, setSelectedTabId] = useState<string | null>(() => localState.activeTabId);
   const [activeNav, setActiveNav] = useState<NavTab>('mesas');
@@ -281,6 +293,17 @@ export default function App() {
     }
   }, [localBossInbox]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'comanda_local_pending_tobos_v1',
+        JSON.stringify(localPendingTobos),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [localPendingTobos]);
+
   const useCloud = isAuthorizedInCloud && !localFallbackMode;
   const currentIsCajaCapable =
     useCloud && userProfile ? isCajaCapableProfile(userProfile) : null;
@@ -305,6 +328,7 @@ export default function App() {
   );
   const products = useCloud ? cloud.products : localState.products;
   const openTabs = useCloud ? cloud.openTabs : localState.openTabs;
+  const pendingTobos = useCloud ? cloud.pendingTobos : localPendingTobos;
   const closedTabs = useCloud ? cloud.closedTabs : localState.closedTabs;
   const cashFundsByDay = useCloud ? cloud.cashFundsByDay : localState.cashFundsByDay;
   const juridicoChecks = useCloud ? cloud.juridicoChecks : localJuridicoChecks;
@@ -943,6 +967,8 @@ export default function App() {
     handleRepeatLastRound,
     handleCommitDraftRound,
     handleSetConfirmedItemQty,
+    handleAddToboToTab,
+    handleDeliverToboRoundOnTab,
     handleReturnSentItemToStock,
     handleSplitTabItems,
     handleUpdateItemPrepStatus,
@@ -993,6 +1019,7 @@ export default function App() {
     setLocalStockItems,
     setLocalReceipts,
     setLocalJuridicoChecks,
+    setLocalPendingTobos,
     setSelectedTabId,
     showToast,
   });
@@ -1000,6 +1027,7 @@ export default function App() {
   const {
     handleAddProduct,
     handleUpdateProduct,
+    handleUpdateProductOptionGroups,
     handleDeleteProduct,
     handleAdjustStock,
     handleSetStock,
@@ -1063,6 +1091,60 @@ export default function App() {
       setIsCajaDevice(currentIsCajaCapable);
     }
     handleSignOutClean();
+  };
+
+  const handleDeliverPendingToboRound = (toboId: string, beers: ToboRoundBeer[]) => {
+    const target = pendingTobos.find((t) => t.id === toboId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const applied = applyToboDeliveryRound({
+      currentDelivered: target.deliveredUnits,
+      totalUnits: target.totalUnits,
+      allowedBeerIds: target.allowedBeerIds,
+      beers,
+      byName: actorName,
+      atIso: nowIso,
+    });
+    if (!applied.ok || !applied.round) {
+      showToast(applied.error ?? 'Tanda inválida.', 'danger');
+      return;
+    }
+    const updated: PendingToboRecord = {
+      ...target,
+      deliveredUnits: applied.nextDelivered,
+      rounds: [...target.rounds, applied.round],
+      status: applied.nextDelivered >= target.totalUnits ? 'completed' : 'pending',
+      updatedAt: nowIso,
+    };
+    const beerTx = applied.beerDeductions.map((d) => ({
+      productId: d.productId,
+      delta: -d.qty,
+    }));
+
+    if (useCloud) {
+      void savePendingToboDoc(updated).catch(() => {
+        showToast('No se pudo actualizar el tobo pendiente.', 'danger');
+      });
+      if (beerTx.length > 0) {
+        void adjustProductsStockTx(beerTx).catch(() => undefined);
+      }
+    } else {
+      setLocalPendingTobos((prev) => prev.map((p) => (p.id === toboId ? updated : p)));
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: nowIso,
+        products: prev.products.map((p) => {
+          const hit = beerTx.find((tx) => tx.productId === p.id);
+          return hit ? { ...p, stock: Math.max(0, round2(p.stock + hit.delta)) } : p;
+        }),
+      }));
+    }
+    showToast(
+      updated.status === 'completed'
+        ? `Tobo ${target.tabName} completado (${updated.deliveredUnits}/${updated.totalUnits}).`
+        : `Tanda entregada (${updated.deliveredUnits}/${updated.totalUnits}).`,
+      updated.status === 'completed' ? 'success' : 'neutral',
+    );
   };
 
   // --- Auth Gate (blocks unauthenticated / pending / off-shift / revoked users before rendering any business data) ---
@@ -1347,11 +1429,14 @@ export default function App() {
             businessName={settings.businessName}
             currentShiftDayKey={currentShiftDayKey}
             products={products}
+            stockItems={stockItems}
+            pendingTobos={pendingTobos}
             openTabs={openTabs}
             closedTabs={closedTabs}
             bcvRate={settings.bcvRate}
             paymentChannels={settings.paymentChannels}
             canCharge={permissions.canCharge}
+            onDeliverPendingToboRound={handleDeliverPendingToboRound}
             amountVisibility={amountVisibility}
             onChangeAmountVisibility={setAmountVisibility}
             onOpenTabInComanda={handleOpenTabInComanda}
@@ -1410,6 +1495,8 @@ export default function App() {
               onSetConfirmedItemQty={handleSetConfirmedItemQty}
               onReturnSentItemToStock={handleReturnSentItemToStock}
               onReportItemWaste={handleReportItemWaste}
+              onAddToboToTab={handleAddToboToTab}
+              onDeliverToboRoundOnTab={handleDeliverToboRoundOnTab}
               onSplitTabItems={handleSplitTabItems}
               onCloseTabPaid={handleCloseTabPaid}
               onCloseTabAsDebt={handleCloseTabAsDebt}
@@ -1420,6 +1507,9 @@ export default function App() {
           {resolvedNav === 'colas' && (
             <StationQueueView
               openTabs={openTabs}
+              pendingTobos={pendingTobos}
+              products={products}
+              stockItems={stockItems}
               canCocina={permissions.canCocinero}
               canBarra={permissions.canBartender}
               alertsMuted={alertsMutedState}
@@ -1427,6 +1517,8 @@ export default function App() {
               onUpdateItemStatus={handleUpdateItemPrepStatus}
               onCancelPendingItem={handleCancelPendingItem}
               onReportItemWaste={handleReportItemWaste}
+              onDeliverPendingToboRound={handleDeliverPendingToboRound}
+              onDeliverOpenToboRound={handleDeliverToboRoundOnTab}
             />
           )}
 
@@ -1438,6 +1530,7 @@ export default function App() {
               bcvRate={settings.bcvRate}
               onAddProduct={handleAddProduct}
               onUpdateProduct={handleUpdateProduct}
+              onUpdateProductOptions={handleUpdateProductOptionGroups}
               onDeleteProduct={handleDeleteProduct}
               onAdjustStock={handleAdjustStock}
               onSetStock={handleSetStock}

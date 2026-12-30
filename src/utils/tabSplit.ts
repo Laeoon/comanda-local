@@ -1,8 +1,19 @@
+import {
+  computeOptionPriceDeltaUsd,
+  formatSelectedOptionsSummary,
+  formatToboProgressSummary,
+} from '../data/options.ts';
 import type { ClosedTabItem, OpenTab, Product, TabItem } from '../types.ts';
 import { round2, usdToBs } from './format.ts';
 
 export function buildTabItemNoteSummary(item: TabItem): string | undefined {
+  const optionsSummary = formatSelectedOptionsSummary(item.selectedOptions);
+  const toboSummary = item.isTobo
+    ? formatToboProgressSummary(item.toboDelivered ?? 0, item.toboTotal ?? 10)
+    : '';
   const parts = [
+    optionsSummary,
+    toboSummary,
     item.mixerLabel ? `Con ${item.mixerLabel}` : '',
     item.removed && item.removed.length > 0 ? `Sin ${item.removed.join(', ')}` : '',
     item.extras && item.extras.length > 0
@@ -96,7 +107,10 @@ export function buildPartialCheckoutPlan(params: {
   const closedItems: ClosedTabItem[] = movedItems.map((item) => {
     const liveProduct = productMap.get(item.productId);
     const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
-    const unitUsd = liveProduct ? round2(liveProduct.precioUsd + extrasSum) : item.precioUsd;
+    const optionsDelta = computeOptionPriceDeltaUsd(item.selectedOptions);
+    const unitUsd = liveProduct
+      ? round2(liveProduct.precioUsd + extrasSum + optionsDelta)
+      : item.precioUsd;
     const nombre = liveProduct ? liveProduct.nombre : item.nombre;
     const subtotalUsd = round2(unitUsd * item.cantidad);
     const subtotalBs = usdToBs(subtotalUsd, bcvRate);

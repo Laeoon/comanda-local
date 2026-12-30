@@ -37,7 +37,8 @@ export interface ComandaConfirmedLine extends TabItem {
 export function productHasModifiers(product: Product | undefined): boolean {
   if (!product) return false;
   return Boolean(
-    (product.removableIngredients && product.removableIngredients.length > 0) ||
+    (product.optionGroups && product.optionGroups.length > 0) ||
+      (product.removableIngredients && product.removableIngredients.length > 0) ||
       (product.mixerChoices && product.mixerChoices.length > 0) ||
       (product.extras && product.extras.length > 0),
   );

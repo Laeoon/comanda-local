@@ -6,6 +6,7 @@ import {
   type JuridicoPaymentEntry,
 } from '../data/accounting.ts';
 import { computeItemsStockDeltas } from '../data/inventory.ts';
+import { computeOptionPriceDeltaUsd, TOBO_12_BEER_IDS } from '../data/options.ts';
 import {
   adjustProductsStockTx,
   adjustStockItemsTx,
@@ -14,6 +15,7 @@ import {
   partialPayOpenTabAtomicDoc,
   saveClosedTabDoc,
   saveJuridicoCheckDoc,
+  savePendingToboDoc,
   settleClosedTabDebtDoc,
   voidClosedTabDebtDoc,
 } from '../firebase/db.ts';
@@ -27,6 +29,7 @@ import type {
   PaymentAllocation,
   PaymentChannelId,
   PaymentReceipt,
+  PendingToboRecord,
   Product,
   StockItem,
   TabItem,
@@ -59,6 +62,7 @@ interface UseCheckoutActionsParams {
   setLocalStockItems?: Dispatch<SetStateAction<StockItem[]>>;
   setLocalReceipts: Dispatch<SetStateAction<Record<string, PaymentReceipt>>>;
   setLocalJuridicoChecks: Dispatch<SetStateAction<Record<string, JuridicoCheck>>>;
+  setLocalPendingTobos?: Dispatch<SetStateAction<PendingToboRecord[]>>;
   setSelectedTabId: Dispatch<SetStateAction<string | null>>;
   showToast: ShowToastFn;
 }
@@ -79,10 +83,41 @@ export function useCheckoutActions({
   setLocalStockItems,
   setLocalReceipts,
   setLocalJuridicoChecks,
+  setLocalPendingTobos,
   setSelectedTabId,
   showToast,
 }: UseCheckoutActionsParams) {
   const closingTabIdsRef = useRef<Set<string>>(new Set());
+
+  const createPendingTobosIfNeeded = (tabName: string, items: readonly TabItem[], dayKey: string, nowIso: string) => {
+    const records: PendingToboRecord[] = [];
+    for (const item of items) {
+      if (!item.isTobo) continue;
+      const totalUnits = item.toboTotal ?? 10;
+      const deliveredUnits = item.toboDelivered ?? 0;
+      if (deliveredUnits >= totalUnits) continue;
+      records.push({
+        id: generateId('ptobo'),
+        tabName,
+        dayKey,
+        totalUnits,
+        deliveredUnits,
+        allowedBeerIds: item.toboBeerIds ?? [...TOBO_12_BEER_IDS],
+        rounds: item.toboRounds ?? [],
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+    if (records.length === 0) return;
+    if (useCloud) {
+      for (const r of records) {
+        void savePendingToboDoc(r).catch(() => undefined);
+      }
+    } else if (setLocalPendingTobos) {
+      setLocalPendingTobos((prev) => [...records, ...prev]);
+    }
+  };
 
   // --- Pure helper for linking Pago Móvil receipts to payments (committed atomically with tab write) ---
   const prepareReceipts = (
@@ -177,7 +212,10 @@ export function useCheckoutActions({
       const closedItems = tab.items.map((item) => {
         const liveProduct = productMap.get(item.productId);
         const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
-        const unitUsd = liveProduct ? round2(liveProduct.precioUsd + extrasSum) : item.precioUsd;
+        const optionsDelta = computeOptionPriceDeltaUsd(item.selectedOptions);
+        const unitUsd = liveProduct
+          ? round2(liveProduct.precioUsd + extrasSum + optionsDelta)
+          : item.precioUsd;
         const nombre = liveProduct ? liveProduct.nombre : item.nombre;
         const subtotalUsd = round2(unitUsd * item.cantidad);
         const subtotalBs = usdToBs(subtotalUsd, rateSnapshot);
@@ -282,6 +320,7 @@ export function useCheckoutActions({
         try {
           await closeOpenTabAtomicDoc(closedRecord, tabId, receipts);
           setSelectedTabId(nextActiveTabId);
+          createPendingTobosIfNeeded(tab.nombre, tab.items, dayKey, nowIso);
           const prodTx = Array.from(checkoutDeltas.productDeltas.entries()).map(
             ([productId, sold]) => ({ productId, delta: -sold }),
           );
@@ -329,6 +368,7 @@ export function useCheckoutActions({
         closedTabs: [closedRecord, ...prev.closedTabs],
         activeTabId: nextActiveTabId,
       }));
+      createPendingTobosIfNeeded(tab.nombre, tab.items, dayKey, nowIso);
       if (checkoutDeltas.stockItemDeltas.size > 0 && setLocalStockItems) {
         setLocalStockItems((prev) =>
           prev.map((s) => {
@@ -461,6 +501,7 @@ export function useCheckoutActions({
           } else {
             await partialPayOpenTabAtomicDoc(closedRecord, updatedOpenTab, receipts);
           }
+          createPendingTobosIfNeeded(plan.ticketName, plan.movedItems, dayKey, nowIso);
           const prodTx = Array.from(partialDeltas.productDeltas.entries()).map(
             ([productId, sold]) => ({ productId, delta: -sold }),
           );
@@ -497,6 +538,7 @@ export function useCheckoutActions({
         });
       }
       setSelectedTabId(nextActiveTabId);
+      createPendingTobosIfNeeded(plan.ticketName, plan.movedItems, dayKey, nowIso);
       setLocalState((prev) => ({
         ...prev,
         updatedAt: nowIso,

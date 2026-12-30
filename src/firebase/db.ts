@@ -28,7 +28,9 @@ import type {
   JuridicoCheck,
   OpenTab,
   PaymentReceipt,
+  PendingToboRecord,
   Product,
+  ProductOptionGroup,
   ShiftCashFund,
   StockItem,
   UserPrivate,
@@ -889,4 +891,21 @@ export async function setOperationalStaffOffShift(users: UserProfile[]): Promise
     await batch.commit();
   }
   return targets.length;
+}
+
+export async function savePendingToboDoc(record: PendingToboRecord): Promise<void> {
+  await setDoc(doc(db, 'pendingTobos', record.id), stripUndefined(record));
+}
+
+export async function updateProductOptionGroupsDoc(
+  productId: string,
+  optionGroups: ProductOptionGroup[],
+): Promise<void> {
+  await updateDoc(doc(db, 'products', productId), {
+    optionGroups: stripUndefined(optionGroups),
+  });
+}
+
+export async function deletePendingToboDoc(toboId: string): Promise<void> {
+  await deleteDoc(doc(db, 'pendingTobos', toboId));
 }

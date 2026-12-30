@@ -5,15 +5,20 @@ import { EditClosedPaymentSheet } from '../components/EditClosedPaymentSheet';
 import { IconCheck, IconCopy, IconEdit, IconPlus, IconTrash } from '../components/Icons';
 import { PaymentCollector, type PendingReceiptUpload } from '../components/PaymentCollector';
 import { SearchInput } from '../components/SearchInput';
+import { ToboDeliverySheet } from '../components/ToboDeliverySheet';
 import { VoidDebtSheet } from '../components/VoidDebtSheet';
 import { formatWhatsAppTabText } from '../data/accounting.ts';
+import { computeOptionPriceDeltaUsd } from '../data/options.ts';
 import type {
   ClosedTab,
   OpenTab,
   PaymentAllocation,
   PaymentChannelConfig,
   PaymentChannelId,
+  PendingToboRecord,
   Product,
+  StockItem,
+  ToboRoundBeer,
 } from '../types.ts';
 import { copyPlainText } from '../utils/clipboard.ts';
 import {
@@ -38,11 +43,14 @@ interface MesasViewProps {
   businessName: string;
   currentShiftDayKey: string;
   products: Product[];
+  stockItems?: StockItem[];
+  pendingTobos?: PendingToboRecord[];
   openTabs: OpenTab[];
   closedTabs: ClosedTab[];
   bcvRate: number;
   paymentChannels: PaymentChannelConfig[];
   canCharge?: boolean;
+  onDeliverPendingToboRound?: (toboId: string, beers: ToboRoundBeer[]) => void;
   amountVisibility?: AmountVisibilityMode;
   onChangeAmountVisibility?: (mode: AmountVisibilityMode) => void;
   onOpenTabInComanda: (tabId: string) => void;
@@ -92,11 +100,14 @@ export function MesasView({
   businessName,
   currentShiftDayKey,
   products,
+  stockItems = [],
+  pendingTobos = [],
   openTabs,
   closedTabs,
   bcvRate,
   paymentChannels,
   canCharge = true,
+  onDeliverPendingToboRound,
   amountVisibility = 'hidden',
   onChangeAmountVisibility,
   onOpenTabInComanda,
@@ -124,6 +135,12 @@ export function MesasView({
   const [voidingDebtTab, setVoidingDebtTab] = useState<ClosedTab | null>(null);
   const [voidingBusy, setVoidingBusy] = useState(false);
   const [editingPaymentTab, setEditingPaymentTab] = useState<ClosedTab | null>(null);
+  const [deliveringPendingTobo, setDeliveringPendingTobo] = useState<PendingToboRecord | null>(null);
+
+  const activePendingTobos = useMemo(
+    () => pendingTobos.filter((t) => t.status === 'pending' && t.deliveredUnits < t.totalUnits),
+    [pendingTobos],
+  );
 
   const showRevenue = isScopeVisible(amountVisibility, 'aggregate_revenue');
   const showOpenOperational = isScopeVisible(amountVisibility, 'operational_cash_fund');
@@ -144,7 +161,8 @@ export function MesasView({
       for (const item of tab.items) {
         const live = productMap.get(item.productId);
         const extrasSum = (item.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
-        const unitUsd = live ? round2(live.precioUsd + extrasSum) : item.precioUsd;
+        const optionsDelta = computeOptionPriceDeltaUsd(item.selectedOptions);
+        const unitUsd = live ? round2(live.precioUsd + extrasSum + optionsDelta) : item.precioUsd;
         totalUsd = round2(totalUsd + round2(unitUsd * item.cantidad));
         units += item.cantidad;
       }
@@ -360,6 +378,44 @@ export function MesasView({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {mesasSection === 'turno' && activePendingTobos.length > 0 && (
+        <section className="card form-stack" id="mesas-pending-tobos" style={{ gap: 8 }}>
+          <strong style={{ fontSize: '0.88rem', color: 'var(--accent-strong)' }}>
+            Tobos pagados pendientes de entregar ({activePendingTobos.length})
+          </strong>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {activePendingTobos.map((pt) => (
+              <div
+                key={pt.id}
+                className="card-elevated"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '8px 10px',
+                }}
+              >
+                <div>
+                  <strong style={{ fontSize: '0.86rem' }}>{pt.tabName}</strong>
+                  <div className="tabular" style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                    {pt.deliveredUnits}/{pt.totalUnits} entregadas
+                  </div>
+                </div>
+                {onDeliverPendingToboRound && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-lagoon"
+                    onClick={() => setDeliveringPendingTobo(pt)}
+                  >
+                    + Tanda
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </section>
       )}
 
@@ -972,6 +1028,21 @@ export function MesasView({
             return res !== false;
           } finally {
             setVoidingBusy(false);
+          }
+        }}
+      />
+      <ToboDeliverySheet
+        open={Boolean(deliveringPendingTobo)}
+        title={deliveringPendingTobo ? `Tobo · ${deliveringPendingTobo.tabName}` : 'Tobo'}
+        totalUnits={deliveringPendingTobo?.totalUnits ?? 10}
+        deliveredUnits={deliveringPendingTobo?.deliveredUnits ?? 0}
+        allowedBeerIds={deliveringPendingTobo?.allowedBeerIds ?? []}
+        products={products}
+        stockItems={stockItems}
+        onClose={() => setDeliveringPendingTobo(null)}
+        onConfirmRound={(beers) => {
+          if (deliveringPendingTobo && onDeliverPendingToboRound) {
+            onDeliverPendingToboRound(deliveringPendingTobo.id, beers);
           }
         }}
       />

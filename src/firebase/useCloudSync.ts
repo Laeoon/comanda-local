@@ -7,6 +7,7 @@ import type {
   InternalConsumption,
   JuridicoCheck,
   OpenTab,
+  PendingToboRecord,
   Product,
   ShiftCashFund,
   StockItem,
@@ -34,6 +35,7 @@ export interface CloudDataBundle {
   products: Product[];
   stockItems: StockItem[];
   openTabs: OpenTab[];
+  pendingTobos: PendingToboRecord[];
   closedTabs: ClosedTab[];
   cashFundsByDay: Record<string, ShiftCashFund>;
   juridicoChecks: Record<string, JuridicoCheck>;
@@ -51,6 +53,7 @@ const EMPTY_CLOUD_BUNDLE: CloudDataBundle = {
   products: [],
   stockItems: [],
   openTabs: [],
+  pendingTobos: [],
   closedTabs: [],
   cashFundsByDay: {},
   juridicoChecks: {},
@@ -188,6 +191,17 @@ export function useCloudSync() {
           setCloud((prev) => ({ ...prev, stockItems }));
         },
         onSnapErr('stockItems'),
+      ),
+    );
+    unsubs.push(
+      subscribeCollectionOrdered<PendingToboRecord>(
+        'pendingTobos',
+        'createdAt',
+        100,
+        (pendingTobos) => {
+          setCloud((prev) => ({ ...prev, pendingTobos }));
+        },
+        onSnapErr('pendingTobos'),
       ),
     );
     unsubs.push(

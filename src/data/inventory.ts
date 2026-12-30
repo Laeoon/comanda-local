@@ -98,10 +98,13 @@ export function computeItemsStockDeltas(
     const itemQty = Number.isFinite(item.cantidad) ? item.cantidad : 0;
     if (itemQty <= 0) continue;
 
-    productDeltas.set(
-      item.productId,
-      round2((productDeltas.get(item.productId) ?? 0) + itemQty),
-    );
+    // Tobos deduct individual beer bottles per delivered round, not the tobo product itself
+    if (!item.isTobo) {
+      productDeltas.set(
+        item.productId,
+        round2((productDeltas.get(item.productId) ?? 0) + itemQty),
+      );
+    }
 
     for (const md of item.mixerDeductions ?? []) {
       if (!Number.isFinite(md.qty) || md.qty <= 0) continue;
@@ -109,6 +112,26 @@ export function computeItemsStockDeltas(
         md.productId,
         round2((productDeltas.get(md.productId) ?? 0) + md.qty * itemQty),
       );
+    }
+
+    for (const opt of item.selectedOptions ?? []) {
+      const optUnits = opt.qty * (opt.qtyPerUnit ?? 1) * itemQty;
+      if (!Number.isFinite(optUnits) || optUnits <= 0) continue;
+      if (opt.stockId) {
+        const linkedStk = stockItems.find((s) => s.id === opt.stockId);
+        if (!linkedStk || getStockTrackingMode(linkedStk) === 'counted') {
+          stockItemDeltas.set(
+            opt.stockId,
+            round2((stockItemDeltas.get(opt.stockId) ?? 0) + optUnits),
+          );
+        }
+      }
+      if (opt.productId) {
+        productDeltas.set(
+          opt.productId,
+          round2((productDeltas.get(opt.productId) ?? 0) + optUnits),
+        );
+      }
     }
 
     const links = countedLinksByProduct.get(item.productId);

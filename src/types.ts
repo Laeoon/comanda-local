@@ -90,6 +90,60 @@ export interface MixerChoice {
   deductions: Array<{ productId: string; qty: number }>;
 }
 
+export interface ProductOptionChoice {
+  id: string;
+  label: string;
+  stockId?: string;
+  productId?: string;
+  qtyPerUnit?: number;
+  priceDeltaUsd?: number;
+}
+
+export interface ProductOptionGroup {
+  id: string;
+  label: string;
+  requiredCount: number;
+  allowRepeat?: boolean;
+  choices: ProductOptionChoice[];
+}
+
+export interface SelectedProductOption {
+  groupId: string;
+  groupLabel: string;
+  choiceId: string;
+  label: string;
+  qty: number;
+  stockId?: string;
+  productId?: string;
+  qtyPerUnit?: number;
+  priceDeltaUsd?: number;
+}
+
+export interface ToboRoundBeer {
+  productId: string;
+  label: string;
+  qty: number;
+}
+
+export interface ToboRoundEntry {
+  at: string;
+  byName: string;
+  beers: ToboRoundBeer[];
+}
+
+export interface PendingToboRecord {
+  id: string;
+  tabName: string;
+  dayKey: string;
+  totalUnits: number;
+  deliveredUnits: number;
+  allowedBeerIds: string[];
+  rounds: ToboRoundEntry[];
+  status: 'pending' | 'completed';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Product {
   id: string;
   nombre: string;
@@ -103,6 +157,11 @@ export interface Product {
   station?: PrepStation;
   isQuickBeer?: boolean;
   isService?: boolean;
+  description?: string;
+  optionGroups?: ProductOptionGroup[];
+  isTobo?: boolean;
+  toboUnits?: number;
+  toboBeerIds?: string[];
   removableIngredients?: string[];
   extras?: ProductExtra[];
   mixerChoices?: MixerChoice[];
@@ -148,11 +207,17 @@ export interface TabItem {
   cantidad: number;
   removed?: string[];
   extras?: SelectedExtra[];
+  selectedOptions?: SelectedProductOption[];
   mixerLabel?: string;
   mixerDeductions?: Array<{ productId: string; qty: number }>;
   note?: string;
   station?: PrepStation;
   isQuickBeer?: boolean;
+  isTobo?: boolean;
+  toboTotal?: number;
+  toboDelivered?: number;
+  toboBeerIds?: string[];
+  toboRounds?: ToboRoundEntry[];
   prepStatus?: PrepStatus;
   orderedAt?: string;
   stockDeducted?: boolean;

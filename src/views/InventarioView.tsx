@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomSheet } from '../components/BottomSheet';
 import { IconEdit, IconPlus, IconTrash } from '../components/Icons';
+import { ProductOptionsEditorSheet } from '../components/ProductOptionsEditorSheet';
 import { SearchInput } from '../components/SearchInput';
 import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
-import type { Product } from '../types';
+import type { Product, ProductOptionGroup, StockItem } from '../types';
 import { DEFAULT_CATEGORIES } from '../types';
 import {
   formatBs,
@@ -16,10 +17,13 @@ import {
 
 interface InventarioViewProps {
   products: Product[];
+  stockItems?: StockItem[];
   bcvRate: number;
   canEditCatalog?: boolean;
+  canEditOptions?: boolean;
   onAddProduct: (data: Omit<Product, 'id' | 'usageCount'>) => void;
   onUpdateProduct: (id: string, data: Omit<Product, 'id' | 'usageCount'>) => void;
+  onUpdateProductOptions?: (productId: string, optionGroups: ProductOptionGroup[]) => void;
   onDeleteProduct: (id: string) => void;
   onAdjustStock: (id: string, delta: number) => void;
   onSetStock: (id: string, stock: number) => void;
@@ -30,10 +34,13 @@ interface InventarioViewProps {
 
 export function InventarioView({
   products,
+  stockItems = [],
   bcvRate,
   canEditCatalog = true,
+  canEditOptions = false,
   onAddProduct,
   onUpdateProduct,
+  onUpdateProductOptions,
   onDeleteProduct,
   onAdjustStock,
   onSetStock,
@@ -55,6 +62,7 @@ export function InventarioView({
   const [minStockRaw, setMinStockRaw] = useState('5');
   const [formError, setFormError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [optionsProduct, setOptionsProduct] = useState<Product | null>(null);
 
   const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
   const stockTimersRef = useRef<Map<string, number>>(new Map());
@@ -437,6 +445,18 @@ export function InventarioView({
                         Interno
                       </button>
                     )}
+                    {onUpdateProductOptions && (canEditCatalog || canEditOptions) && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-secondary"
+                        onClick={() => setOptionsProduct(product)}
+                      >
+                        Opciones
+                        {product.optionGroups && product.optionGroups.length > 0
+                          ? ` (${product.optionGroups.length})`
+                          : ''}
+                      </button>
+                    )}
                     {canEditCatalog && (
                       <button
                         type="button"
@@ -626,6 +646,14 @@ export function InventarioView({
           )}
         </form>
       </BottomSheet>
+      <ProductOptionsEditorSheet
+        product={optionsProduct}
+        stockItems={stockItems}
+        onClose={() => setOptionsProduct(null)}
+        onSave={(productId, optionGroups) => {
+          onUpdateProductOptions?.(productId, optionGroups);
+        }}
+      />
     </div>
   );
 }

@@ -12,6 +12,11 @@ import {
   updateOpenTabItemsDoc,
   upsertOpenTabDoc,
 } from '../firebase/db.ts';
+import {
+  applyToboDeliveryRound,
+  computeOptionPriceDeltaUsd,
+  TOBO_12_BEER_IDS,
+} from '../data/options.ts';
 import type {
   AppSettings,
   AppState,
@@ -22,6 +27,7 @@ import type {
   StockItem,
   TabItem,
   TabServiceType,
+  ToboRoundBeer,
   WasteLog,
 } from '../types.ts';
 import {
@@ -39,7 +45,9 @@ import type { AppPermissions, ShowToastFn } from './actionTypes.ts';
 
 function hasItemModifiers(item: TabItem): boolean {
   return Boolean(
-    item.mixerLabel ||
+    item.isTobo ||
+      (item.selectedOptions && item.selectedOptions.length > 0) ||
+      item.mixerLabel ||
       (item.removed && item.removed.length > 0) ||
       (item.extras && item.extras.length > 0) ||
       item.note,
@@ -383,7 +391,8 @@ export function useTabActions({
     }
 
     const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);
-    const unitUsd = round2(product.precioUsd + extrasSum);
+    const optionsDelta = computeOptionPriceDeltaUsd(selection.selectedOptions);
+    const unitUsd = round2(product.precioUsd + extrasSum + optionsDelta);
 
     const newItem: TabItem = {
       lineId: generateId('line'),
@@ -393,6 +402,9 @@ export function useTabActions({
       cantidad: Math.max(1, selection.quantity),
       ...(selection.removed.length > 0 ? { removed: selection.removed } : {}),
       ...(selection.extras.length > 0 ? { extras: selection.extras } : {}),
+      ...(selection.selectedOptions && selection.selectedOptions.length > 0
+        ? { selectedOptions: selection.selectedOptions }
+        : {}),
       ...(selection.mixer ? { mixerLabel: selection.mixer.label } : {}),
       ...(selection.mixer && selection.mixer.deductions.length > 0
         ? { mixerDeductions: selection.mixer.deductions }
@@ -523,7 +535,8 @@ export function useTabActions({
     }
 
     const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);
-    const unitUsd = round2(product.precioUsd + extrasSum);
+    const optionsDelta = computeOptionPriceDeltaUsd(selection.selectedOptions);
+    const unitUsd = round2(product.precioUsd + extrasSum + optionsDelta);
     const qty = Math.max(1, selection.quantity);
 
     const newItem: TabItem = {
@@ -534,6 +547,9 @@ export function useTabActions({
       cantidad: qty,
       ...(selection.removed.length > 0 ? { removed: selection.removed } : {}),
       ...(selection.extras.length > 0 ? { extras: selection.extras } : {}),
+      ...(selection.selectedOptions && selection.selectedOptions.length > 0
+        ? { selectedOptions: selection.selectedOptions }
+        : {}),
       ...(selection.mixer ? { mixerLabel: selection.mixer.label } : {}),
       ...(selection.mixer && selection.mixer.deductions.length > 0
         ? { mixerDeductions: selection.mixer.deductions }
@@ -582,7 +598,8 @@ export function useTabActions({
     if (!target) return;
     const now = new Date().toISOString();
     const extrasSum = selection.extras.reduce((s, e) => s + e.priceUsd, 0);
-    const unitUsd = round2(product.precioUsd + extrasSum);
+    const optionsDelta = computeOptionPriceDeltaUsd(selection.selectedOptions);
+    const unitUsd = round2(product.precioUsd + extrasSum + optionsDelta);
 
     const nextItems = target.items.map((item, idx) => {
       if (!matchesTabItemKey(item, idx, lineKey)) return item;
@@ -596,9 +613,13 @@ export function useTabActions({
         isQuickBeer: item.isQuickBeer,
         prepStatus: item.prepStatus,
         orderedAt: item.orderedAt,
+        ...(item.stockDeducted ? { stockDeducted: true } : {}),
       };
       if (selection.removed.length > 0) updatedItem.removed = selection.removed;
       if (selection.extras.length > 0) updatedItem.extras = selection.extras;
+      if (selection.selectedOptions && selection.selectedOptions.length > 0) {
+        updatedItem.selectedOptions = selection.selectedOptions;
+      }
       if (selection.mixer) {
         updatedItem.mixerLabel = selection.mixer.label;
         if (selection.mixer.deductions.length > 0) {
@@ -627,24 +648,38 @@ export function useTabActions({
   const handleSetConfirmedItemQty = (tabId: string, itemKey: string, nextQty: number) => {
     const target = openTabs.find((t) => t.id === tabId);
     if (!target) return;
+    const prevIdx = target.items.findIndex((i, idx) => matchesTabItemKey(i, idx, itemKey));
+    if (prevIdx < 0) return;
+    const prevItem = target.items[prevIdx];
     const now = new Date().toISOString();
     const safeQty = Math.max(0, Math.floor(nextQty));
+    const deltaQty = safeQty - prevItem.cantidad;
     const nextItems =
       safeQty === 0
-        ? target.items.filter((i, idx) => !matchesTabItemKey(i, idx, itemKey))
-        : target.items.map((i, idx) =>
-            matchesTabItemKey(i, idx, itemKey) ? { ...i, cantidad: safeQty } : i,
-          );
+        ? target.items.filter((_, idx) => idx !== prevIdx)
+        : target.items.map((i, idx) => (idx === prevIdx ? { ...i, cantidad: safeQty } : i));
     const updated: OpenTab = { ...target, updatedAt: now, items: nextItems };
 
     if (useCloud) {
       void upsertOpenTabDoc(updated).catch(() => {
         showToast('No se pudo guardar la cuenta.', 'danger');
       });
+      if (prevItem.stockDeducted && deltaQty !== 0) {
+        applyStockDeltas(
+          [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
+          deltaQty > 0 ? -1 : 1,
+        );
+      }
       showToast(safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.', 'success', () => {
         void upsertOpenTabDoc({ ...target, updatedAt: new Date().toISOString() }).catch(() => {
           showToast('No se pudo guardar la cuenta.', 'danger');
         });
+        if (prevItem.stockDeducted && deltaQty !== 0) {
+          applyStockDeltas(
+            [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
+            deltaQty > 0 ? 1 : -1,
+          );
+        }
         showToast('Cambio deshecho.', 'neutral');
       });
     } else {
@@ -654,15 +689,184 @@ export function useTabActions({
         updatedAt: now,
         openTabs: prev.openTabs.map((t) => (t.id === tabId ? updated : t)),
       }));
+      if (prevItem.stockDeducted && deltaQty !== 0) {
+        applyStockDeltas(
+          [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
+          deltaQty > 0 ? -1 : 1,
+        );
+      }
       showToast(safeQty === 0 ? 'Producto quitado.' : 'Cantidad actualizada.', 'success', () => {
         setLocalState((prev) => ({
           ...prev,
           updatedAt: new Date().toISOString(),
           openTabs: prevOpenTabs,
         }));
+        if (prevItem.stockDeducted && deltaQty !== 0) {
+          applyStockDeltas(
+            [{ ...prevItem, cantidad: Math.abs(deltaQty) }],
+            deltaQty > 0 ? 1 : -1,
+          );
+        }
         showToast('Cambio deshecho.', 'neutral');
       });
     }
+  };
+
+  const handleAddToboToTab = (product: Product, initialBeers: ToboRoundBeer[]) => {
+    const targetTab = selectedTabId ? (openTabs.find((t) => t.id === selectedTabId) ?? null) : null;
+    if (!targetTab) {
+      showToast('Selecciona o crea una cuenta primero.', 'warn');
+      return;
+    }
+    const now = new Date().toISOString();
+    const totalUnits = Math.max(1, Math.floor(product.toboUnits ?? 10));
+    const allowedBeerIds =
+      product.toboBeerIds && product.toboBeerIds.length > 0
+        ? product.toboBeerIds
+        : [...TOBO_12_BEER_IDS];
+
+    let delivered = 0;
+    const rounds = [];
+    const beerTx: Array<{ productId: string; delta: number }> = [];
+
+    if (initialBeers.length > 0) {
+      const applied = applyToboDeliveryRound({
+        currentDelivered: 0,
+        totalUnits,
+        allowedBeerIds,
+        beers: initialBeers,
+        byName: actorName,
+        atIso: now,
+      });
+      if (!applied.ok) {
+        showToast(applied.error ?? 'Tanda inválida.', 'danger');
+        return;
+      }
+      delivered = applied.nextDelivered;
+      if (applied.round) rounds.push(applied.round);
+      for (const d of applied.beerDeductions) {
+        beerTx.push({ productId: d.productId, delta: -d.qty });
+      }
+    }
+
+    const newItem: TabItem = {
+      lineId: generateId('tobo'),
+      productId: product.id,
+      nombre: product.nombre,
+      precioUsd: product.precioUsd,
+      cantidad: 1,
+      station: 'barra',
+      isQuickBeer: true,
+      isTobo: true,
+      toboTotal: totalUnits,
+      toboDelivered: delivered,
+      toboBeerIds: allowedBeerIds,
+      toboRounds: rounds,
+      prepStatus: delivered >= totalUnits ? 'delivered' : 'pending',
+      orderedAt: now,
+      stockDeducted: true,
+    };
+
+    const updatedTab: OpenTab = {
+      ...targetTab,
+      updatedAt: now,
+      items: [...targetTab.items, newItem],
+    };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab).catch(() => {
+        showToast('No se pudo guardar el tobo.', 'danger');
+      });
+      if (beerTx.length > 0) {
+        void adjustProductsStockTx(beerTx).catch(() => undefined);
+      }
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === updatedTab.id ? updatedTab : t)),
+        products: prev.products.map((p) => {
+          const hit = beerTx.find((tx) => tx.productId === p.id);
+          return hit ? { ...p, stock: Math.max(0, round2(p.stock + hit.delta)) } : p;
+        }),
+      }));
+    }
+
+    showToast(
+      delivered > 0
+        ? `Tobo agregado (${delivered}/${totalUnits} entregadas).`
+        : `Tobo agregado (por rondas 0/${totalUnits}).`,
+      'success',
+    );
+  };
+
+  const handleDeliverToboRoundOnTab = (
+    tabId: string,
+    lineKey: string,
+    beers: ToboRoundBeer[],
+  ) => {
+    const target = openTabs.find((t) => t.id === tabId);
+    if (!target) return;
+    const idx = target.items.findIndex((i, iIdx) => matchesTabItemKey(i, iIdx, lineKey));
+    if (idx < 0) return;
+    const item = target.items[idx];
+    const now = new Date().toISOString();
+    const totalUnits = item.toboTotal ?? 10;
+    const currentDelivered = item.toboDelivered ?? 0;
+    const allowedBeerIds = item.toboBeerIds ?? [...TOBO_12_BEER_IDS];
+
+    const applied = applyToboDeliveryRound({
+      currentDelivered,
+      totalUnits,
+      allowedBeerIds,
+      beers,
+      byName: actorName,
+      atIso: now,
+    });
+    if (!applied.ok || !applied.round) {
+      showToast(applied.error ?? 'Tanda inválida.', 'danger');
+      return;
+    }
+
+    const beerTx = applied.beerDeductions.map((d) => ({
+      productId: d.productId,
+      delta: -d.qty,
+    }));
+    const nextItem: TabItem = {
+      ...item,
+      toboDelivered: applied.nextDelivered,
+      toboRounds: [...(item.toboRounds ?? []), applied.round],
+      prepStatus: applied.nextDelivered >= totalUnits ? 'delivered' : 'pending',
+    };
+    const updatedTab: OpenTab = {
+      ...target,
+      updatedAt: now,
+      items: target.items.map((it, iIdx) => (iIdx === idx ? nextItem : it)),
+    };
+
+    if (useCloud) {
+      void upsertOpenTabDoc(updatedTab).catch(() => {
+        showToast('No se pudo actualizar el tobo.', 'danger');
+      });
+      if (beerTx.length > 0) {
+        void adjustProductsStockTx(beerTx).catch(() => undefined);
+      }
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        updatedAt: now,
+        openTabs: prev.openTabs.map((t) => (t.id === tabId ? updatedTab : t)),
+        products: prev.products.map((p) => {
+          const hit = beerTx.find((tx) => tx.productId === p.id);
+          return hit ? { ...p, stock: Math.max(0, round2(p.stock + hit.delta)) } : p;
+        }),
+      }));
+    }
+
+    showToast(
+      `Tanda entregada (${applied.nextDelivered}/${totalUnits}).`,
+      applied.nextDelivered >= totalUnits ? 'success' : 'neutral',
+    );
   };
 
   const handleQuickDecrementProduct = (tabId: string, productId: string) => {
@@ -782,8 +986,9 @@ export function useTabActions({
       const live = productMap.get(rItem.productId);
       if (live && !getEffectiveProductAvailability(live, stockItems).available) continue;
       const extrasSum = (rItem.extras ?? []).reduce((s, e) => s + e.priceUsd, 0);
+      const optionsDelta = computeOptionPriceDeltaUsd(rItem.selectedOptions);
       const freshName = live ? live.nombre : rItem.nombre;
-      const freshPrice = live ? round2(live.precioUsd + extrasSum) : rItem.precioUsd;
+      const freshPrice = live ? round2(live.precioUsd + extrasSum + optionsDelta) : rItem.precioUsd;
       if (!hasItemModifiers(rItem)) {
         const idx = mergedDraft.findIndex(
           (i) => i.productId === rItem.productId && !hasItemModifiers(i),
@@ -1176,6 +1381,8 @@ export function useTabActions({
     handleRepeatLastRound,
     handleCommitDraftRound,
     handleSetConfirmedItemQty,
+    handleAddToboToTab,
+    handleDeliverToboRoundOnTab,
     handleReturnSentItemToStock,
     handleSplitTabItems,
     handleUpdateItemPrepStatus,
