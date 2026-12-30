@@ -19,6 +19,7 @@ interface CajaSheetsProps {
   visibleTabsCount: number;
   totalClosedTabsCount: number;
   canTurnOffStaff: boolean;
+  activeOperationalStaffCount?: number;
   settlingDebtTab: ClosedTab | null;
   settlingBusy: boolean;
   onCloseSettleDebt: () => void;
@@ -63,6 +64,7 @@ export function CajaSheets({
   visibleTabsCount,
   totalClosedTabsCount,
   canTurnOffStaff,
+  activeOperationalStaffCount = 0,
   settlingDebtTab,
   settlingBusy,
   onCloseSettleDebt,
@@ -190,7 +192,7 @@ export function CajaSheets({
           <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.92rem' }}>
             Marca este turno como cerrado, copia el cierre completo para WhatsApp y decide si deseas apagar el acceso <strong>En turno</strong> del equipo operativo hasta la próxima jornada.
           </p>
-          {canTurnOffStaff && (
+          {canTurnOffStaff && activeOperationalStaffCount > 0 && (
             <button
               type="button"
               className="btn btn-primary btn-block"
@@ -199,12 +201,19 @@ export function CajaSheets({
               }}
             >
               <IconCheck size={17} />
-              <span>Cerrar turno, copiar y apagar equipo</span>
+              <span>
+                {`Cerrar turno, copiar y apagar equipo (${activeOperationalStaffCount} en turno)`}
+              </span>
             </button>
+          )}
+          {canTurnOffStaff && activeOperationalStaffCount === 0 && (
+            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+              El equipo operativo ya está fuera de turno.
+            </p>
           )}
           <button
             type="button"
-            className={`btn ${canTurnOffStaff ? 'btn-secondary' : 'btn-primary'} btn-block`}
+            className={`btn ${canTurnOffStaff && activeOperationalStaffCount > 0 ? 'btn-secondary' : 'btn-primary'} btn-block`}
             onClick={() => {
               void onConfirmCloseShift(false);
             }}

@@ -37,11 +37,22 @@ import type {
   UserProfile,
   WasteLog,
 } from './types.ts';
-import { getEffectivePermissions } from './types.ts';
+import {
+  countOperationalStaffOnShift,
+  getEffectivePermissions,
+  isCajaCapableProfile,
+} from './types.ts';
 import { getBackNavigationController } from './utils/backNavigation.ts';
 import { formatRate, getBusinessDayKey, round2 } from './utils/format.ts';
 import { isAlertsMuted, setAlertsMuted } from './utils/sound.ts';
-import type { AmountVisibilityMode } from './utils/privacy.ts';
+import {
+  getPrivacyAutoHideMs,
+  loadPrivacyAutoHideMinutes,
+  savePrivacyAutoHideMinutes,
+  shouldAutoHideAmounts,
+  type AmountVisibilityMode,
+  type PrivacyAutoHideMinutes,
+} from './utils/privacy.ts';
 import { AuthGateView } from './views/AuthGateView';
 import { BossInboxSheet } from './views/BossInboxSheet';
 import { MesasView, type MesasStatusFilter } from './views/MesasView';
@@ -76,6 +87,7 @@ interface ToastState {
 
 const SIDEBAR_COMPACT_KEY = 'comanda_local_sidebar_compact_v1';
 const MESAS_FILTER_KEY = 'comanda_local_mesas_filter_v1';
+const CAJA_DEVICE_KEY = 'comanda_local_caja_device_v1';
 
 function readInitialMesasFilter(): MesasStatusFilter {
   try {
@@ -190,7 +202,17 @@ export default function App() {
       return false;
     }
   });
+  const [isCajaDevice, setIsCajaDevice] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(CAJA_DEVICE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [amountVisibility, setAmountVisibility] = useState<AmountVisibilityMode>('hidden');
+  const [privacyAutoHideMinutes, setPrivacyAutoHideMinutes] = useState<PrivacyAutoHideMinutes>(
+    () => loadPrivacyAutoHideMinutes(),
+  );
   const [toast, setToast] = useState<ToastState | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [applyUpdateFn, setApplyUpdateFn] = useState<(() => void) | null>(null);
@@ -232,6 +254,22 @@ export default function App() {
   }, [localBossInbox]);
 
   const useCloud = isAuthorizedInCloud && !localFallbackMode;
+  const currentIsCajaCapable =
+    useCloud && userProfile ? isCajaCapableProfile(userProfile) : null;
+  const allowEmergencyLocal = currentIsCajaCapable ?? isCajaDevice;
+
+  useEffect(() => {
+    if (currentIsCajaCapable === null) return;
+    try {
+      if (currentIsCajaCapable) {
+        window.localStorage.setItem(CAJA_DEVICE_KEY, '1');
+      } else {
+        window.localStorage.removeItem(CAJA_DEVICE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [currentIsCajaCapable]);
 
   const settings = useMemo(
     () => (useCloud && cloud.settings ? cloud.settings : localState.settings),
@@ -346,6 +384,66 @@ export default function App() {
     showToast(next ? 'Avisos silenciados en este dispositivo.' : 'Sonido y avisos activados.', 'neutral');
   };
 
+  const handleChangePrivacyAutoHideMinutes = (minutes: PrivacyAutoHideMinutes) => {
+    setPrivacyAutoHideMinutes(minutes);
+    savePrivacyAutoHideMinutes(minutes);
+    showToast(
+      minutes === 0
+        ? 'Montos: ocultado manual en este dispositivo.'
+        : `Montos: se ocultan tras ${minutes} min de inactividad.`,
+      'neutral',
+    );
+  };
+
+  useEffect(() => {
+    const timeoutMs = getPrivacyAutoHideMs(privacyAutoHideMinutes);
+    if (amountVisibility === 'hidden' || timeoutMs === null) {
+      return;
+    }
+
+    let lastActivityAt = Date.now();
+    let timerId: number | null = null;
+
+    const scheduleHide = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+      timerId = window.setTimeout(() => {
+        setAmountVisibility('hidden');
+      }, timeoutMs);
+    };
+
+    const handleActivity = () => {
+      lastActivityAt = Date.now();
+      scheduleHide();
+    };
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        shouldAutoHideAmounts(amountVisibility, lastActivityAt, Date.now(), timeoutMs)
+      ) {
+        setAmountVisibility('hidden');
+      }
+    };
+
+    scheduleHide();
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [amountVisibility, privacyAutoHideMinutes]);
+
   const handleSetSidebarCompact = (compact: boolean, showFeedback = false) => {
     setSidebarCompact(compact);
     try {
@@ -459,6 +557,10 @@ export default function App() {
   const openDebtCount = useMemo(
     () => closedTabs.filter((t) => t.status === 'debt').length,
     [closedTabs],
+  );
+  const activeOperationalStaffCount = useMemo(
+    () => (useCloud ? countOperationalStaffOnShift(cloud.teamUsers) : 0),
+    [useCloud, cloud.teamUsers],
   );
 
   const pendingQueueCount = useMemo(() => {
@@ -750,6 +852,13 @@ export default function App() {
     showToast,
   });
 
+  const handleSignOutWithDeviceSync = () => {
+    if (currentIsCajaCapable !== null) {
+      setIsCajaDevice(currentIsCajaCapable);
+    }
+    handleSignOutClean();
+  };
+
   // --- Auth Gate (blocks unauthenticated / pending / off-shift / revoked users before rendering any business data) ---
   if (!localFallbackMode) {
     if (authLoading || (firebaseUser && profileLoading)) {
@@ -757,8 +866,8 @@ export default function App() {
         <AuthGateView
           mode="loading"
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOutClean}
-          onContinueLocal={() => setLocalFallbackMode(true)}
+          onSignOut={handleSignOutWithDeviceSync}
+          onContinueLocal={allowEmergencyLocal ? () => setLocalFallbackMode(true) : undefined}
         />
       );
     }
@@ -770,8 +879,8 @@ export default function App() {
           error={authError}
           busy={authBusy}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOutClean}
-          onContinueLocal={() => setLocalFallbackMode(true)}
+          onSignOut={handleSignOutWithDeviceSync}
+          onContinueLocal={allowEmergencyLocal ? () => setLocalFallbackMode(true) : undefined}
         />
       );
     }
@@ -783,9 +892,9 @@ export default function App() {
           email={firebaseUser.email}
           error={authError}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOutClean}
+          onSignOut={handleSignOutWithDeviceSync}
           onRetryProfile={retryProfile}
-          onContinueLocal={() => setLocalFallbackMode(true)}
+          onContinueLocal={allowEmergencyLocal ? () => setLocalFallbackMode(true) : undefined}
         />
       );
     }
@@ -797,8 +906,8 @@ export default function App() {
           profile={userProfile}
           email={firebaseUser.email}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOutClean}
-          onContinueLocal={() => setLocalFallbackMode(true)}
+          onSignOut={handleSignOutWithDeviceSync}
+          onContinueLocal={allowEmergencyLocal ? () => setLocalFallbackMode(true) : undefined}
         />
       );
     }
@@ -810,8 +919,8 @@ export default function App() {
           profile={userProfile}
           email={firebaseUser.email}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOutClean}
-          onContinueLocal={() => setLocalFallbackMode(true)}
+          onSignOut={handleSignOutWithDeviceSync}
+          onContinueLocal={allowEmergencyLocal ? () => setLocalFallbackMode(true) : undefined}
         />
       );
     }
@@ -823,8 +932,8 @@ export default function App() {
           profile={userProfile}
           email={firebaseUser.email}
           onSignInGoogle={handleSignInGoogle}
-          onSignOut={handleSignOutClean}
-          onContinueLocal={() => setLocalFallbackMode(true)}
+          onSignOut={handleSignOutWithDeviceSync}
+          onContinueLocal={allowEmergencyLocal ? () => setLocalFallbackMode(true) : undefined}
         />
       );
     }
@@ -874,7 +983,7 @@ export default function App() {
             type="button"
             id="btn-ajustes-signout"
             className="btn btn-sm btn-ghost"
-            onClick={handleSignOutClean}
+            onClick={handleSignOutWithDeviceSync}
           >
             Cerrar sesión
           </button>
@@ -1142,6 +1251,14 @@ export default function App() {
               wasteLogs={wasteLogs}
               internalConsumption={internalConsumption}
               canTurnOffStaff={useCloud && permissions.canManageTeam}
+              activeOperationalStaffCount={activeOperationalStaffCount}
+              onTurnOffAllStaff={
+                useCloud && permissions.canManageTeam
+                  ? () => {
+                      void handleTurnOffAllStaffShift();
+                    }
+                  : undefined
+              }
               canCloseShift={permissions.isAdmin}
               canClearCaja={permissions.isAdmin}
               canToggleProducts={permissions.canToggleProducts}
@@ -1185,6 +1302,8 @@ export default function App() {
               authSection={authAccountSection}
               sidebarCompact={sidebarCompact}
               onChangeSidebarCompact={(compact) => handleSetSidebarCompact(compact, true)}
+              privacyAutoHideMinutes={privacyAutoHideMinutes}
+              onChangePrivacyAutoHideMinutes={handleChangePrivacyAutoHideMinutes}
             />
           )}
         </Suspense>

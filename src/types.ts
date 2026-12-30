@@ -555,3 +555,21 @@ export const DEFAULT_USER_STATIONS: UserStations = {
   cajeroSoft: false,
   cajeroFull: false,
 };
+
+export function isOperationalStaffOnShift(user: UserProfile): boolean {
+  return !user.isOwner && !user.isAdmin && user.status === 'approved' && user.onShift;
+}
+
+export function countOperationalStaffOnShift(users: readonly UserProfile[]): number {
+  let count = 0;
+  for (const user of users) {
+    if (isOperationalStaffOnShift(user)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function isCajaCapableProfile(user: UserProfile): boolean {
+  return user.status === 'approved' && (user.isOwner || user.isAdmin || user.stations.cajeroFull);
+}

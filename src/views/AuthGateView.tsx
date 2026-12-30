@@ -3,7 +3,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { IconAlert } from '../components/Icons';
 import type { UserProfile } from '../types.ts';
 
-function SlowLoadHelp({ onContinueLocal }: { onContinueLocal: () => void }) {
+function SlowLoadHelp({ onContinueLocal }: { onContinueLocal?: () => void }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const t = window.setTimeout(() => setSlow(true), 5000);
@@ -18,9 +18,11 @@ function SlowLoadHelp({ onContinueLocal }: { onContinueLocal: () => void }) {
       <button type="button" className="btn btn-primary btn-block" onClick={() => window.location.reload()}>
         Reintentar
       </button>
-      <button type="button" className="btn btn-secondary btn-block" onClick={onContinueLocal}>
-        Usar modo individual sin cuenta
-      </button>
+      {onContinueLocal && (
+        <button type="button" className="btn btn-secondary btn-block" onClick={onContinueLocal}>
+          Usar modo sin conexión (no sincroniza)
+        </button>
+      )}
     </div>
   );
 }
@@ -34,7 +36,7 @@ interface AuthGateViewProps {
   onSignInGoogle: () => void;
   onSignOut: () => void;
   onRetryProfile?: () => void;
-  onContinueLocal: () => void;
+  onContinueLocal?: () => void;
 }
 
 export function AuthGateView({
@@ -95,14 +97,29 @@ export function AuthGateView({
               <span>{busy ? 'Conectando…' : 'Entrar con Google'}</span>
             </button>
 
-            <button
-              type="button"
-              id="btn-emergency-local"
-              className="btn btn-sm btn-ghost btn-block"
-              onClick={onContinueLocal}
-            >
-              Usar modo individual sin cuenta
-            </button>
+            {onContinueLocal && (
+              <details
+                id="emergency-local-disclosure"
+                style={{ marginTop: 4, fontSize: '0.82rem', color: 'var(--text-muted)' }}
+              >
+                <summary style={{ cursor: 'pointer', textAlign: 'center', padding: '6px 0' }}>
+                  ¿Sin conexión? Modo de emergencia
+                </summary>
+                <div className="form-stack" style={{ marginTop: 8, gap: 8 }}>
+                  <p style={{ margin: 0, fontSize: '0.8rem', lineHeight: 1.4, textAlign: 'center' }}>
+                    Este modo no sincroniza con Caja ni Cocina. Úsalo solo si falla el internet.
+                  </p>
+                  <button
+                    type="button"
+                    id="btn-emergency-local"
+                    className="btn btn-sm btn-ghost btn-block"
+                    onClick={onContinueLocal}
+                  >
+                    Entrar sin conexión
+                  </button>
+                </div>
+              </details>
+            )}
           </div>
         )}
 
@@ -128,13 +145,15 @@ export function AuthGateView({
             >
               Reintentar
             </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-block"
-              onClick={onContinueLocal}
-            >
-              Usar modo individual sin cuenta
-            </button>
+            {onContinueLocal && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-block"
+                onClick={onContinueLocal}
+              >
+                Usar modo sin conexión (no sincroniza)
+              </button>
+            )}
             <button type="button" className="btn btn-ghost btn-block" onClick={onSignOut}>
               Cerrar sesión
             </button>

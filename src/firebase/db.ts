@@ -40,6 +40,7 @@ import {
   DEFAULT_CASH_FUND,
   DEFAULT_SHIFT_CUTOFF_HOUR,
   DEFAULT_USER_STATIONS,
+  isOperationalStaffOnShift,
 } from '../types.ts';
 import { db, OWNER_EMAIL } from './config.ts';
 
@@ -812,7 +813,7 @@ export async function updateUserProfileDoc(profile: UserProfile): Promise<void> 
 
 export async function setOperationalStaffOffShift(users: UserProfile[]): Promise<number> {
   const now = new Date().toISOString();
-  const targets = users.filter((u) => !u.isOwner && !u.isAdmin && u.status === 'approved' && u.onShift);
+  const targets = users.filter(isOperationalStaffOnShift);
   for (let i = 0; i < targets.length; i += 400) {
     const batch = writeBatch(db);
     for (const u of targets.slice(i, i + 400)) {

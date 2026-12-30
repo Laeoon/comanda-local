@@ -25,6 +25,8 @@ interface CajaCierrePanelProps {
   onCopyWhatsApp: () => void;
   canCloseShift: boolean;
   canTurnOffStaff: boolean;
+  activeOperationalStaffCount?: number;
+  onTurnOffAllStaff?: () => void;
   hasCloseShiftHandler: boolean;
   onOpenCloseShift: () => void;
   visibleWasteLogs: WasteLog[];
@@ -51,6 +53,8 @@ export function CajaCierrePanel({
   onCopyWhatsApp,
   canCloseShift,
   canTurnOffStaff,
+  activeOperationalStaffCount = 0,
+  onTurnOffAllStaff,
   hasCloseShiftHandler,
   onOpenCloseShift,
   visibleWasteLogs,
@@ -311,9 +315,45 @@ export function CajaCierrePanel({
           onClick={onOpenCloseShift}
         >
           <IconCheck size={17} />
-          <span>Cerrar turno</span>
+          <span>
+            {canTurnOffStaff && activeOperationalStaffCount > 0
+              ? `Cerrar turno (${activeOperationalStaffCount} en turno)`
+              : 'Cerrar turno'}
+          </span>
         </button>
       )}
+
+      {Boolean(activeCashFund.closedAt) &&
+        canTurnOffStaff &&
+        activeOperationalStaffCount > 0 &&
+        onTurnOffAllStaff && (
+          <div
+            id="caja-active-staff-reminder"
+            className="banner warn"
+            style={{
+              marginTop: 8,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>
+              {activeOperationalStaffCount === 1
+                ? 'Queda 1 trabajador en turno tras cerrar caja.'
+                : `Quedan ${activeOperationalStaffCount} trabajadores en turno tras cerrar caja.`}
+            </span>
+            <button
+              type="button"
+              id="btn-caja-turn-off-staff"
+              className="btn btn-xs btn-secondary"
+              onClick={onTurnOffAllStaff}
+            >
+              Apagar turno al equipo
+            </button>
+          </div>
+        )}
 
       {visibleWasteLogs.length > 0 && (
         <section className="card form-stack" style={{ marginTop: 12, gap: 6 }} aria-label="Mermas del turno">

@@ -11,6 +11,10 @@ import {
   parseDecimalInput,
   round2,
 } from '../utils/format.ts';
+import {
+  DEFAULT_PRIVACY_AUTO_HIDE_MINUTES,
+  type PrivacyAutoHideMinutes,
+} from '../utils/privacy.ts';
 
 interface AjustesViewProps {
   state: AppState;
@@ -26,6 +30,8 @@ interface AjustesViewProps {
   authSection?: ReactNode;
   sidebarCompact?: boolean;
   onChangeSidebarCompact?: (compact: boolean) => void;
+  privacyAutoHideMinutes?: PrivacyAutoHideMinutes;
+  onChangePrivacyAutoHideMinutes?: (minutes: PrivacyAutoHideMinutes) => void;
 }
 
 export function AjustesView({
@@ -42,6 +48,8 @@ export function AjustesView({
   authSection,
   sidebarCompact = false,
   onChangeSidebarCompact,
+  privacyAutoHideMinutes = DEFAULT_PRIVACY_AUTO_HIDE_MINUTES,
+  onChangePrivacyAutoHideMinutes,
 }: AjustesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draftRate, setDraftRate] = useState<string | null>(null);
@@ -275,6 +283,37 @@ export function AjustesView({
                     Solo íconos
                   </button>
                 </div>
+              </div>
+            )}
+
+            {onChangePrivacyAutoHideMinutes && (
+              <div className="field-group" style={{ marginTop: 4 }}>
+                <span className="field-label">Ocultar montos (**) por inactividad</span>
+                <div
+                  className="segmented cols-4"
+                  role="radiogroup"
+                  aria-label="Tiempo para ocultar montos por inactividad"
+                >
+                  {([2, 5, 10, 0] as PrivacyAutoHideMinutes[]).map((minutes) => {
+                    const active = privacyAutoHideMinutes === minutes;
+                    return (
+                      <button
+                        key={minutes}
+                        type="button"
+                        role="radio"
+                        id={`privacy-autohide-${minutes}`}
+                        aria-checked={active}
+                        className={`segmented-btn ${active ? 'active' : ''}`}
+                        onClick={() => {
+                          if (!active) onChangePrivacyAutoHideMinutes(minutes);
+                        }}
+                      >
+                        {minutes === 0 ? 'Manual' : `${minutes} min`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="field-hint">Solo en este dispositivo.</span>
               </div>
             )}
           </section>

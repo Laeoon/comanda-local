@@ -53,6 +53,8 @@ interface CajaViewProps {
   wasteLogs?: WasteLog[];
   internalConsumption?: InternalConsumption[];
   canTurnOffStaff?: boolean;
+  activeOperationalStaffCount?: number;
+  onTurnOffAllStaff?: () => void;
   canCloseShift?: boolean;
   canClearCaja?: boolean;
   canToggleProducts?: boolean;
@@ -103,6 +105,8 @@ export function CajaView({
   wasteLogs = [],
   internalConsumption = [],
   canTurnOffStaff = false,
+  activeOperationalStaffCount = 0,
+  onTurnOffAllStaff,
   canCloseShift = false,
   canClearCaja = true,
   canToggleProducts = false,
@@ -730,6 +734,8 @@ export function CajaView({
           onCopyWhatsApp={handleCopyWhatsApp}
           canCloseShift={canCloseShift}
           canTurnOffStaff={canTurnOffStaff}
+          activeOperationalStaffCount={activeOperationalStaffCount}
+          onTurnOffAllStaff={onTurnOffAllStaff}
           hasCloseShiftHandler={Boolean(onCloseShift)}
           onOpenCloseShift={() => setCloseShiftOpen(true)}
           visibleWasteLogs={visibleWasteLogs}
@@ -770,6 +776,7 @@ export function CajaView({
         visibleTabsCount={visibleTabs.length}
         totalClosedTabsCount={closedTabs.length}
         canTurnOffStaff={canTurnOffStaff}
+        activeOperationalStaffCount={activeOperationalStaffCount}
         settlingDebtTab={settlingDebtTab}
         settlingBusy={settlingBusy}
         onCloseSettleDebt={() => setSettlingDebtTab(null)}
