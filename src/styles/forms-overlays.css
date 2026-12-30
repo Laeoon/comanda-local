@@ -155,15 +155,109 @@
   color: var(--lagoon-strong);
 }
 
-/* Mixed Payment Split Rows */
+/* Mixed / Split Tender ("Mitimiti") Rows */
+.tender-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tender-toolbar-sub {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.tender-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .mixed-split-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 9px 10px;
+  padding: 10px;
   background: var(--bg-input);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
+}
+
+.tender-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tender-channel-select {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.tender-channel-select:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.tender-remove-btn {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.tender-remove-btn:hover {
+  color: var(--danger-text);
+}
+
+.tender-amount-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tender-amount-field {
+  flex: 1;
+  width: auto;
+  min-width: 110px;
+  height: 44px;
+}
+
+.tender-fill-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tender-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tender-equiv {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.tender-currency-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
 .mixed-split-card .mixed-split-row {
@@ -216,6 +310,33 @@
 .mixed-amount-input:focus {
   border-color: var(--accent);
   outline: none;
+}
+
+.tender-change-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--lagoon-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.tender-change-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.tender-inline-note {
+  margin-top: 6px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.tender-inline-note.is-danger {
+  color: var(--danger-text);
+  font-weight: 600;
 }
 
 /* Channel Config Row in Ajustes */

@@ -110,6 +110,310 @@ export function evaluateMixedPaymentBalance(
   };
 }
 
+export function isCashPaymentChannel(channelId: PaymentChannelId): boolean {
+  return channelId === 'efectivo_usd' || channelId === 'efectivo_bs';
+}
+
+export interface SplitTenderBalanceResult extends MixedBalanceResult {
+  validCount: number;
+  distinctChannelCount: number;
+  exceedsChannelLimit: boolean;
+  needsConsolidation: boolean;
+  hasChangeDue: boolean;
+  changeDueUsd: number;
+  changeDueBs: number;
+  isInvalidOverpay: boolean;
+  canConfirm: boolean;
+}
+
+export function evaluateSplitTenderBalance(
+  allocations: ReadonlyArray<PaymentAllocation>,
+  targetUsd: number,
+  targetBs: number,
+  bcvRate: number,
+  maxChannels: number = MAX_MIXED_PAYMENT_CHANNELS,
+): SplitTenderBalanceResult {
+  const safeTargetUsd = round2(Math.max(0, targetUsd));
+  const safeTargetBs = round2(Math.max(0, targetBs));
+  const validAllocations = allocations.filter((a) => a.amountUsd > 0 || a.amountBs > 0);
+  const allocatedUsd = round2(validAllocations.reduce((sum, a) => sum + a.amountUsd, 0));
+  const allocatedBs = round2(validAllocations.reduce((sum, a) => sum + a.amountBs, 0));
+  const remainingUsd = round2(safeTargetUsd - allocatedUsd);
+  const remainingBs = round2(safeTargetBs - allocatedBs);
+
+  const distinctChannels = new Set(validAllocations.map((a) => a.channelId));
+  const distinctChannelCount = distinctChannels.size;
+  const exceedsChannelLimit = distinctChannelCount > maxChannels;
+  const needsConsolidation = !exceedsChannelLimit && validAllocations.length > maxChannels;
+
+  // Special case: $0 total tab
+  if (safeTargetUsd === 0 && safeTargetBs === 0) {
+    const hasUnexpectedPay = validAllocations.length > 0;
+    return {
+      allocatedUsd,
+      allocatedBs,
+      remainingUsd,
+      remainingBs,
+      isBalanced: !hasUnexpectedPay,
+      isOverpaid: hasUnexpectedPay,
+      validCount: validAllocations.length,
+      distinctChannelCount,
+      exceedsChannelLimit,
+      needsConsolidation: false,
+      hasChangeDue: false,
+      changeDueUsd: 0,
+      changeDueBs: 0,
+      isInvalidOverpay: hasUnexpectedPay,
+      canConfirm: !hasUnexpectedPay,
+    };
+  }
+
+  const bsTolerance = Math.max(0.1, round2(0.015 * Math.max(1, bcvRate)));
+  const isExactBalanced =
+    validAllocations.length > 0 &&
+    Math.abs(remainingUsd) <= 0.01 &&
+    Math.abs(remainingBs) <= bsTolerance;
+
+  const isRawOverpaid =
+    !isExactBalanced && (remainingUsd < -0.01 || remainingBs < -bsTolerance);
+
+  let hasChangeDue = false;
+  let changeDueUsd = 0;
+  let changeDueBs = 0;
+  let isInvalidOverpay = false;
+
+  if (isRawOverpaid) {
+    let cashUsd = 0;
+    let cashBs = 0;
+    let nonCashUsd = 0;
+    let nonCashBs = 0;
+    for (const alloc of validAllocations) {
+      if (isCashPaymentChannel(alloc.channelId)) {
+        cashUsd = round2(cashUsd + alloc.amountUsd);
+        cashBs = round2(cashBs + alloc.amountBs);
+      } else {
+        nonCashUsd = round2(nonCashUsd + alloc.amountUsd);
+        nonCashBs = round2(nonCashBs + alloc.amountBs);
+      }
+    }
+
+    const nonCashExceedsTarget =
+      nonCashUsd > safeTargetUsd + 0.01 || nonCashBs > safeTargetBs + bsTolerance;
+    const hasCashToGiveChange = cashUsd > 0 || cashBs > 0;
+
+    if (!nonCashExceedsTarget && hasCashToGiveChange) {
+      hasChangeDue = true;
+      changeDueUsd = Math.max(0, round2(allocatedUsd - safeTargetUsd));
+      changeDueBs = Math.max(0, round2(allocatedBs - safeTargetBs));
+      if (changeDueUsd === 0 && changeDueBs > 0) {
+        changeDueUsd = bsToUsd(changeDueBs, bcvRate);
+      } else if (changeDueBs === 0 && changeDueUsd > 0) {
+        changeDueBs = usdToBs(changeDueUsd, bcvRate);
+      }
+    } else {
+      isInvalidOverpay = true;
+    }
+  }
+
+  const isBalanced = (isExactBalanced || hasChangeDue) && !exceedsChannelLimit;
+  const canConfirm = isBalanced;
+
+  return {
+    allocatedUsd,
+    allocatedBs,
+    remainingUsd,
+    remainingBs,
+    isBalanced,
+    isOverpaid: isInvalidOverpay,
+    validCount: validAllocations.length,
+    distinctChannelCount,
+    exceedsChannelLimit,
+    needsConsolidation,
+    hasChangeDue,
+    changeDueUsd,
+    changeDueBs,
+    isInvalidOverpay,
+    canConfirm,
+  };
+}
+
+export interface SplitTenderInputLine {
+  allocation: PaymentAllocation;
+  captureDataUrl?: string;
+}
+
+export interface FinalizedReceiptUpload {
+  allocationIndex: number;
+  channelId: PaymentChannelId;
+  dataUrl: string;
+  reference?: string;
+}
+
+export interface FinalizedSplitTenderResult {
+  payments: PaymentAllocation[];
+  receiptUploads: FinalizedReceiptUpload[];
+  changeDueUsd: number;
+  changeDueBs: number;
+  wasConsolidated: boolean;
+}
+
+/**
+ * Finalizes free-amount split tenders for persistence and Caja accounting:
+ * 1. Deducts cash change due from cash tender lines so Caja records exact net revenue.
+ * 2. Consolidates repeated channels only when line count exceeds `maxEntries` (Firestore cap).
+ * 3. Normalizes cents so totals match targetUsd and targetBs exactly.
+ */
+export function finalizeSplitTenderAllocations(
+  lines: ReadonlyArray<SplitTenderInputLine>,
+  targetUsd: number,
+  targetBs: number,
+  bcvRate: number,
+  maxEntries: number = MAX_MIXED_PAYMENT_CHANNELS,
+): FinalizedSplitTenderResult {
+  const safeTargetUsd = round2(Math.max(0, targetUsd));
+  const safeTargetBs = round2(Math.max(0, targetBs));
+
+  if (safeTargetUsd === 0 && safeTargetBs === 0) {
+    return {
+      payments: [],
+      receiptUploads: [],
+      changeDueUsd: 0,
+      changeDueBs: 0,
+      wasConsolidated: false,
+    };
+  }
+
+  const nonZero = lines
+    .filter((l) => l.allocation.amountUsd > 0 || l.allocation.amountBs > 0)
+    .map((l) => ({
+      allocation: {
+        ...l.allocation,
+        amountUsd: round2(l.allocation.amountUsd),
+        amountBs: round2(l.allocation.amountBs),
+      },
+      captureDataUrl: l.captureDataUrl,
+    }));
+
+  if (nonZero.length === 0) {
+    return {
+      payments: [],
+      receiptUploads: [],
+      changeDueUsd: 0,
+      changeDueBs: 0,
+      wasConsolidated: false,
+    };
+  }
+
+  const balance = evaluateSplitTenderBalance(
+    nonZero.map((l) => l.allocation),
+    safeTargetUsd,
+    safeTargetBs,
+    bcvRate,
+    maxEntries,
+  );
+
+  let working = nonZero;
+
+  // 1. Deduct change due from cash lines (last cash line first) so Caja stores exact net income
+  if (balance.hasChangeDue) {
+    let remUsd = balance.changeDueUsd;
+    let remBs = balance.changeDueBs;
+    for (let i = working.length - 1; i >= 0 && (remUsd > 0 || remBs > 0); i -= 1) {
+      const entry = working[i];
+      if (!isCashPaymentChannel(entry.allocation.channelId)) continue;
+      const deductUsd = Math.min(entry.allocation.amountUsd, remUsd);
+      const deductBs = Math.min(entry.allocation.amountBs, remBs);
+      entry.allocation.amountUsd = round2(entry.allocation.amountUsd - deductUsd);
+      entry.allocation.amountBs = round2(entry.allocation.amountBs - deductBs);
+      remUsd = round2(remUsd - deductUsd);
+      remBs = round2(remBs - deductBs);
+    }
+    working = working.filter((l) => l.allocation.amountUsd > 0 || l.allocation.amountBs > 0);
+  }
+
+  // 2. Consolidate repeated channels ONLY when total entries exceed Firestore limit
+  let wasConsolidated = false;
+  if (working.length > maxEntries) {
+    const grouped = new Map<
+      PaymentChannelId,
+      {
+        allocation: PaymentAllocation;
+        refs: string[];
+        captureDataUrl?: string;
+      }
+    >();
+
+    for (const item of working) {
+      const chId = item.allocation.channelId;
+      const refClean = item.allocation.reference?.trim();
+      const existing = grouped.get(chId);
+      if (existing) {
+        existing.allocation.amountUsd = round2(
+          existing.allocation.amountUsd + item.allocation.amountUsd,
+        );
+        existing.allocation.amountBs = round2(
+          existing.allocation.amountBs + item.allocation.amountBs,
+        );
+        if (refClean && !existing.refs.includes(refClean)) {
+          existing.refs.push(refClean);
+        }
+        if (!existing.captureDataUrl && item.captureDataUrl) {
+          existing.captureDataUrl = item.captureDataUrl;
+        }
+      } else {
+        grouped.set(chId, {
+          allocation: { ...item.allocation },
+          refs: refClean ? [refClean] : [],
+          captureDataUrl: item.captureDataUrl,
+        });
+      }
+    }
+
+    working = Array.from(grouped.values()).map((g) => {
+      const mergedRef = g.refs.length > 0 ? g.refs.join(' / ').slice(0, 60) : undefined;
+      const nextAlloc: PaymentAllocation = { ...g.allocation };
+      if (mergedRef) {
+        nextAlloc.reference = mergedRef;
+      } else {
+        delete nextAlloc.reference;
+      }
+      return {
+        allocation: nextAlloc,
+        captureDataUrl: g.captureDataUrl,
+      };
+    });
+    wasConsolidated = true;
+  }
+
+  // 3. Normalize final allocations to exact targetUsd / targetBs
+  const normalizedPayments = normalizeBalancedAllocations(
+    working.map((l) => l.allocation),
+    safeTargetUsd,
+    safeTargetBs,
+  );
+
+  const receiptUploads: FinalizedReceiptUpload[] = [];
+  working.forEach((item, idx) => {
+    const finalPayment = normalizedPayments[idx];
+    if (item.captureDataUrl && finalPayment) {
+      receiptUploads.push({
+        allocationIndex: idx,
+        channelId: finalPayment.channelId,
+        dataUrl: item.captureDataUrl,
+        reference: finalPayment.reference,
+      });
+    }
+  });
+
+  return {
+    payments: normalizedPayments,
+    receiptUploads,
+    changeDueUsd: balance.changeDueUsd,
+    changeDueBs: balance.changeDueBs,
+    wasConsolidated,
+  };
+}
+
 /**
  * Normalizes a balanced set of payment allocations so the sum equals targetUsd and targetBs
  * to the exact cent without leaving 1-cent rounding drift in the accounting table.

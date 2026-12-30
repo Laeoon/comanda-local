@@ -84,13 +84,26 @@ export function useCheckoutActions({
     if (!receiptUploads || receiptUploads.length === 0) {
       return { linkedPayments: payments, receipts: [] };
     }
-    const uploadByChannel = new Map<PaymentChannelId, PendingReceiptUpload>();
+    const uploadByIndex = new Map<number, PendingReceiptUpload>();
+    const uploadQueueByChannel = new Map<PaymentChannelId, PendingReceiptUpload[]>();
     for (const u of receiptUploads) {
-      uploadByChannel.set(u.channelId, u);
+      if (typeof u.allocationIndex === 'number') {
+        uploadByIndex.set(u.allocationIndex, u);
+      } else {
+        const list = uploadQueueByChannel.get(u.channelId) ?? [];
+        list.push(u);
+        uploadQueueByChannel.set(u.channelId, list);
+      }
     }
     const receipts: PaymentReceipt[] = [];
-    const linkedPayments = payments.map((p) => {
-      const upload = uploadByChannel.get(p.channelId);
+    const linkedPayments = payments.map((p, idx) => {
+      let upload = uploadByIndex.get(idx);
+      if (!upload) {
+        const queue = uploadQueueByChannel.get(p.channelId);
+        if (queue && queue.length > 0) {
+          upload = queue.shift();
+        }
+      }
       if (!upload) return p;
       const receiptId = generateId('rcpt');
       receipts.push({

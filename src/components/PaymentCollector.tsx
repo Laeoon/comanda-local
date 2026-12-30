@@ -2,9 +2,10 @@ import { useMemo, useRef, useState } from 'react';
 import {
   buildAllocationFromNativeAmount,
   computeCashChange,
-  evaluateMixedPaymentBalance,
+  evaluateSplitTenderBalance,
+  finalizeSplitTenderAllocations,
   MAX_MIXED_PAYMENT_CHANNELS,
-  normalizeBalancedAllocations,
+  type SplitTenderInputLine,
 } from '../data/accounting.ts';
 import type {
   PaymentAllocation,
@@ -21,7 +22,7 @@ import {
   usdToBs,
 } from '../utils/format.ts';
 import { compressReceiptImage } from '../utils/imageCompress.ts';
-import { IconCheck } from './Icons';
+import { IconCheck, IconClose, IconPlus } from './Icons';
 
 export type CollectorMode = 'single' | 'mixed' | 'debt';
 
@@ -29,7 +30,21 @@ export interface PendingReceiptUpload {
   channelId: PaymentChannelId;
   dataUrl: string;
   reference?: string;
+  allocationIndex?: number;
 }
+
+interface TenderLine {
+  id: string;
+  channelId: PaymentChannelId;
+  rawAmount: string;
+  reference: string;
+  captureDataUrl?: string;
+}
+
+type ReceiptUploadTarget =
+  | { scope: 'single' }
+  | { scope: 'tender'; tenderId: string }
+  | null;
 
 interface PaymentCollectorProps {
   channels: PaymentChannelConfig[];
@@ -48,6 +63,8 @@ interface PaymentCollectorProps {
   ) => void;
   onConfirmDebt?: (debtNote: string) => void;
 }
+
+const MAX_TENDER_ROWS = 8;
 
 export function PaymentCollector({
   channels,
@@ -69,23 +86,24 @@ export function PaymentCollector({
   const defaultSecondId =
     activeChannels.find((c) => c.id !== defaultPrimaryId)?.id ?? defaultPrimaryId;
 
+  const nextTenderSeqRef = useRef(3);
   const [mode, setMode] = useState<CollectorMode>('single');
   const [singleChannelId, setSingleChannelId] = useState<PaymentChannelId>(defaultPrimaryId);
-  const [mixedIds, setMixedIds] = useState<PaymentChannelId[]>(() =>
-    defaultPrimaryId === defaultSecondId
-      ? [defaultPrimaryId]
-      : [defaultPrimaryId, defaultSecondId],
-  );
-  const [mixedInputs, setMixedInputs] = useState<Record<string, string>>({});
 
-  // Optional Pago Móvil receipt photo & short reference (shown ONLY for Pago Móvil channels)
+  // Dynamic multi-tender lines (allows repeating the same channel, e.g. 2 Punto payments)
+  const [tenders, setTenders] = useState<TenderLine[]>(() => [
+    { id: 'tender_1', channelId: defaultPrimaryId, rawAmount: '', reference: '' },
+    { id: 'tender_2', channelId: defaultSecondId, rawAmount: '', reference: '' },
+  ]);
+
+  // Optional Pago Móvil receipt photo & short reference for Single mode
   const receiptFileRef = useRef<HTMLInputElement | null>(null);
-  const [receiptTargetChannel, setReceiptTargetChannel] = useState<PaymentChannelId | null>(null);
-  const [pmReferences, setPmReferences] = useState<Record<string, string>>({});
-  const [pmCaptures, setPmCaptures] = useState<Record<string, string>>({});
+  const [receiptTarget, setReceiptTarget] = useState<ReceiptUploadTarget>(null);
+  const [singlePmReferences, setSinglePmReferences] = useState<Record<string, string>>({});
+  const [singlePmCaptures, setSinglePmCaptures] = useState<Record<string, string>>({});
   const [compressingReceipt, setCompressingReceipt] = useState(false);
 
-  // Optional cash change helper (Efectivo $ / Efectivo Bs only)
+  // Optional cash change helper (Efectivo $ / Efectivo Bs in single mode)
   const [cashReceivedRaw, setCashReceivedRaw] = useState('');
 
   // Separate optional tip (never added to Total Cobrado or Total Ventas)
@@ -100,8 +118,7 @@ export function PaymentCollector({
     [activeChannels],
   );
 
-  const resolvedSingleChannel =
-    channelMap.get(singleChannelId) ?? activeChannels[0];
+  const resolvedSingleChannel = channelMap.get(singleChannelId) ?? activeChannels[0];
 
   const isSinglePagoMovil = Boolean(
     mode === 'single' &&
@@ -112,12 +129,21 @@ export function PaymentCollector({
   const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    const targetId = receiptTargetChannel ?? resolvedSingleChannel?.id;
-    if (!file || !targetId) return;
+    if (!file || !receiptTarget) return;
     setCompressingReceipt(true);
     try {
       const dataUrl = await compressReceiptImage(file);
-      setPmCaptures((prev) => ({ ...prev, [targetId]: dataUrl }));
+      if (receiptTarget.scope === 'single') {
+        const chId = resolvedSingleChannel?.id;
+        if (chId) {
+          setSinglePmCaptures((prev) => ({ ...prev, [chId]: dataUrl }));
+        }
+      } else {
+        const targetTenderId = receiptTarget.tenderId;
+        setTenders((prev) =>
+          prev.map((t) => (t.id === targetTenderId ? { ...t, captureDataUrl: dataUrl } : t)),
+        );
+      }
     } catch {
       // Ignore unreadable image gracefully
     } finally {
@@ -165,21 +191,44 @@ export function PaymentCollector({
     });
   }, [isCashSingle, cashReceivedRaw, cashCurrency, totalUsd, totalBs, bcvRate]);
 
-  const mixedAllocations = useMemo(() => {
-    return mixedIds
-      .map((id) => {
-        const ch = channelMap.get(id);
-        if (!ch) return null;
-        const parsed = parseDecimalInput(mixedInputs[id] ?? '');
-        const nativeVal = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-        return buildAllocationFromNativeAmount(ch, nativeVal, bcvRate);
-      })
-      .filter((a): a is PaymentAllocation => a !== null);
-  }, [mixedIds, channelMap, mixedInputs, bcvRate]);
+  // Evaluated multi-tender rows (preserves 1-to-1 identity by tender.id)
+  const resolvedTenders = useMemo(() => {
+    const fallbackChannel = activeChannels[0];
+    return tenders.map((tender) => {
+      const channel = channelMap.get(tender.channelId) ?? fallbackChannel;
+      const parsed = parseDecimalInput(tender.rawAmount);
+      const nativeVal = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      const allocation: PaymentAllocation = channel
+        ? buildAllocationFromNativeAmount(channel, nativeVal, bcvRate)
+        : {
+            channelId: tender.channelId,
+            amountUsd: 0,
+            amountBs: 0,
+          };
+      const refClean =
+        channel && PAGO_MOVIL_CHANNEL_IDS.has(channel.id)
+          ? tender.reference.trim().slice(0, 60)
+          : '';
+      if (refClean) {
+        allocation.reference = refClean;
+      }
+      return {
+        tender,
+        channel,
+        allocation,
+      };
+    });
+  }, [tenders, channelMap, activeChannels, bcvRate]);
 
-  const mixedBalance = useMemo(
-    () => evaluateMixedPaymentBalance(mixedAllocations, totalUsd, totalBs, bcvRate),
-    [mixedAllocations, totalUsd, totalBs, bcvRate],
+  const splitBalance = useMemo(
+    () =>
+      evaluateSplitTenderBalance(
+        resolvedTenders.map((r) => r.allocation),
+        totalUsd,
+        totalBs,
+        bcvRate,
+      ),
+    [resolvedTenders, totalUsd, totalBs, bcvRate],
   );
 
   const tipComputed = useMemo(() => {
@@ -195,29 +244,112 @@ export function PaymentCollector({
     return { tipUsd: bsToUsd(b, bcvRate), tipBs: b };
   }, [tipRaw, tipCurrency, bcvRate]);
 
-  const toggleMixedChannel = (id: PaymentChannelId) => {
-    setMixedIds((prev) => {
-      if (prev.includes(id)) {
-        if (prev.length <= 1) return prev;
-        return prev.filter((item) => item !== id);
-      }
-      if (prev.length >= MAX_MIXED_PAYMENT_CHANNELS) return prev;
-      return [...prev, id];
+  const handleAddTender = () => {
+    if (tenders.length >= MAX_TENDER_ROWS) return;
+    const lastChannelId = tenders[tenders.length - 1]?.channelId ?? defaultPrimaryId;
+    const nextId = `tender_${nextTenderSeqRef.current}`;
+    nextTenderSeqRef.current += 1;
+    setTenders((prev) => [
+      ...prev,
+      { id: nextId, channelId: lastChannelId, rawAmount: '', reference: '' },
+    ]);
+  };
+
+  const handleRemoveTender = (tenderId: string) => {
+    setTenders((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((t) => t.id !== tenderId);
     });
   };
 
-  const handleFillRemaining = (channel: PaymentChannelConfig) => {
-    // Remaining excluding this channel's current value
-    const otherAllocations = mixedAllocations.filter((a) => a.channelId !== channel.id);
-    const otherUsd = round2(otherAllocations.reduce((s, a) => s + a.amountUsd, 0));
-    const otherBs = round2(otherAllocations.reduce((s, a) => s + a.amountBs, 0));
+  const handleChangeTenderChannel = (tenderId: string, nextChannelId: PaymentChannelId) => {
+    setTenders((prev) =>
+      prev.map((t) =>
+        t.id === tenderId
+          ? {
+              ...t,
+              channelId: nextChannelId,
+              // Clear PM capture if switching away from a Pago Móvil channel
+              captureDataUrl: PAGO_MOVIL_CHANNEL_IDS.has(nextChannelId)
+                ? t.captureDataUrl
+                : undefined,
+            }
+          : t,
+      ),
+    );
+  };
+
+  const handleChangeTenderAmount = (tenderId: string, rawAmount: string) => {
+    setTenders((prev) => prev.map((t) => (t.id === tenderId ? { ...t, rawAmount } : t)));
+  };
+
+  const handleFillRemaining = (tenderId: string) => {
+    const target = resolvedTenders.find((r) => r.tender.id === tenderId);
+    if (!target?.channel) return;
+    const otherUsd = round2(
+      resolvedTenders
+        .filter((r) => r.tender.id !== tenderId)
+        .reduce((sum, r) => sum + r.allocation.amountUsd, 0),
+    );
+    const otherBs = round2(
+      resolvedTenders
+        .filter((r) => r.tender.id !== tenderId)
+        .reduce((sum, r) => sum + r.allocation.amountBs, 0),
+    );
     const remUsd = Math.max(0, round2(totalUsd - otherUsd));
     const remBs = Math.max(0, round2(totalBs - otherBs));
-    const fillValue = channel.nativeCurrency === 'USD' ? remUsd : remBs;
-    setMixedInputs((prev) => ({
-      ...prev,
-      [channel.id]: fillValue > 0 ? fillValue.toFixed(2) : '',
-    }));
+    const fillValue = target.channel.nativeCurrency === 'USD' ? remUsd : remBs;
+    handleChangeTenderAmount(tenderId, fillValue > 0 ? fillValue.toFixed(2) : '');
+  };
+
+  // One-tap 50/50 split across the first two tender rows (bimoneda aware)
+  const handleSplitHalf = () => {
+    if (totalUsd <= 0 && totalBs <= 0) return;
+    setTenders((prev) => {
+      const base =
+        prev.length >= 2
+          ? [...prev]
+          : [
+              prev[0] ?? {
+                id: 'tender_1',
+                channelId: defaultPrimaryId,
+                rawAmount: '',
+                reference: '',
+              },
+              {
+                id: `tender_${nextTenderSeqRef.current++}`,
+                channelId: prev[0]?.channelId ?? defaultSecondId,
+                rawAmount: '',
+                reference: '',
+              },
+            ];
+
+      const first = base[0];
+      const second = base[1];
+      const ch1 = channelMap.get(first.channelId) ?? activeChannels[0];
+      const ch2 = channelMap.get(second.channelId) ?? activeChannels[0];
+      if (!ch1 || !ch2) return base;
+
+      let amount1 = 0;
+      let amount2 = 0;
+      if (ch1.nativeCurrency === 'USD') {
+        amount1 = round2(totalUsd / 2);
+        const remUsd = Math.max(0, round2(totalUsd - amount1));
+        const remBs = Math.max(0, round2(totalBs - usdToBs(amount1, bcvRate)));
+        amount2 = ch2.nativeCurrency === 'USD' ? remUsd : remBs;
+      } else {
+        amount1 = round2(totalBs / 2);
+        const remBs = Math.max(0, round2(totalBs - amount1));
+        const remUsd = Math.max(0, round2(totalUsd - bsToUsd(amount1, bcvRate)));
+        amount2 = ch2.nativeCurrency === 'BS' ? remBs : remUsd;
+      }
+
+      return base.map((item, idx) => {
+        if (idx === 0) return { ...item, rawAmount: amount1 > 0 ? amount1.toFixed(2) : '' };
+        if (idx === 1) return { ...item, rawAmount: amount2 > 0 ? amount2.toFixed(2) : '' };
+        return { ...item, rawAmount: '' };
+      });
+    });
   };
 
   const handleSubmitPaid = () => {
@@ -236,10 +368,12 @@ export function PaymentCollector({
         );
         return;
       }
-      const refClean = PAGO_MOVIL_CHANNEL_IDS.has(chId) ? pmReferences[chId]?.trim() : undefined;
-      const captureUrl = PAGO_MOVIL_CHANNEL_IDS.has(chId) ? pmCaptures[chId] : undefined;
+      const refClean = PAGO_MOVIL_CHANNEL_IDS.has(chId)
+        ? singlePmReferences[chId]?.trim().slice(0, 60)
+        : undefined;
+      const captureUrl = PAGO_MOVIL_CHANNEL_IDS.has(chId) ? singlePmCaptures[chId] : undefined;
       const receiptUploads: PendingReceiptUpload[] = captureUrl
-        ? [{ channelId: chId, dataUrl: captureUrl, reference: refClean }]
+        ? [{ allocationIndex: 0, channelId: chId, dataUrl: captureUrl, reference: refClean }]
         : [];
       const singlePayment: PaymentAllocation[] = [
         {
@@ -260,31 +394,20 @@ export function PaymentCollector({
       return;
     }
 
-    if (mode === 'mixed' && mixedBalance.isBalanced) {
-      const normalized = normalizeBalancedAllocations(mixedAllocations, totalUsd, totalBs).map(
-        (alloc) => {
-          const refClean = PAGO_MOVIL_CHANNEL_IDS.has(alloc.channelId)
-            ? pmReferences[alloc.channelId]?.trim()
-            : undefined;
-          return refClean ? { ...alloc, reference: refClean } : alloc;
-        },
-      );
-      const receiptUploads: PendingReceiptUpload[] = [];
-      for (const alloc of normalized) {
-        if (PAGO_MOVIL_CHANNEL_IDS.has(alloc.channelId) && pmCaptures[alloc.channelId]) {
-          receiptUploads.push({
-            channelId: alloc.channelId,
-            dataUrl: pmCaptures[alloc.channelId],
-            reference: alloc.reference,
-          });
-        }
-      }
+    if (mode === 'mixed' && splitBalance.canConfirm) {
+      const inputLines: SplitTenderInputLine[] = resolvedTenders.map(({ tender, channel, allocation }) => ({
+        allocation,
+        captureDataUrl:
+          channel && PAGO_MOVIL_CHANNEL_IDS.has(channel.id) ? tender.captureDataUrl : undefined,
+      }));
+      const finalized = finalizeSplitTenderAllocations(inputLines, totalUsd, totalBs, bcvRate);
+      const fallbackTipCh = finalized.payments[0]?.channelId ?? defaultPrimaryId;
       onConfirmPaid(
-        normalized,
+        finalized.payments,
         tipComputed.tipUsd,
         tipComputed.tipBs,
-        tipComputed.tipUsd > 0 ? normalized[0]?.channelId : undefined,
-        receiptUploads.length > 0 ? receiptUploads : undefined,
+        tipComputed.tipUsd > 0 ? fallbackTipCh : undefined,
+        finalized.receiptUploads.length > 0 ? finalized.receiptUploads : undefined,
       );
     }
   };
@@ -315,7 +438,7 @@ export function PaymentCollector({
           className={`segmented-btn ${mode === 'mixed' ? 'active' : ''}`}
           onClick={() => setMode('mixed')}
         >
-          Mixto
+          Dividido
         </button>
         {allowDebt && (
           <button
@@ -445,13 +568,13 @@ export function PaymentCollector({
                 <label className="field-label" htmlFor="pm-reference-input">
                   Comprobante Pago Móvil (opcional)
                 </label>
-                {pmCaptures[resolvedSingleChannel.id] && (
+                {singlePmCaptures[resolvedSingleChannel.id] && (
                   <button
                     type="button"
                     className="btn btn-xs btn-ghost"
                     style={{ color: 'var(--danger-text)' }}
                     onClick={() =>
-                      setPmCaptures((prev) => {
+                      setSinglePmCaptures((prev) => {
                         const next = { ...prev };
                         delete next[resolvedSingleChannel.id];
                         return next;
@@ -471,9 +594,9 @@ export function PaymentCollector({
                   className="field-input tabular"
                   style={{ flex: 1 }}
                   maxLength={16}
-                  value={pmReferences[resolvedSingleChannel.id] ?? ''}
+                  value={singlePmReferences[resolvedSingleChannel.id] ?? ''}
                   onChange={(e) =>
-                    setPmReferences((prev) => ({
+                    setSinglePmReferences((prev) => ({
                       ...prev,
                       [resolvedSingleChannel.id]: e.target.value,
                     }))
@@ -483,24 +606,24 @@ export function PaymentCollector({
                 <button
                   type="button"
                   id="btn-attach-pm-photo"
-                  className={`btn btn-sm ${pmCaptures[resolvedSingleChannel.id] ? 'btn-lagoon' : 'btn-secondary'}`}
+                  className={`btn btn-sm ${singlePmCaptures[resolvedSingleChannel.id] ? 'btn-lagoon' : 'btn-secondary'}`}
                   disabled={compressingReceipt}
                   onClick={() => {
-                    setReceiptTargetChannel(resolvedSingleChannel.id);
+                    setReceiptTarget({ scope: 'single' });
                     receiptFileRef.current?.click();
                   }}
                 >
                   {compressingReceipt
                     ? 'Procesando…'
-                    : pmCaptures[resolvedSingleChannel.id]
+                    : singlePmCaptures[resolvedSingleChannel.id]
                       ? 'Foto lista ✓'
                       : 'Foto / Capture'}
                 </button>
               </div>
 
-              {pmCaptures[resolvedSingleChannel.id] && (
+              {singlePmCaptures[resolvedSingleChannel.id] && (
                 <img
-                  src={pmCaptures[resolvedSingleChannel.id]}
+                  src={singlePmCaptures[resolvedSingleChannel.id]}
                   alt="Vista previa comprobante Pago Móvil"
                   style={{
                     width: '100%',
@@ -517,129 +640,178 @@ export function PaymentCollector({
         </div>
       )}
 
-      {/* Mixed Multi-Channel Mode */}
+      {/* Split Tender / Multi-Tender Mode ("Mitimiti") */}
       {mode === 'mixed' && (
         <div className="form-stack" style={{ gap: 10 }}>
-          <div className="field-group">
-            <span className="field-label">
-              Canales (máx. {MAX_MIXED_PAYMENT_CHANNELS})
-            </span>
-            <div className="payment-wrap-chips">
-              {activeChannels.map((ch) => {
-                const active = mixedIds.includes(ch.id);
-                const limitReached = !active && mixedIds.length >= MAX_MIXED_PAYMENT_CHANNELS;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    id={`mix-toggle-${ch.id}`}
-                    className={`filter-chip ${active ? 'active' : ''}`}
-                    disabled={limitReached}
-                    style={limitReached ? { opacity: 0.45 } : undefined}
-                    onClick={() => toggleMixedChannel(ch.id)}
-                  >
-                    {ch.label}
-                  </button>
-                );
-              })}
+          <div className="tender-toolbar">
+            <div>
+              <span className="field-label">Pagos parciales ({tenders.length})</span>
+              <span className="tender-toolbar-sub">
+                Puedes repetir el mismo canal o mezclar $ y Bs
+              </span>
+            </div>
+            <div className="tender-toolbar-actions">
+              {(totalUsd > 0 || totalBs > 0) && (
+                <button
+                  type="button"
+                  id="btn-split-half"
+                  className="btn btn-xs btn-secondary tabular"
+                  onClick={handleSplitHalf}
+                  title="Dividir total mitad y mitad"
+                >
+                  ÷ 2
+                </button>
+              )}
+              <button
+                type="button"
+                id="btn-add-tender"
+                className="btn btn-xs btn-lagoon"
+                disabled={tenders.length >= MAX_TENDER_ROWS}
+                onClick={handleAddTender}
+              >
+                <IconPlus size={14} />
+                <span>Agregar pago</span>
+              </button>
             </div>
           </div>
 
           <div className="form-stack" style={{ gap: 8 }}>
-            {mixedIds.map((id) => {
-              const ch = channelMap.get(id);
-              if (!ch) return null;
-              const alloc = mixedAllocations.find((a) => a.channelId === id);
-              const isPm = PAGO_MOVIL_CHANNEL_IDS.has(ch.id);
+            {resolvedTenders.map(({ tender, channel, allocation }, idx) => {
+              if (!channel) return null;
+              const isPm = PAGO_MOVIL_CHANNEL_IDS.has(channel.id);
+              const isCompressingThis =
+                compressingReceipt &&
+                receiptTarget?.scope === 'tender' &&
+                receiptTarget.tenderId === tender.id;
+
               return (
-                <div key={id} className="mixed-split-card" id={`mix-row-${id}`}>
-                  <div className="mixed-split-row">
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>{ch.label}</div>
-                      <div className="tabular" style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                        {ch.nativeCurrency === 'USD'
-                          ? formatBs(alloc?.amountBs ?? 0)
-                          : formatUsd(alloc?.amountUsd ?? 0)}
-                      </div>
-                    </div>
-                    <div className="mixed-split-controls">
-                      <input
-                        id={`mix-input-${id}`}
-                        type="text"
-                        inputMode="decimal"
-                        className="mixed-amount-input"
-                        value={mixedInputs[id] ?? ''}
-                        onChange={(e) =>
-                          setMixedInputs((prev) => ({ ...prev, [id]: e.target.value }))
-                        }
-                        placeholder={ch.nativeCurrency === 'USD' ? '$ 0.00' : '0.00 Bs'}
-                        aria-label={`Monto en ${ch.label}`}
-                      />
+                <div
+                  key={tender.id}
+                  className="mixed-split-card"
+                  id={`mix-row-${tender.id}`}
+                >
+                  <div className="tender-card-head">
+                    <select
+                      id={`tender-channel-${idx}`}
+                      className="tender-channel-select"
+                      value={channel.id}
+                      onChange={(e) =>
+                        handleChangeTenderChannel(
+                          tender.id,
+                          e.target.value as PaymentChannelId,
+                        )
+                      }
+                      aria-label={`Canal del pago ${idx + 1}`}
+                    >
+                      {activeChannels.map((ch) => (
+                        <option key={ch.id} value={ch.id}>
+                          {ch.label} ({ch.nativeCurrency === 'USD' ? '$' : 'Bs'})
+                        </option>
+                      ))}
+                    </select>
+                    {tenders.length > 1 && (
                       <button
                         type="button"
-                        id={`mix-fill-${id}`}
-                        className="btn btn-xs btn-lagoon"
-                        onClick={() => handleFillRemaining(ch)}
+                        id={`tender-remove-${idx}`}
+                        className="icon-btn tender-remove-btn"
+                        onClick={() => handleRemoveTender(tender.id)}
+                        aria-label={`Quitar pago ${idx + 1}`}
+                        title="Quitar este pago"
                       >
-                        Restante
+                        <IconClose size={16} />
                       </button>
-                    </div>
+                    )}
                   </div>
+
+                  <div className="tender-amount-row">
+                    <input
+                      id={`mix-input-${idx}`}
+                      type="text"
+                      inputMode="decimal"
+                      className="mixed-amount-input tender-amount-field"
+                      value={tender.rawAmount}
+                      onChange={(e) => handleChangeTenderAmount(tender.id, e.target.value)}
+                      placeholder={channel.nativeCurrency === 'USD' ? '$ 0.00' : '0.00 Bs'}
+                      aria-label={`Monto del pago ${idx + 1} en ${channel.label}`}
+                    />
+                    <button
+                      type="button"
+                      id={`mix-fill-${idx}`}
+                      className="btn btn-xs btn-lagoon tender-fill-btn"
+                      onClick={() => handleFillRemaining(tender.id)}
+                      title="Auto-rellenar el saldo restante"
+                    >
+                      Completar resto
+                    </button>
+                  </div>
+
+                  <div className="tender-meta-row">
+                    <span className="tender-currency-hint">
+                      Pago #{idx + 1} · {channel.nativeCurrency === 'USD' ? 'USD $' : 'Bolívares'}
+                    </span>
+                    <span className="tender-equiv tabular">
+                      {channel.nativeCurrency === 'USD'
+                        ? `≈ ${formatBs(allocation.amountBs)}`
+                        : `≈ ${formatUsd(allocation.amountUsd)}`}
+                    </span>
+                  </div>
+
                   {isPm && (
                     <div className="mixed-pm-receipt-row">
                       <input
-                        id={`mix-pm-ref-${ch.id}`}
+                        id={`mix-pm-ref-${idx}`}
                         type="text"
                         inputMode="numeric"
                         className="field-input tabular"
-                        style={{ flex: 1, minHeight: 36, fontSize: '0.82rem' }}
+                        style={{ flex: 1, minHeight: 38, fontSize: '0.82rem' }}
                         maxLength={16}
-                        value={pmReferences[ch.id] ?? ''}
+                        value={tender.reference}
                         onChange={(e) =>
-                          setPmReferences((prev) => ({
-                            ...prev,
-                            [ch.id]: e.target.value,
-                          }))
+                          setTenders((prev) =>
+                            prev.map((t) =>
+                              t.id === tender.id ? { ...t, reference: e.target.value } : t,
+                            ),
+                          )
                         }
                         placeholder="Ref. Pago Móvil (opcional)"
-                        aria-label={`Referencia Pago Móvil para ${ch.label}`}
+                        aria-label={`Referencia Pago Móvil para pago ${idx + 1}`}
                       />
                       <button
                         type="button"
-                        id={`mix-pm-photo-${ch.id}`}
-                        className={`btn btn-xs ${pmCaptures[ch.id] ? 'btn-lagoon' : 'btn-secondary'}`}
+                        id={`mix-pm-photo-${idx}`}
+                        className={`btn btn-xs ${tender.captureDataUrl ? 'btn-lagoon' : 'btn-secondary'}`}
                         disabled={compressingReceipt}
                         onClick={() => {
-                          setReceiptTargetChannel(ch.id);
+                          setReceiptTarget({ scope: 'tender', tenderId: tender.id });
                           receiptFileRef.current?.click();
                         }}
                       >
-                        {compressingReceipt && receiptTargetChannel === ch.id
+                        {isCompressingThis
                           ? 'Procesando…'
-                          : pmCaptures[ch.id]
-                            ? 'Foto lista'
+                          : tender.captureDataUrl
+                            ? 'Foto lista ✓'
                             : 'Capture'}
                       </button>
-                      {pmCaptures[ch.id] && (
+                      {tender.captureDataUrl && (
                         <button
                           type="button"
                           className="btn btn-xs btn-ghost"
                           style={{ color: 'var(--danger-text)' }}
                           onClick={() =>
-                            setPmCaptures((prev) => {
-                              const next = { ...prev };
-                              delete next[ch.id];
-                              return next;
-                            })
+                            setTenders((prev) =>
+                              prev.map((t) =>
+                                t.id === tender.id ? { ...t, captureDataUrl: undefined } : t,
+                              ),
+                            )
                           }
                         >
                           Quitar
                         </button>
                       )}
-                      {pmCaptures[ch.id] && (
+                      {tender.captureDataUrl && (
                         <img
-                          src={pmCaptures[ch.id]}
-                          alt={`Comprobante Pago Móvil ${ch.label}`}
+                          src={tender.captureDataUrl}
+                          alt={`Comprobante Pago Móvil pago ${idx + 1}`}
                           style={{
                             width: '100%',
                             maxHeight: 120,
@@ -657,38 +829,77 @@ export function PaymentCollector({
             })}
           </div>
 
+          {/* Live balance & change card */}
           <div className="card-elevated tabular" id="mixed-balance-box">
             <div className="kv-row" style={{ paddingTop: 0 }}>
-              <span className="kv-label">Asignado</span>
+              <span className="kv-label">Cubierto</span>
               <span className="kv-value">
-                {formatUsd(mixedBalance.allocatedUsd)} · {formatBs(mixedBalance.allocatedBs)}
+                {formatUsd(splitBalance.allocatedUsd)} · {formatBs(splitBalance.allocatedBs)}
               </span>
             </div>
-            <div className="kv-row">
-              <span className="kv-label">
-                {mixedBalance.isBalanced
-                  ? 'Cuadre'
-                  : mixedBalance.isOverpaid
-                    ? 'Excedente'
-                    : 'Restante'}
-              </span>
-              <span
-                className="kv-value"
-                style={{
-                  color: mixedBalance.isBalanced
-                    ? 'var(--lagoon-strong)'
-                    : mixedBalance.isOverpaid
-                      ? 'var(--danger-text)'
-                      : 'var(--accent-strong)',
-                }}
-              >
-                {mixedBalance.isBalanced
-                  ? 'Cuadrado ✓'
-                  : `${formatUsd(Math.abs(mixedBalance.remainingUsd))} · ${formatBs(
-                      Math.abs(mixedBalance.remainingBs),
-                    )}`}
-              </span>
-            </div>
+
+            {splitBalance.exceedsChannelLimit ? (
+              <div className="kv-row" id="split-limit-warning">
+                <span className="kv-label" style={{ color: 'var(--danger-text)' }}>
+                  Máx. {MAX_MIXED_PAYMENT_CHANNELS} canales distintos
+                </span>
+                <span className="kv-value" style={{ color: 'var(--danger-text)' }}>
+                  {splitBalance.distinctChannelCount} elegidos
+                </span>
+              </div>
+            ) : splitBalance.hasChangeDue ? (
+              <div className="tender-change-banner" id="split-change-due">
+                <div className="kv-row" style={{ padding: 0 }}>
+                  <span className="kv-label" style={{ color: 'var(--lagoon-strong)', fontWeight: 700 }}>
+                    Vuelto a dar
+                  </span>
+                  <span className="kv-value" style={{ color: 'var(--lagoon-strong)' }}>
+                    {formatUsd(splitBalance.changeDueUsd)} · {formatBs(splitBalance.changeDueBs)}
+                  </span>
+                </div>
+                <span className="tender-change-hint">
+                  En Caja se registrará solo el ingreso neto exacto.
+                </span>
+              </div>
+            ) : (
+              <div className="kv-row">
+                <span className="kv-label">
+                  {splitBalance.isBalanced
+                    ? 'Cuadre'
+                    : splitBalance.isInvalidOverpay
+                      ? 'Sobrepago digital'
+                      : 'Restante'}
+                </span>
+                <span
+                  className="kv-value"
+                  style={{
+                    color: splitBalance.isBalanced
+                      ? 'var(--lagoon-strong)'
+                      : splitBalance.isInvalidOverpay
+                        ? 'var(--danger-text)'
+                        : 'var(--accent-strong)',
+                  }}
+                >
+                  {splitBalance.isBalanced
+                    ? 'Cuadrado ✓'
+                    : `${formatUsd(Math.abs(splitBalance.remainingUsd))} · ${formatBs(
+                        Math.abs(splitBalance.remainingBs),
+                      )}`}
+                </span>
+              </div>
+            )}
+
+            {splitBalance.isInvalidOverpay && !splitBalance.exceedsChannelLimit && (
+              <div className="tender-inline-note is-danger">
+                El monto en canales digitales supera el total de la cuenta.
+              </div>
+            )}
+
+            {splitBalance.needsConsolidation && (
+              <div className="tender-inline-note">
+                Los pagos repetidos del mismo canal se agruparán al guardar.
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -782,7 +993,7 @@ export function PaymentCollector({
             type="button"
             id="btn-confirm-checkout"
             className="btn btn-lg btn-primary btn-block"
-            disabled={busy || (mode === 'mixed' && !mixedBalance.isBalanced)}
+            disabled={busy || (mode === 'mixed' && !splitBalance.canConfirm)}
             onClick={handleSubmitPaid}
           >
             <IconCheck size={20} />
