@@ -122,19 +122,19 @@ export function getDefaultOptionGroupsForProductId(
         makeBreadGroup(),
         {
           id: 'grp_pollo_sweet',
-          label: 'Preparación del pollo',
+          label: 'Pollo + Chuleta',
           requiredCount: 1,
           allowRepeat: false,
           choices: [
             {
               id: 'prot_pollo_plancha',
-              label: 'Pollo a la plancha',
+              label: 'Pollo a la plancha + Chuleta',
               stockId: 'stk_cocina_pollo_plancha',
               qtyPerUnit: 1,
             },
             {
               id: 'prot_pollo_frito',
-              label: 'Pollo crispy',
+              label: 'Pollo crispy + Chuleta',
               stockId: 'stk_cocina_pollo_crispy',
               qtyPerUnit: 1,
             },

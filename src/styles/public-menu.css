@@ -1,99 +1,83 @@
 /* ==========================================================================
-   PLAY · CAFÉ — Carta Pública QR (Warm Evening Bistro / Vinyl Lounge)
-   Self-contained, zero external font requests, dual $ / Bs without BCV rate.
+   PLAY · CAFÉ — Menú Público QR (Warm Dim Mode · Editorial Mobile-First)
+   Alineado al sistema visual de la app: sans geométrica, carbón cálido y coral.
    ========================================================================== */
 
 .pm-shell {
   min-height: 100dvh;
-  background: #141210;
-  color: #f5efe4;
+  background: #1c1b1a;
+  color: #eae3d2;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
-  padding: 0 0 64px;
+  -moz-osx-font-smoothing: grayscale;
+  padding: 0 0 48px;
 }
 
 .pm-shell ::selection {
-  background: rgba(223, 87, 87, 0.35);
+  background: rgba(223, 87, 87, 0.32);
   color: #faf6ee;
 }
 
 .pm-container {
-  max-width: 780px;
+  max-width: 920px;
   margin: 0 auto;
   padding: 0 18px;
 }
 
-/* Header / Masthead */
-.pm-hero {
-  padding: 28px 0 22px;
-  border-bottom: 1px solid rgba(212, 163, 115, 0.18);
+/* Compact Header (balanced single composition, zero wasted screen height) */
+.pm-header {
+  padding: 18px 0 14px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  text-align: center;
   gap: 12px;
 }
 
-.pm-emblem {
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: #1d1916;
-  border: 1px solid rgba(212, 163, 115, 0.24);
+.pm-header-logo {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.7);
+  color: #eae3d2;
 }
 
-.pm-title {
+.pm-header-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pm-brand {
   margin: 0;
-  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
-  font-size: clamp(1.85rem, 6vw, 2.55rem);
+  font-size: 1.24rem;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.08;
-  color: #f7f2e8;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: #eae3d2;
 }
 
-.pm-tagline {
+.pm-subtitle {
   margin: 0;
-  font-size: 0.9rem;
-  letter-spacing: 0.04em;
-  color: #c2b6a6;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #9c9488;
+  line-height: 1.25;
 }
 
-.pm-live-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 12px;
-  border-radius: 9999px;
-  background: #1d1916;
-  border: 1px solid rgba(212, 163, 115, 0.22);
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: #dfd4c4;
-}
-
-.pm-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  background: #84c995;
-  flex-shrink: 0;
-}
-
-/* Sticky Controls (Search + Categories) */
-.pm-controls {
+/* Sticky Filter Bar — Liquid Glass */
+.pm-sticky-bar {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(20, 18, 16, 0.94);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid rgba(212, 163, 115, 0.14);
-  padding: 14px 0 12px;
+  background: rgba(28, 27, 26, 0.8);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border-bottom: 1px solid rgba(235, 219, 178, 0.08);
+  padding: 10px 0 11px;
+  margin: 0 -18px;
+  padding-left: 18px;
+  padding-right: 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -107,32 +91,33 @@
 
 .pm-search-icon {
   position: absolute;
-  left: 14px;
-  color: #b8ac9d;
+  left: 13px;
+  color: #9c9488;
   display: inline-flex;
   pointer-events: none;
 }
 
 .pm-search-input {
   width: 100%;
-  height: 44px;
-  padding: 0 38px 0 42px;
-  border-radius: 12px;
-  border: 1px solid rgba(212, 163, 115, 0.2);
-  background: #1d1916;
-  color: #f5efe4;
-  font-size: 0.92rem;
-  transition: border-color 0.16s ease, background 0.16s ease;
+  height: 40px;
+  padding: 0 36px 0 38px;
+  border-radius: 10px;
+  border: 1px solid rgba(235, 219, 178, 0.09);
+  background: rgba(42, 40, 38, 0.85);
+  color: #eae3d2;
+  font-size: 0.9rem;
+  font-weight: 500;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .pm-search-input::placeholder {
-  color: #9e9182;
+  color: #9c9488;
 }
 
 .pm-search-input:focus {
   outline: none;
-  border-color: rgba(223, 87, 87, 0.65);
-  background: #241f1b;
+  border-color: rgba(223, 87, 87, 0.55);
+  background: #2a2826;
 }
 
 .pm-search-input::-webkit-search-cancel-button {
@@ -141,29 +126,37 @@
 
 .pm-search-clear {
   position: absolute;
-  right: 6px;
-  width: 34px;
-  height: 34px;
+  right: 4px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
-  color: #c2b6a6;
-  font-size: 1.25rem;
+  color: #9c9488;
+  font-size: 1.2rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .pm-search-clear:hover {
-  color: #f5efe4;
-  background: rgba(255, 255, 255, 0.06);
+  color: #eae3d2;
+  background: rgba(235, 219, 178, 0.07);
+}
+
+/* Category Scroll Rail with Horizontal Gradient Fade Mask */
+.pm-cats-mask {
+  position: relative;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
 }
 
 .pm-cats {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-bottom: 2px;
+  padding-right: 36px;
+  padding-bottom: 1px;
 }
 
 .pm-cats::-webkit-scrollbar {
@@ -172,85 +165,82 @@
 
 .pm-cat-chip {
   flex: 0 0 auto;
-  height: 36px;
-  padding: 0 15px;
+  height: 33px;
+  padding: 0 13px;
   border-radius: 9999px;
-  border: 1px solid rgba(212, 163, 115, 0.18);
-  background: #1d1916;
-  color: #cfc3b3;
-  font-size: 0.84rem;
+  border: 1px solid rgba(235, 219, 178, 0.08);
+  background: rgba(42, 40, 38, 0.72);
+  color: #b7afa1;
+  font-size: 0.82rem;
   font-weight: 600;
   white-space: nowrap;
-  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .pm-cat-chip:hover {
-  border-color: rgba(212, 163, 115, 0.36);
-  color: #f5efe4;
+  color: #eae3d2;
+  border-color: rgba(235, 219, 178, 0.18);
 }
 
 .pm-cat-chip.is-active {
-  background: #f5efe4;
-  border-color: #f5efe4;
-  color: #141210;
+  background: #df5757;
+  border-color: #df5757;
+  color: #faf6ee;
 }
 
-/* Menu Sections */
+/* Editorial Menu Sections */
 .pm-sections {
   display: flex;
   flex-direction: column;
-  gap: 34px;
-  padding-top: 26px;
+  gap: 30px;
+  padding-top: 22px;
 }
 
 .pm-section-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(212, 163, 115, 0.24);
-  margin-bottom: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid rgba(235, 219, 178, 0.09);
+  margin-bottom: 4px;
 }
 
 .pm-section-title {
   margin: 0;
-  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
-  font-size: 1.48rem;
+  font-size: 1.05rem;
   font-weight: 700;
-  letter-spacing: -0.015em;
-  color: #f7f2e8;
+  letter-spacing: -0.025em;
+  text-transform: uppercase;
+  color: #eae3d2;
+  line-height: 1.15;
 }
 
-.pm-section-count {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #b8ac9d;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.pm-section-accent {
+  width: 24px;
+  height: 2px;
+  border-radius: 2px;
+  background: #df5757;
 }
 
+/* Clean Hairline Menu Rows (no bulky boxes) */
 .pm-list {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 10px;
+  gap: 0;
 }
 
-/* Menu Item Row */
 .pm-item {
-  padding: 15px 16px;
-  border-radius: 14px;
-  background: #1d1916;
-  border: 1px solid rgba(212, 163, 115, 0.14);
+  padding: 13px 4px;
+  border-bottom: 1px solid rgba(235, 219, 178, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  transition: border-color 0.16s ease, background 0.16s ease;
+  gap: 6px;
+  transition: background 0.14s ease;
 }
 
 .pm-item:hover {
-  border-color: rgba(212, 163, 115, 0.3);
-  background: #231e1a;
+  background: rgba(42, 40, 38, 0.45);
 }
 
 .pm-item-main {
@@ -269,38 +259,36 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .pm-item-name {
   margin: 0;
-  font-size: 1.02rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: #f7f2e8;
+  font-size: 0.96rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: #eae3d2;
   line-height: 1.28;
 }
 
 .pm-item-badge {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 2px 8px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 7px;
   border-radius: 9999px;
-  background: rgba(223, 87, 87, 0.16);
-  color: #f4a8a8;
-  border: 1px solid rgba(223, 87, 87, 0.3);
+  background: rgba(223, 87, 87, 0.14);
+  color: #f2a2a2;
 }
 
 .pm-item-desc {
-  margin: 5px 0 0;
-  font-size: 0.85rem;
-  line-height: 1.44;
-  color: #c2b6a6;
-  max-width: 60ch;
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.38;
+  color: #9c9488;
+  max-width: 62ch;
 }
 
-/* Dual Currency Price Block ($ and Bs — NO BCV rate) */
+/* Price Hierarchy — tabular-nums, Warm Dim cream + muted sand */
 .pm-price-col {
   text-align: right;
   flex-shrink: 0;
@@ -308,110 +296,82 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
+  gap: 1px;
 }
 
 .pm-price-usd {
-  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
-  font-size: 1.22rem;
-  font-weight: 700;
-  color: #faf6ee;
-  line-height: 1.1;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: #eae3d2;
+  line-height: 1.2;
 }
 
 .pm-price-bs {
   font-size: 0.8rem;
-  font-weight: 600;
-  color: #d4b082;
+  font-weight: 500;
+  color: #9c9488;
   line-height: 1.2;
 }
 
-/* Option Groups */
+/* Compact Inline Options */
 .pm-options {
-  padding-top: 9px;
-  border-top: 1px solid rgba(212, 163, 115, 0.12);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  margin-top: 2px;
 }
 
 .pm-option-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  font-size: 0.78rem;
+  gap: 5px;
+  font-size: 0.76rem;
 }
 
 .pm-option-label {
-  color: #c2b6a6;
-  font-weight: 700;
-  margin-right: 2px;
+  color: #9c9488;
+  font-weight: 600;
 }
 
 .pm-option-chip {
-  padding: 2px 9px;
+  padding: 1px 8px;
   border-radius: 9999px;
-  background: #27211d;
-  border: 1px solid rgba(212, 163, 115, 0.16);
-  color: #ebe2d3;
-  font-size: 0.76rem;
+  background: #2a2826;
+  color: #d6cec0;
+  font-size: 0.74rem;
   font-weight: 500;
 }
 
 /* Empty / Loading / Error */
 .pm-state-box {
-  margin: 40px auto;
-  padding: 36px 20px;
-  border-radius: 16px;
-  background: #1d1916;
-  border: 1px solid rgba(212, 163, 115, 0.16);
+  padding: 40px 16px;
   text-align: center;
-  color: #cfc3b3;
+  color: #9c9488;
+  font-size: 0.9rem;
 }
 
 .pm-state-title {
-  margin: 0 0 6px;
-  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
-  font-size: 1.24rem;
-  color: #f5efe4;
+  margin: 0 0 4px;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #eae3d2;
 }
 
-/* Footer */
+/* Minimalist Footer (brand mark + name only, zero buttons) */
 .pm-footer {
-  margin-top: 40px;
-  padding-top: 20px;
-  border-top: 1px solid rgba(212, 163, 115, 0.16);
+  margin-top: 38px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(235, 219, 178, 0.08);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  text-align: center;
-  color: #b8ac9d;
-  font-size: 0.8rem;
-}
-
-.pm-footer-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.pm-refresh-btn {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 9999px;
-  border: 1px solid rgba(212, 163, 115, 0.22);
-  background: #1d1916;
-  color: #e6dccb;
-  font-size: 0.8rem;
+  justify-content: center;
+  gap: 8px;
+  color: #9c9488;
+  font-size: 0.82rem;
   font-weight: 600;
-  transition: border-color 0.16s ease, background 0.16s ease;
-}
-
-.pm-refresh-btn:hover {
-  border-color: rgba(212, 163, 115, 0.44);
-  background: #27211d;
+  letter-spacing: -0.01em;
 }
 
 .pm-shell button:focus-visible,
@@ -421,12 +381,26 @@
 }
 
 @media (min-width: 720px) {
-  .pm-hero {
-    padding: 38px 0 28px;
+  .pm-container {
+    padding: 0 28px;
+  }
+
+  .pm-header {
+    padding: 24px 0 16px;
+  }
+
+  .pm-sticky-bar {
+    margin: 0 -28px;
+    padding-left: 28px;
+    padding-right: 28px;
   }
 
   .pm-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    column-gap: 32px;
+  }
+
+  .pm-item {
+    padding: 13px 6px;
   }
 }

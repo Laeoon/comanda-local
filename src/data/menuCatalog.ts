@@ -476,7 +476,7 @@ export function createDefaultMenuProducts(): Product[] {
       usageCount: 11,
       available: true,
       station: 'cocina',
-      description: 'Pollo (plancha o frito) y chuleta en pan brioche o batata.',
+      description: 'Pollo (plancha o crispy) y chuleta en pan brioche o batata.',
       optionGroups: getDefaultOptionGroupsForProductId('prod_burger_sweet_temptations'),
       removableIngredients: BURGER_REMOVABLES,
       extras: BURGER_EXTRAS,

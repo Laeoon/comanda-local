@@ -30,6 +30,14 @@ export interface PublicMenuDocument {
   items: PublicMenuItem[];
 }
 
+export function resolvePublicBrandName(rawName?: string): string {
+  const cleaned = rawName?.trim() ?? '';
+  if (!cleaned || cleaned.toLowerCase() === 'comanda local') {
+    return 'PLAY · CAFÉ';
+  }
+  return cleaned;
+}
+
 export function getPublicMenuUrl(origin?: string, pathname?: string): string {
   const safeOrigin =
     origin ?? (typeof window !== 'undefined' ? window.location.origin : 'https://laeoon.github.io');
@@ -86,7 +94,7 @@ export function buildPublicMenuDocument(
   }
 
   return {
-    businessName: settings.businessName || 'PLAY · CAFÉ',
+    businessName: resolvePublicBrandName(settings.businessName),
     bcvRate: round2(settings.bcvRate > 0 ? settings.bcvRate : 1),
     updatedAt,
     items,

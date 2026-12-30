@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BrandLogo } from '../components/BrandLogo';
-import { IconCheck, IconSearch } from '../components/Icons';
+import { IconSearch } from '../components/Icons';
 import { sortCategoriesByMenuOrder } from '../data/menuCatalog.ts';
 import {
   buildPublicMenuDocument,
+  resolvePublicBrandName,
   type PublicMenuDocument,
 } from '../data/publicMenu.ts';
 import { loadState } from '../data/storage.ts';
@@ -25,7 +26,6 @@ export function PublicMenuView() {
   const [error, setError] = useState('');
   const [category, setCategory] = useState('__all__');
   const [query, setQuery] = useState('');
-  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -49,14 +49,16 @@ export function PublicMenuView() {
           setMenu(buildPublicMenuDocument(fallback.settings, fallback.products, []));
           setError('');
         } else {
-          setError('No se pudo cargar la carta. Revisa tu conexión e intenta de nuevo.');
+          setError('No se pudo cargar el menú. Revisa tu conexión.');
         }
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [refreshTick]);
+  }, []);
+
+  const brandName = resolvePublicBrandName(menu?.businessName);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -97,47 +99,31 @@ export function PublicMenuView() {
   return (
     <div className="pm-shell" id="public-menu-view">
       <div className="pm-container">
-        <header className="pm-hero">
-          <div className="pm-emblem">
-            <BrandLogo size={42} />
+        <header className="pm-header">
+          <div className="pm-header-logo" aria-hidden="true">
+            <BrandLogo size={36} />
           </div>
-          <h1 className="pm-title">{menu?.businessName ?? 'PLAY · CAFÉ'}</h1>
-          <p className="pm-tagline">Cócteles · Hamburguesas · Cervezas</p>
-          <span className="pm-live-pill">
-            <span className="pm-live-dot" aria-hidden="true" />
-            <span>Carta en vivo · Precios en $ y Bs</span>
-          </span>
+          <div className="pm-header-copy">
+            <h1 className="pm-brand">{brandName}</h1>
+            <p className="pm-subtitle">Cócteles · Burgers · Cervezas</p>
+          </div>
         </header>
 
         {loading && !menu ? (
           <div className="pm-state-box">
-            <h2 className="pm-state-title">Cargando carta…</h2>
-            <p style={{ margin: 0, fontSize: '0.88rem' }}>
-              Preparando platos y bebidas disponibles.
-            </p>
+            <h2 className="pm-state-title">Cargando…</h2>
           </div>
         ) : error ? (
           <div className="pm-state-box" role="alert">
-            <h2 className="pm-state-title">No se pudo abrir la carta</h2>
-            <p style={{ margin: '0 0 14px', fontSize: '0.88rem' }}>{error}</p>
-            <button
-              type="button"
-              id="btn-refresh-public-menu"
-              className="pm-refresh-btn"
-              onClick={() => {
-                setLoading(true);
-                setRefreshTick((n) => n + 1);
-              }}
-            >
-              Reintentar
-            </button>
+            <h2 className="pm-state-title">No se pudo cargar</h2>
+            <p style={{ margin: 0 }}>{error}</p>
           </div>
         ) : (
           <>
-            <div className="pm-controls">
+            <div className="pm-sticky-bar">
               <div className="pm-search-wrap">
                 <span className="pm-search-icon" aria-hidden="true">
-                  <IconSearch size={17} />
+                  <IconSearch size={16} />
                 </span>
                 <input
                   id="public-menu-search"
@@ -145,8 +131,8 @@ export function PublicMenuView() {
                   className="pm-search-input"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Buscar plato, cóctel, cerveza…"
-                  aria-label="Buscar en la carta"
+                  placeholder="Buscar en el menú..."
+                  aria-label="Buscar en el menú"
                 />
                 {query && (
                   <button
@@ -160,37 +146,36 @@ export function PublicMenuView() {
                 )}
               </div>
 
-              <div className="pm-cats" role="tablist" aria-label="Categorías de la carta">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={category === '__all__'}
-                  className={`pm-cat-chip ${category === '__all__' ? 'is-active' : ''}`}
-                  onClick={() => setCategory('__all__')}
-                >
-                  Todo
-                </button>
-                {categories.map((cat) => (
+              <div className="pm-cats-mask">
+                <div className="pm-cats" role="tablist" aria-label="Categorías">
                   <button
-                    key={cat}
                     type="button"
                     role="tab"
-                    aria-selected={category === cat}
-                    className={`pm-cat-chip ${category === cat ? 'is-active' : ''}`}
-                    onClick={() => setCategory(cat)}
+                    aria-selected={category === '__all__'}
+                    className={`pm-cat-chip ${category === '__all__' ? 'is-active' : ''}`}
+                    onClick={() => setCategory('__all__')}
                   >
-                    {cat}
+                    Todo
                   </button>
-                ))}
+                  {categories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="tab"
+                      aria-selected={category === cat}
+                      className={`pm-cat-chip ${category === cat ? 'is-active' : ''}`}
+                      onClick={() => setCategory(cat)}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
             {groupedItems.length === 0 ? (
               <div className="pm-state-box">
                 <h2 className="pm-state-title">Sin resultados</h2>
-                <p style={{ margin: 0, fontSize: '0.88rem' }}>
-                  No hay productos disponibles con esa búsqueda.
-                </p>
               </div>
             ) : (
               <main className="pm-sections">
@@ -198,10 +183,7 @@ export function PublicMenuView() {
                   <section key={section.categoria} aria-label={section.categoria}>
                     <div className="pm-section-head">
                       <h2 className="pm-section-title">{section.categoria}</h2>
-                      <span className="pm-section-count">
-                        {section.items.length}{' '}
-                        {section.items.length === 1 ? 'opción' : 'opciones'}
-                      </span>
+                      <span className="pm-section-accent" aria-hidden="true" />
                     </div>
 
                     <div className="pm-list">
@@ -252,21 +234,8 @@ export function PublicMenuView() {
             )}
 
             <footer className="pm-footer">
-              <div className="pm-footer-note">
-                <IconCheck size={14} />
-                <span>Carta digital actualizada al momento</span>
-              </div>
-              <button
-                type="button"
-                id="btn-refresh-public-menu"
-                className="pm-refresh-btn"
-                onClick={() => {
-                  setLoading(true);
-                  setRefreshTick((n) => n + 1);
-                }}
-              >
-                {loading ? 'Actualizando…' : 'Actualizar carta'}
-              </button>
+              <BrandLogo size={18} />
+              <span>{brandName}</span>
             </footer>
           </>
         )}

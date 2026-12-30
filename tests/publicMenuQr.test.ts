@@ -91,15 +91,32 @@ describe('Public QR menu projection (publicMenu/current)', () => {
     assert.equal('usageCount' in doc.items[0], false);
   });
 
-  it('keeps silent Bs calculation capability without exposing BCV rate UI text', async () => {
+  it('falls back legacy Comanda Local to PLAY · CAFÉ and removes filler UI copy and serif fonts', async () => {
+    const { resolvePublicBrandName } = await import('../src/data/publicMenu.ts');
+    assert.equal(resolvePublicBrandName('Comanda Local'), 'PLAY · CAFÉ');
+    assert.equal(resolvePublicBrandName(''), 'PLAY · CAFÉ');
+    assert.equal(resolvePublicBrandName('PLAY · CAFÉ'), 'PLAY · CAFÉ');
+    assert.equal(resolvePublicBrandName('Otro Local'), 'Otro Local');
+
     const fs = await import('node:fs');
     const source = fs.readFileSync(
       new URL('../src/views/PublicMenuView.tsx', import.meta.url),
       'utf8',
     );
     assert.equal(/bcv-badge|formatRate|\bBCV\b/i.test(source), false);
+    assert.equal(/Carta en vivo|Carta digital actualizada|Actualizar carta|opción|opciones/i.test(source), false);
+    assert.equal(source.includes('placeholder="Buscar en el menú..."'), true);
     assert.equal(source.includes('formatUsd('), true);
     assert.equal(source.includes('formatBs('), true);
+
+    const css = fs.readFileSync(
+      new URL('../src/styles/public-menu.css', import.meta.url),
+      'utf8',
+    );
+    assert.equal(/(?<!sans-)serif|Georgia|Palatino|Iowan/i.test(css), false);
+    assert.equal(css.includes('backdrop-filter'), true);
+    assert.equal(css.includes('mask-image'), true);
+    assert.equal(css.toLowerCase().includes('#df5757'), true);
   });
 
   it('builds and detects ?menu=1 URL cleanly', () => {

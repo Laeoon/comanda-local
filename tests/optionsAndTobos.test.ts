@@ -264,4 +264,49 @@ describe('Mixed Tobos by rounds ($12 vs $14 Solera Verde)', () => {
     );
     assert.equal(secondPass.hasPendingUpgrade, false);
   });
+
+  it('includes Chuleta in Sweet Temptations options and upgrades legacy labels', () => {
+    const canonical = getDefaultOptionGroupsForProductId('prod_burger_sweet_temptations');
+    assert.ok(canonical);
+    const polloGroup = canonical.find((g) => g.id === 'grp_pollo_sweet');
+    assert.ok(polloGroup);
+    assert.match(polloGroup.label, /Chuleta/i);
+    assert.equal(
+      polloGroup.choices.every((c) => /Chuleta/i.test(c.label)),
+      true,
+    );
+
+    const legacySweet: Product[] = [
+      {
+        id: 'live_sweet',
+        nombre: 'Hamburguesa Sweet Temptations',
+        categoria: 'Hamburguesas',
+        precioUsd: 11,
+        stock: 10,
+        stockMinimo: 2,
+        usageCount: 3,
+        available: true,
+        station: 'cocina',
+        optionGroups: [
+          {
+            id: 'grp_pollo_sweet',
+            label: 'Preparación del pollo',
+            requiredCount: 1,
+            choices: [
+              { id: 'prot_pollo_plancha', label: 'Pollo a la plancha' },
+              { id: 'prot_pollo_frito', label: 'Pollo frito' },
+            ],
+          },
+        ],
+      },
+    ];
+    const upgrade = buildV2CatalogAndStockUpgrade(legacySweet, [], NOW);
+    const patched = upgrade.productsToUpsert.find((p) => p.id === 'live_sweet');
+    assert.ok(patched);
+    assert.match(patched.description ?? '', /chuleta/i);
+    const upgradedGrp = patched.optionGroups?.find((g) => g.id === 'grp_pollo_sweet');
+    assert.equal(upgradedGrp?.label, 'Pollo + Chuleta');
+    assert.equal(upgradedGrp?.choices[0].label, 'Pollo a la plancha + Chuleta');
+    assert.equal(upgradedGrp?.choices[1].label, 'Pollo crispy + Chuleta');
+  });
 });

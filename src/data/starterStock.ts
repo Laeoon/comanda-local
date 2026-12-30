@@ -247,9 +247,39 @@ export function buildV2CatalogAndStockUpgrade(
       optionGroupsUpdated += 1;
     } else {
       const merged = mergeDefaultLinksIntoGroups(prod.optionGroups, canonical);
-      if (merged.changed) {
+      let finalGroups = merged.groups;
+      let changed = merged.changed;
+      if (target.id === 'prod_burger_sweet_temptations') {
+        finalGroups = finalGroups.map((g) => {
+          if (g.id !== 'grp_pollo_sweet') return g;
+          const nextLabel = g.label.toLowerCase().includes('chuleta') ? g.label : 'Pollo + Chuleta';
+          if (nextLabel !== g.label) changed = true;
+          const nextChoices = g.choices.map((c) => {
+            if (c.label.toLowerCase().includes('chuleta')) return c;
+            if (c.id === 'prot_pollo_plancha') {
+              changed = true;
+              return { ...c, label: 'Pollo a la plancha + Chuleta' };
+            }
+            if (c.id === 'prot_pollo_frito') {
+              changed = true;
+              return { ...c, label: 'Pollo crispy + Chuleta' };
+            }
+            return c;
+          });
+          return { ...g, label: nextLabel, choices: nextChoices };
+        });
+      }
+      const needsSweetDesc =
+        target.id === 'prod_burger_sweet_temptations' && !prod.description?.trim();
+      if (changed || needsSweetDesc) {
         const current = productUpsertMap.get(prod.id) ?? prod;
-        productUpsertMap.set(prod.id, { ...current, optionGroups: merged.groups });
+        productUpsertMap.set(prod.id, {
+          ...current,
+          optionGroups: finalGroups,
+          ...(needsSweetDesc
+            ? { description: 'Pollo (plancha o crispy) y chuleta en pan brioche o batata.' }
+            : {}),
+        });
         optionGroupsUpdated += 1;
       }
     }
