@@ -5,4 +5,18 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   plugins: [react()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'firebase-firestore', test: /node_modules[\\/]@?firebase[\\/]firestore/ },
+            { name: 'firebase-auth', test: /node_modules[\\/]@?firebase[\\/]auth/ },
+            { name: 'firebase-core', test: /node_modules[\\/]@?firebase[\\/]/ },
+            { name: 'vendor-react', test: /node_modules[\\/]react(-dom)?[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
 });

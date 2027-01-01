@@ -47,17 +47,35 @@ export function QrMenuModal({
       onNotify('Permite ventanas emergentes para imprimir.', 'warn');
       return;
     }
-    const safeName = businessName.replace(/[<>&"]/g, '');
-    win.document.write(
-      `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>QR Menú · ${safeName}</title>` +
-        `<style>body{font-family:system-ui,sans-serif;text-align:center;padding:48px 24px;color:#111;}` +
-        `h1{font-size:32px;margin:0 0 8px;}p{font-size:16px;color:#555;margin:0 0 28px;}` +
-        `.qr{width:320px;height:320px;margin:0 auto 24px;}small{color:#777;word-break:break-all;}</style></head>` +
-        `<body><h1>${safeName}</h1><p>Escanea para ver nuestro menú en vivo</p>` +
-        `<div class="qr">${qr.svgMarkup}</div><small>${menuUrl}</small>` +
-        `<script>window.onload=()=>window.print();</script></body></html>`,
-    );
-    win.document.close();
+    const doc = win.document;
+    doc.title = `QR Menú · ${businessName}`;
+
+    const style = doc.createElement('style');
+    style.textContent =
+      'body{font-family:system-ui,sans-serif;text-align:center;padding:48px 24px;color:#111;}' +
+      'h1{font-size:32px;margin:0 0 8px;}' +
+      'p{font-size:16px;color:#555;margin:0 0 28px;}' +
+      '.qr{width:320px;height:320px;margin:0 auto 24px;}' +
+      'small{color:#777;word-break:break-all;}';
+    doc.head.replaceChildren(style);
+
+    const heading = doc.createElement('h1');
+    heading.textContent = businessName;
+
+    const subtitle = doc.createElement('p');
+    subtitle.textContent = 'Escanea para ver nuestro menú en vivo';
+
+    const qrBox = doc.createElement('div');
+    qrBox.className = 'qr';
+    const parsedSvg = new DOMParser().parseFromString(qr.svgMarkup, 'image/svg+xml').documentElement;
+    qrBox.appendChild(doc.importNode(parsedSvg, true));
+
+    const urlLabel = doc.createElement('small');
+    urlLabel.textContent = menuUrl;
+
+    doc.body.replaceChildren(heading, subtitle, qrBox, urlLabel);
+    win.focus();
+    setTimeout(() => win.print(), 150);
   };
 
   return (

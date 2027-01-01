@@ -38,7 +38,7 @@ rules_version = '2';
 // - closedTabs/{tabId}: id (string == tabId, immutable), nombre (string 1..100, immutable),
 //     closedAt (string <= 40, immutable), dayKey (YYYY-MM-DD, immutable),
 //     bcvRateSnapshot (number > 0, immutable), status ('paid'|'debt'),
-//     payments (list <= 3), tipUsd (number 0..100000), tipBs (number 0..100000000),
+//     payments (list <= 3), tipUsd (number 0..2000), tipBs (number 0..5000000),
 //     totalUsd (number 0..1000000, immutable), totalBs (number 0..1000000000, immutable),
 //     items (list <= 120, immutable), optional: kind, serviceType, deliveryFeeUsd,
 //     tipChannelId (string <= 40), debtNote (string <= 300),
@@ -653,8 +653,8 @@ service cloud.firestore {
         && isValidDayKey(d.dayKey)
         && d.bcvRateSnapshot is number && d.bcvRateSnapshot > 0 && d.bcvRateSnapshot <= 1000000
         && d.payments is list
-        && d.tipUsd is number && d.tipUsd >= 0 && d.tipUsd <= 100000
-        && d.tipBs is number && d.tipBs >= 0 && d.tipBs <= 100000000
+        && d.tipUsd is number && d.tipUsd >= 0 && d.tipUsd <= 2000
+        && d.tipBs is number && d.tipBs >= 0 && d.tipBs <= 5000000
         && isValidChannelId(d.get('tipChannelId', 'efectivo_usd'))
         && (!('debtNote' in d) || (d.debtNote is string && d.debtNote.size() <= 300))
         && (!('settledAt' in d) || (d.settledAt is string && d.settledAt.size() <= 40))
@@ -1136,8 +1136,8 @@ service cloud.firestore {
       let sa = d.get('settledAt', '');
       return d.get('status', '') in ['paid', 'debt', 'voided']
         && d.get('payments', 0) is list
-        && tu is number && tu >= 0 && tu <= 100000
-        && tb is number && tb >= 0 && tb <= 100000000
+        && tu is number && tu >= 0 && tu <= 2000
+        && tb is number && tb >= 0 && tb <= 5000000
         && isValidChannelId(d.get('tipChannelId', 'efectivo_usd'))
         && dn is string && dn.size() <= 300
         && sa is string && sa.size() <= 40;

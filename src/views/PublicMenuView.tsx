@@ -61,6 +61,14 @@ export function PublicMenuView() {
 
   const brandName = resolvePublicBrandName(menu?.businessName);
 
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = `${brandName} — Menú Digital`;
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [brandName]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
     for (const item of menu?.items ?? []) {
@@ -68,6 +76,52 @@ export function PublicMenuView() {
     }
     return sortCategoriesByMenuOrder(set);
   }, [menu]);
+
+  useEffect(() => {
+    if (!menu || menu.items.length === 0) return;
+    const sectionsMap = new Map<string, typeof menu.items>();
+    for (const item of menu.items) {
+      const list = sectionsMap.get(item.categoria) ?? [];
+      list.push(item);
+      sectionsMap.set(item.categoria, list);
+    }
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@type': 'CafeOrCoffeeShop',
+      name: brandName,
+      url: 'https://laeoon.github.io/comanda-local/?menu=1',
+      hasMenu: {
+        '@type': 'Menu',
+        name: `${brandName} — Menú`,
+        hasMenuSection: sortCategoriesByMenuOrder(sectionsMap.keys()).map((cat) => ({
+          '@type': 'MenuSection',
+          name: cat,
+          hasMenuItem: sortPublicMenuItems(sectionsMap.get(cat) ?? []).map((item) => ({
+            '@type': 'MenuItem',
+            name: item.nombre,
+            ...(item.description ? { description: item.description } : {}),
+            offers: {
+              '@type': 'Offer',
+              priceCurrency: 'USD',
+              price: item.precioUsd.toFixed(2),
+            },
+          })),
+        })),
+      },
+    };
+    const scriptId = 'play-cafe-menu-jsonld';
+    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement('script');
+      script.id = scriptId;
+      script.type = 'application/ld+json';
+      document.head.appendChild(script);
+    }
+    script.textContent = JSON.stringify(jsonLd);
+    return () => {
+      document.getElementById(scriptId)?.remove();
+    };
+  }, [menu, brandName]);
 
   const groupedItems = useMemo(() => {
     if (!menu) return [];

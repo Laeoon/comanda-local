@@ -1,13 +1,13 @@
 {
-  "name": "Comanda Local",
-  "short_name": "Comanda",
-  "description": "Cuentas abiertas, inventario y cierre de caja en doble moneda con tasa BCV manual.",
+  "name": "PLAY · CAFÉ",
+  "short_name": "PLAY · CAFÉ",
+  "description": "PLAY · CAFÉ — Menú digital, cuentas, inventario y caja.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#091412",
-  "theme_color": "#091412",
+  "background_color": "#252423",
+  "theme_color": "#252423",
   "lang": "es",
   "categories": ["business", "finance", "food"],
   "icons": [
