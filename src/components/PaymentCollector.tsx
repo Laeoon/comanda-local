@@ -2,7 +2,9 @@ import { useMemo, useRef, useState } from 'react';
 import {
   buildAllocationFromNativeAmount,
   computeCashChange,
+  computeTipAmounts,
   evaluateSplitTenderBalance,
+  evaluateTipSanity,
   finalizeSplitTenderAllocations,
   MAX_MIXED_PAYMENT_CHANNELS,
   type SplitTenderInputLine,
@@ -127,8 +129,10 @@ export function PaymentCollector({
   const [cashReceivedRaw, setCashReceivedRaw] = useState('');
 
   // Separate optional tip (never added to Total Cobrado or Total Ventas)
-  const [tipCurrency, setTipCurrency] = useState<'USD' | 'BS'>('USD');
+  // Auto-follows the active channel currency unless the cashier picks $ or Bs manually.
+  const [tipCurrencyOverride, setTipCurrencyOverride] = useState<'USD' | 'BS' | null>(null);
   const [tipRaw, setTipRaw] = useState('');
+  const [tipHighConfirmed, setTipHighConfirmed] = useState(false);
 
   // Debt note
   const [debtNote, setDebtNote] = useState('');
@@ -251,18 +255,37 @@ export function PaymentCollector({
     [resolvedTenders, totalUsd, totalBs, bcvRate],
   );
 
-  const tipComputed = useMemo(() => {
-    const parsed = parseDecimalInput(tipRaw);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return { tipUsd: 0, tipBs: 0 };
+  const tipCurrency: 'USD' | 'BS' = useMemo(() => {
+    if (tipCurrencyOverride) return tipCurrencyOverride;
+    if (mode === 'single') {
+      return resolvedSingleChannel?.nativeCurrency ?? 'USD';
     }
-    if (tipCurrency === 'USD') {
-      const u = round2(parsed);
-      return { tipUsd: u, tipBs: usdToBs(u, bcvRate) };
+    if (mode === 'mixed') {
+      const nonZeroCurrencies = new Set<'USD' | 'BS'>();
+      for (const r of resolvedTenders) {
+        if ((r.allocation.amountUsd > 0 || r.allocation.amountBs > 0) && r.channel) {
+          nonZeroCurrencies.add(r.channel.nativeCurrency);
+        }
+      }
+      if (nonZeroCurrencies.size === 1) {
+        return Array.from(nonZeroCurrencies)[0];
+      }
     }
-    const b = round2(parsed);
-    return { tipUsd: bsToUsd(b, bcvRate), tipBs: b };
-  }, [tipRaw, tipCurrency, bcvRate]);
+    return 'USD';
+  }, [tipCurrencyOverride, mode, resolvedSingleChannel, resolvedTenders]);
+
+  const tipComputed = useMemo(
+    () => computeTipAmounts(tipRaw, tipCurrency, bcvRate),
+    [tipRaw, tipCurrency, bcvRate],
+  );
+
+  const tipSanity = useMemo(
+    () => evaluateTipSanity(tipComputed.tipUsd, totalUsd),
+    [tipComputed.tipUsd, totalUsd],
+  );
+
+  const tipBlockedBySanity =
+    mode !== 'debt' && mode !== 'courtesy' && tipSanity.isUnusuallyHigh && !tipHighConfirmed;
 
   const handleAddTender = () => {
     if (tenders.length >= MAX_TENDER_ROWS) return;
@@ -373,6 +396,7 @@ export function PaymentCollector({
   };
 
   const handleSubmitPaid = () => {
+    if (tipBlockedBySanity) return;
     if (mode === 'single') {
       if (!resolvedSingleChannel) return;
       const chId = resolvedSingleChannel.id;
@@ -1022,16 +1046,24 @@ export function PaymentCollector({
               <button
                 type="button"
                 id="tip-curr-usd"
+                aria-pressed={tipCurrency === 'USD'}
                 className={`btn btn-xs ${tipCurrency === 'USD' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setTipCurrency('USD')}
+                onClick={() => {
+                  setTipCurrencyOverride('USD');
+                  setTipHighConfirmed(false);
+                }}
               >
                 $
               </button>
               <button
                 type="button"
                 id="tip-curr-bs"
+                aria-pressed={tipCurrency === 'BS'}
                 className={`btn btn-xs ${tipCurrency === 'BS' ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setTipCurrency('BS')}
+                onClick={() => {
+                  setTipCurrencyOverride('BS');
+                  setTipHighConfirmed(false);
+                }}
               >
                 Bs
               </button>
@@ -1044,14 +1076,37 @@ export function PaymentCollector({
             inputMode="decimal"
             className="field-input tabular"
             value={tipRaw}
-            onChange={(e) => setTipRaw(e.target.value)}
+            onChange={(e) => {
+              setTipRaw(e.target.value);
+              setTipHighConfirmed(false);
+            }}
             placeholder={tipCurrency === 'USD' ? '$ 0.00' : '0.00 Bs'}
           />
 
           {tipComputed.tipUsd > 0 && (
             <span className="field-hint tabular">
-              {formatUsd(tipComputed.tipUsd)} · {formatBs(tipComputed.tipBs)}
+              {tipCurrency === 'USD'
+                ? `${formatUsd(tipComputed.tipUsd)} ≈ ${formatBs(tipComputed.tipBs)}`
+                : `${formatBs(tipComputed.tipBs)} ≈ ${formatUsd(tipComputed.tipUsd)}`}
             </span>
+          )}
+
+          {tipSanity.isUnusuallyHigh && (
+            <div className="banner warn" id="tip-high-warning" style={{ flexDirection: 'column', gap: 8 }}>
+              <span className="tabular">{tipSanity.reason}</span>
+              <label
+                htmlFor="tip-high-confirm"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}
+              >
+                <input
+                  id="tip-high-confirm"
+                  type="checkbox"
+                  checked={tipHighConfirmed}
+                  onChange={(e) => setTipHighConfirmed(e.target.checked)}
+                />
+                <span>Confirmo que la propina es {formatUsd(tipComputed.tipUsd)}</span>
+              </label>
+            </div>
           )}
         </div>
       )}
@@ -1093,7 +1148,7 @@ export function PaymentCollector({
             type="button"
             id="btn-confirm-checkout"
             className="btn btn-lg btn-primary btn-block"
-            disabled={busy || (mode === 'mixed' && !splitBalance.canConfirm)}
+            disabled={busy || tipBlockedBySanity || (mode === 'mixed' && !splitBalance.canConfirm)}
             onClick={handleSubmitPaid}
           >
             <IconCheck size={20} />

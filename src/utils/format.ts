@@ -140,7 +140,32 @@ export function generateId(prefix: string): string {
 }
 
 export function parseDecimalInput(raw: string): number {
-  const cleaned = raw.replace(',', '.').replace(/[^0-9.]/g, '');
-  const parsed = Number.parseFloat(cleaned);
+  const sanitized = raw.trim().replace(/[^0-9.,]/g, '');
+  if (!sanitized) return Number.NaN;
+
+  const hasDot = sanitized.includes('.');
+  const hasComma = sanitized.includes(',');
+
+  let normalized = sanitized;
+  if (hasDot && hasComma) {
+    // Mixed separators: the rightmost separator is the decimal mark; the other is thousands grouping.
+    const lastDot = sanitized.lastIndexOf('.');
+    const lastComma = sanitized.lastIndexOf(',');
+    if (lastComma > lastDot) {
+      normalized = sanitized.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalized = sanitized.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    const parts = sanitized.split(',');
+    normalized = parts.length > 2 ? parts.join('') : sanitized.replace(',', '.');
+  } else if (hasDot) {
+    const parts = sanitized.split('.');
+    if (parts.length > 2) {
+      normalized = parts.join('');
+    }
+  }
+
+  const parsed = Number.parseFloat(normalized);
   return Number.isFinite(parsed) ? parsed : Number.NaN;
 }

@@ -6,9 +6,66 @@ import type {
   ShiftCashFund,
 } from '../types.ts';
 import { CANONICAL_PAYMENT_CHANNELS, JURIDICO_CHANNEL_IDS } from '../types.ts';
-import { bsToUsd, formatBs, formatRate, formatUsd, round2, usdToBs } from '../utils/format.ts';
+import {
+  bsToUsd,
+  formatBs,
+  formatRate,
+  formatUsd,
+  parseDecimalInput,
+  round2,
+  usdToBs,
+} from '../utils/format.ts';
 
 export const MAX_MIXED_PAYMENT_CHANNELS = 3;
+export const TIP_HIGH_ABSOLUTE_USD = 200;
+export const TIP_HIGH_MIN_RATIO_USD = 50;
+export const TIP_HIGH_BILL_MULTIPLIER = 3;
+
+export interface TipAmountsResult {
+  tipUsd: number;
+  tipBs: number;
+}
+
+export function computeTipAmounts(
+  rawAmount: string,
+  currency: 'USD' | 'BS',
+  bcvRate: number,
+): TipAmountsResult {
+  const parsed = parseDecimalInput(rawAmount);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return { tipUsd: 0, tipBs: 0 };
+  }
+  if (currency === 'USD') {
+    const tipUsd = round2(parsed);
+    return { tipUsd, tipBs: usdToBs(tipUsd, bcvRate) };
+  }
+  const tipBs = round2(parsed);
+  return { tipUsd: bsToUsd(tipBs, bcvRate), tipBs };
+}
+
+export interface TipSanityResult {
+  isUnusuallyHigh: boolean;
+  reason: string | null;
+}
+
+export function evaluateTipSanity(tipUsd: number, totalUsd: number): TipSanityResult {
+  const safeTip = round2(Math.max(0, tipUsd));
+  const safeTotal = round2(Math.max(0, totalUsd));
+  if (safeTip >= TIP_HIGH_ABSOLUTE_USD) {
+    return {
+      isUnusuallyHigh: true,
+      reason: `Propina muy alta (${formatUsd(safeTip)}). Revisa si la escribiste en Bs en vez de $.`,
+    };
+  }
+  const ratioThreshold = Math.max(TIP_HIGH_MIN_RATIO_USD, round2(safeTotal * TIP_HIGH_BILL_MULTIPLIER));
+  if (safeTotal > 0 && safeTip > ratioThreshold) {
+    return {
+      isUnusuallyHigh: true,
+      reason: `La propina (${formatUsd(safeTip)}) supera más de ${TIP_HIGH_BILL_MULTIPLIER}× la cuenta. Verifica si es en $ o Bs.`,
+    };
+  }
+  return { isUnusuallyHigh: false, reason: null };
+}
 
 export interface ChannelClosureRow {
   channelId: PaymentChannelId;
